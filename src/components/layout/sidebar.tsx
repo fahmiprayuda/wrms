@@ -12,6 +12,7 @@ import {
   Boxes,
   ScrollText,
   Warehouse,
+  FileText,
 } from 'lucide-react';
 
 interface NavItem {
@@ -24,6 +25,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { name: 'Dashboard Overview', href: '/dashboard', icon: LayoutDashboard },
   { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
+  { name: 'History Manifest', href: '/manifests', icon: FileText },
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
   { name: 'Disposition Engine', href: '/disposition', icon: Split },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },

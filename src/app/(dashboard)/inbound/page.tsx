@@ -8,45 +8,20 @@ export const metadata = {
 };
 
 export default async function InboundPage() {
-  const [manifests, receivedOrders] = await Promise.all([
-    prisma.handoverManifest.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: {
-        receivedBy: {
-          select: { name: true },
-        },
-        returnOrders: {
-          select: {
-            id: true,
-            rmaNumber: true,
-            trackingNumber: true,
-            tradeType: true,
-            koliCount: true,
-          },
+  const receivedOrders = await prisma.returnOrder.findMany({
+    where: { isHandoverComplete: true },
+    orderBy: [{ handoverAt: 'desc' }, { createdAt: 'desc' }],
+    include: {
+      handoverManifest: {
+        select: {
+          id: true,
+          manifestNumber: true,
+          logisticsPartner: true,
+          driverName: true,
         },
       },
-    }),
-    prisma.returnOrder.findMany({
-      where: { isHandoverComplete: true },
-      orderBy: [{ handoverAt: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        handoverManifest: {
-          select: {
-            id: true,
-            manifestNumber: true,
-            logisticsPartner: true,
-            driverName: true,
-          },
-        },
-      },
-    }),
-  ]);
+    },
+  });
 
-  return (
-    <InboundClientView
-      initialManifests={manifests as any}
-      initialReceivedOrders={receivedOrders as any}
-    />
-  );
+  return <InboundClientView initialReceivedOrders={receivedOrders as any} />;
 }
