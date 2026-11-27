@@ -33,7 +33,7 @@ interface HandoverQcModalProps {
   isOpen: boolean;
   onClose: () => void;
   receivedOrders: QcHandoverCandidate[];
-  onHandoverSuccess: (handedOverIds: string[], message: string) => void;
+  onHandoverSuccess: (handedOverIds: string[], message: string, manifest?: any) => void;
 }
 
 export function HandoverQcModal({
@@ -131,7 +131,8 @@ export function HandoverQcModal({
 
       onHandoverSuccess(
         orderIds,
-        json.message || `${orderIds.length} paket berhasil diserahkan ke tim QC.`
+        json.message || `${orderIds.length} paket berhasil diserahkan ke tim QC.`,
+        json.manifest
       );
       onClose();
     } catch (err) {

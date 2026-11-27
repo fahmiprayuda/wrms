@@ -16,11 +16,16 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = handoverToQcSchema.parse(body);
-    const updated = await InboundService.handoverToQc(parsed.orderIds, userId);
+    const result = await InboundService.handoverToQc(
+      parsed.orderIds,
+      userId,
+      parsed.receivedByQcName
+    );
 
     return NextResponse.json({
-      message: `${updated.length} paket berhasil di-handover ke tim QC.`,
-      data: updated,
+      message: `${result.updatedOrders.length} paket berhasil di-handover ke tim QC.`,
+      data: result.updatedOrders,
+      manifest: result.qcManifest,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal handover paket ke tim QC.';

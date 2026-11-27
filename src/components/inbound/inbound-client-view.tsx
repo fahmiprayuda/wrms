@@ -27,6 +27,7 @@ import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
 import { HandoverManifestModal } from './handover-manifest-modal';
 import { HandoverQcModal } from './handover-qc-modal';
+import { HandoverQcManifestModal } from './handover-qc-manifest-modal';
 
 interface ManifestOrderItem {
   id: string;
@@ -60,6 +61,8 @@ interface ReceivedOrderRecord {
   koliCount: number;
   status: string;
   handoverAt?: string | Date | null;
+  qcHandoverAt?: string | Date | null;
+  warehouseHandoverAt?: string | Date | null;
   handoverManifest?: {
     id: string;
     manifestNumber: string;
@@ -69,17 +72,14 @@ interface ReceivedOrderRecord {
 }
 
 interface InboundClientViewProps {
-  initialManifests: ManifestRecord[];
   initialReceivedOrders: ReceivedOrderRecord[];
 }
 
 export function InboundClientView({
-  initialManifests,
   initialReceivedOrders,
 }: InboundClientViewProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'handover' | 'manifest_history' | 'received_packages'>('handover');
-  const [manifests, setManifests] = useState<ManifestRecord[]>(initialManifests);
+  const [activeTab, setActiveTab] = useState<'handover' | 'received_packages'>('handover');
   const [receivedOrders, setReceivedOrders] = useState<ReceivedOrderRecord[]>(initialReceivedOrders);
 
   // ─── Input References (Auto-focus Scanner Loop) ───
@@ -193,14 +193,25 @@ export function InboundClientView({
   const [receivedSearch, setReceivedSearch] = useState('');
   const [receivedStatusFilter, setReceivedStatusFilter] = useState<'PENDING_QC' | 'SENT_QC' | 'ALL'>('PENDING_QC');
   const [handoverQcNotice, setHandoverQcNotice] = useState<string | null>(null);
+  const [generatedQcManifest, setGeneratedQcManifest] = useState<any | null>(null);
 
-  const handleHandoverQcSuccess = (handedOverIds: string[], message: string) => {
+  const handleHandoverQcSuccess = (
+    handedOverIds: string[],
+    message: string,
+    manifest?: any
+  ) => {
+    const handoverTimestamp = manifest?.createdAt || new Date().toISOString();
     setReceivedOrders((prev) =>
       prev.map((ord) =>
-        handedOverIds.includes(ord.id) ? { ...ord, status: 'UNDER_INSPECTION' } : ord
+        handedOverIds.includes(ord.id)
+          ? { ...ord, status: 'UNDER_INSPECTION', qcHandoverAt: handoverTimestamp }
+          : ord
       )
     );
     setHandoverQcNotice(message);
+    if (manifest) {
+      setGeneratedQcManifest(manifest);
+    }
     router.refresh();
   };
 
@@ -391,9 +402,8 @@ export function InboundClientView({
         return;
       }
 
-      // Sukses: Buka modal cetak bukti manifest & tambahkan ke history + daftar paket diterima
+      // Sukses: Buka modal cetak bukti manifest & tambahkan ke daftar paket diterima
       setGeneratedManifest(json.data);
-      setManifests((prev) => [json.data, ...prev]);
       if (json.data.returnOrders && Array.isArray(json.data.returnOrders)) {
         const newlyHandedOver: ReceivedOrderRecord[] = json.data.returnOrders.map((ro: any) => ({
           id: ro.id,
@@ -429,26 +439,6 @@ export function InboundClientView({
 
   // Total koli di sesi kurir saat ini
   const currentTotalKoli = sessionItems.reduce((acc, it) => acc + it.koliCount, 0);
-
-  // Filtering History Bukti Manifest
-  const logisticsOptions = Array.from(new Set(manifests.map((m) => m.logisticsPartner)));
-  const filteredManifests = manifests.filter((m) => {
-    const q = search.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      m.manifestNumber.toLowerCase().includes(q) ||
-      m.driverName.toLowerCase().includes(q) ||
-      m.logisticsPartner.toLowerCase().includes(q) ||
-      (m.vehiclePlate && m.vehiclePlate.toLowerCase().includes(q)) ||
-      m.returnOrders.some(
-        (ro) =>
-          ro.rmaNumber.toLowerCase().includes(q) ||
-          ro.trackingNumber.toLowerCase().includes(q)
-      );
-
-    const matchesLogistics = selectedLogistics === 'ALL' || m.logisticsPartner === selectedLogistics;
-    return matchesSearch && matchesLogistics;
-  });
 
   // Filtering Paket Diterima (Handover ke QC)
   const pendingQcOrders = receivedOrders.filter((o) => o.status === 'RECEIVED');
@@ -514,18 +504,6 @@ export function InboundClientView({
                 {sessionItems.length}
               </span>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('manifest_history')}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${activeTab === 'manifest_history'
-              ? 'border-[#0A66C2] text-[#0A66C2]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-          >
-            <History className="w-4 h-4" />
-            <span>History Bukti Manifest</span>
           </button>
 
           <button
@@ -918,118 +896,7 @@ export function InboundClientView({
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* TAB 2: History Bukti Manifest Serah Terima Kurir               */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {activeTab === 'manifest_history' && (
-        <div className="space-y-4">
-          {/* Filter Bar */}
-          <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="Cari No. Manifest, Nama Kurir, Kode RMA, atau No. Resi..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-9 pl-9 pr-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-[#0A66C2] focus:ring-2 focus:ring-[#0A66C2]/15 transition-all"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <select
-                value={selectedLogistics}
-                onChange={(e) => setSelectedLogistics(e.target.value)}
-                className="h-9 px-3 bg-white border border-slate-300 rounded-md text-xs text-slate-700 focus:outline-none focus:border-[#0A66C2]"
-              >
-                <option value="ALL">Semua Mitra Ekspedisi</option>
-                {logisticsOptions.map((partner) => (
-                  <option key={partner} value={partner}>
-                    {partner}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* History Table */}
-          <div className="rounded-lg bg-white border border-slate-200 shadow-2xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-600 font-semibold bg-slate-50/80">
-                    <th className="py-3 px-4">NO. BUKTI MANIFEST</th>
-                    <th className="py-3 px-4">WAKTU SERAH TERIMA</th>
-                    <th className="py-3 px-4">EKSPEDISI & DRIVER</th>
-                    <th className="py-3 px-4">TOTAL FISIK</th>
-                    <th className="py-3 px-4">ADMIN PENERIMA</th>
-                    <th className="py-3 px-4 text-right">AKSI</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-sans">
-                  {filteredManifests.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-10 text-center text-slate-400">
-                        Belum ada riwayat bukti manifest yang cocok dengan pencarian.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredManifests.map((manifest) => (
-                      <tr key={manifest.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <span className="font-mono font-bold text-sm text-[#0A66C2]">
-                            {manifest.manifestNumber}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-slate-600">
-                          {new Date(manifest.createdAt).toLocaleString('id-ID', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="font-semibold text-slate-900">{manifest.logisticsPartner}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {manifest.driverName}
-                            {manifest.vehiclePlate ? ` • ${manifest.vehiclePlate}` : ''}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap font-mono font-semibold text-slate-900">
-                          {manifest.totalKoli} Koli ({manifest.totalPackages} Paket)
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap text-slate-700">
-                          {manifest.receivedBy?.name || 'Admin Inbound'}
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap text-right">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleOpenManifest(manifest.id)}
-                            disabled={loadingManifestId === manifest.id}
-                            className="gap-1.5 text-xs h-7"
-                          >
-                            <Printer className="w-3.5 h-3.5 text-[#0A66C2]" />
-                            <span>
-                              {loadingManifestId === manifest.id ? 'Memuat...' : 'Lihat & Print'}
-                            </span>
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* TAB 3: Paket Diterima (Monitoring & Tombol Modal Handover QC)   */}
+      {/* TAB 2: Paket Diterima (Monitoring & Tombol Modal Handover QC)   */}
       {/* ═══════════════════════════════════════════════════════════════ */}
       {activeTab === 'received_packages' && (
         <div className="space-y-4">
@@ -1096,14 +963,24 @@ export function InboundClientView({
                     <th className="py-3 px-4">KODE RMA</th>
                     <th className="py-3 px-4">NO. RESI (AWB)</th>
                     <th className="py-3 px-4">KOLI</th>
-                    <th className="py-3 px-4">WAKTU TERIMA</th>
+                    {(receivedStatusFilter === 'PENDING_QC' || receivedStatusFilter === 'ALL') && (
+                      <th className="py-3 px-4">
+                        {receivedStatusFilter === 'ALL' ? 'WAKTU SERAH TERIMA KURIR' : 'WAKTU SERAH TERIMA'}
+                      </th>
+                    )}
+                    {(receivedStatusFilter === 'SENT_QC' || receivedStatusFilter === 'ALL') && (
+                      <th className="py-3 px-4">WAKTU SERAH TERIMA KE QC</th>
+                    )}
                     <th className="py-3 px-4">STATUS</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {filteredReceivedOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                      <td
+                        colSpan={receivedStatusFilter === 'ALL' ? 6 : 5}
+                        className="py-10 text-center text-slate-400"
+                      >
                         Tidak ada paket yang cocok dengan filter saat ini.
                       </td>
                     </tr>
@@ -1119,14 +996,26 @@ export function InboundClientView({
                         <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
                           {order.koliCount} Koli
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                          {order.handoverAt
-                            ? new Date(order.handoverAt).toLocaleString('id-ID', {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })
-                            : '—'}
-                        </td>
+                        {(receivedStatusFilter === 'PENDING_QC' || receivedStatusFilter === 'ALL') && (
+                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            {order.handoverAt
+                              ? new Date(order.handoverAt).toLocaleString('id-ID', {
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })
+                              : '—'}
+                          </td>
+                        )}
+                        {(receivedStatusFilter === 'SENT_QC' || receivedStatusFilter === 'ALL') && (
+                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            {order.qcHandoverAt
+                              ? new Date(order.qcHandoverAt).toLocaleString('id-ID', {
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })
+                              : '—'}
+                          </td>
+                        )}
                         <td className="py-3 px-4 whitespace-nowrap">
                           <StatusBadge status={order.status as any} />
                         </td>
@@ -1152,6 +1041,12 @@ export function InboundClientView({
       <HandoverManifestModal
         manifest={generatedManifest}
         onClose={() => setGeneratedManifest(null)}
+      />
+
+      {/* Modal Surat Jalan Serah Terima ke Tim QC */}
+      <HandoverQcManifestModal
+        manifest={generatedQcManifest}
+        onClose={() => setGeneratedQcManifest(null)}
       />
     </div>
   );

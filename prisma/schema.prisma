@@ -87,9 +87,10 @@ model User {
   updatedAt DateTime @updatedAt
 
   // Relations
-  receivedReturnOrders ReturnOrder[]       @relation("ReceivedByUser")
-  handoverManifests    HandoverManifest[]  @relation("ManifestReceivedByUser")
-  inspectionRecords    InspectionRecord[]  @relation("InspectorUser")
+  receivedReturnOrders ReturnOrder[]         @relation("ReceivedByUser")
+  handoverManifests    HandoverManifest[]    @relation("ManifestReceivedByUser")
+  qcHandoverManifests  QcHandoverManifest[]  @relation("QcManifestHandedOverByUser")
+  inspectionRecords    InspectionRecord[]    @relation("InspectorUser")
   dispositionActions   DispositionAction[] @relation("PerformedByUser")
   auditLogs            AuditLog[]          @relation("AuditPerformedByUser")
 
@@ -121,36 +122,68 @@ model HandoverManifest {
   @@map("handover_manifests")
 }
 
-/// ReturnOrder - Core RMA entity representing a return merchandise authorization
-model ReturnOrder {
-  id                 String            @id @default(cuid())
-  rmaNumber          String            @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
-  trackingNumber     String            /// Nomor Resi (AWB) dari ekspedisi
-  courierName        String            /// Nama kurir / logistik
-  senderName         String
-  senderContact      String
-  tradeType          TradeType         @default(TD) /// TD (1P) / TC (Konsinyasi) / CC (Marketplace)
-  koliCount          Int               @default(1)  /// Jumlah koli fisik paket ini
-  notes              String?
-  status             RmaStatus         @default(RECEIVED)
-  isHandoverComplete Boolean           @default(false) /// Apakah sudah ada bukti serah terima kurir
-  handoverAt         DateTime?
-  handoverManifestId String?
-  receivedById       String
-  receivedAt         DateTime          @default(now())
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+/// QcHandoverManifest - Surat Jalan Serah Terima dari Admin Inbound ke Tim QC
+model QcHandoverManifest {
+  id               String   @id @default(cuid())
+  manifestNumber   String   @unique /// Format: "QC-MNF-YYYYMMDD-XXXX"
+  totalKoli        Int      @default(0)
+  totalPackages    Int      @default(0)
+  notes            String?
+  handedOverById   String   /// Admin Inbound yang menyerahkan
+  receivedByQcName String?  /// Nama petugas QC yang menerima (opsional)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   // Relations
-  receivedBy       User              @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
-  handoverManifest HandoverManifest? @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
-  returnItems      ReturnItem[]
+  handedOverBy User          @relation("QcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  returnOrders ReturnOrder[]
+
+  @@index([manifestNumber])
+  @@index([createdAt])
+  @@map("qc_handover_manifests")
+}
+
+/// ReturnOrder - Core RMA entity representing a return merchandise authorization
+model ReturnOrder {
+  id                    String            @id @default(cuid())
+  rmaNumber             String            @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
+  trackingNumber        String            /// Nomor Resi (AWB) dari ekspedisi
+  courierName           String            /// Nama kurir / logistik
+  senderName            String
+  senderContact         String
+  tradeType             TradeType         @default(TD) /// TD (1P) / TC (Konsinyasi) / CC (Marketplace)
+  koliCount             Int               @default(1)  /// Jumlah koli fisik paket ini
+  notes                 String?
+  status                RmaStatus         @default(RECEIVED)
+  isHandoverComplete    Boolean           @default(false) /// Apakah sudah ada bukti serah terima kurir
+  handoverAt            DateTime?
+  handoverManifestId    String?
+  qcHandoverAt          DateTime?         /// Waktu admin menekan tombol "Serahkan ke Tim QC"
+  qcHandoverById        String?           /// ID user admin yang menyerahkan ke QC
+  qcReceivedAt          DateTime?         /// Waktu tim QC menerima paket
+  qcReceivedById        String?           /// ID user QC yang menerima paket
+  qcHandoverManifestId  String?           /// Referensi ke surat jalan QC
+  warehouseHandoverAt   DateTime?         /// Waktu QC menyerahkan ke Admin Gudang
+  warehouseHandoverById String?           /// ID user QC yang menyerahkan ke Admin Gudang
+  warehouseReceivedAt   DateTime?         /// Waktu Admin Gudang menerima paket
+  warehouseReceivedById String?           /// ID user Admin Gudang yang menerima
+  receivedById          String
+  receivedAt            DateTime          @default(now())
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  // Relations
+  receivedBy         User                @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
+  returnItems        ReturnItem[]
 
   @@index([status])
   @@index([rmaNumber])
   @@index([trackingNumber])
   @@index([tradeType])
   @@index([handoverManifestId])
+  @@index([qcHandoverManifestId])
   @@map("return_orders")
 }
 

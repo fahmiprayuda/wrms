@@ -31,8 +31,8 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
     const rowsHtml =
       manifest.returnOrders && manifest.returnOrders.length > 0
         ? manifest.returnOrders
-            .map(
-              (ro: any, idx: number) => `
+          .map(
+            (ro: any, idx: number) => `
               <tr>
                 <td style="text-align:center;color:#64748b;">${idx + 1}</td>
                 <td style="font-family:monospace;font-weight:700;color:#0A66C2;">${escapeHtml(ro.rmaNumber)}</td>
@@ -40,8 +40,8 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
                 <td style="text-align:right;font-family:monospace;font-weight:700;">${escapeHtml(ro.koliCount)} Koli</td>
               </tr>
             `
-            )
-            .join('')
+          )
+          .join('')
         : `<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:16px;">Tidak ada rincian paket terlampir.</td></tr>`;
 
     const htmlContent = `
@@ -169,11 +169,10 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
           </tbody>
         </table>
 
-        ${
-          manifest.notes
-            ? `<div class="notes"><strong>Catatan Khusus:</strong> ${escapeHtml(manifest.notes)}</div>`
-            : ''
-        }
+        ${manifest.notes
+        ? `<div class="notes"><strong>Catatan Khusus:</strong> ${escapeHtml(manifest.notes)}</div>`
+        : ''
+      }
 
         <div class="signatures">
           <div>
@@ -347,7 +346,7 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
           <div className="pt-6 grid grid-cols-2 gap-8 text-center text-xs">
             <div className="space-y-14">
               <div className="text-slate-600 font-semibold">
-                Yang Menyerahkan (Kurir / Ekspedisi)
+                Penyerah (Kurir / Ekspedisi)
               </div>
               <div>
                 <div className="border-t border-slate-400 pt-1.5 mx-6 font-semibold text-slate-900">
@@ -359,14 +358,14 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
 
             <div className="space-y-14">
               <div className="text-slate-600 font-semibold">
-                Yang Menerima (Admin Inbound Gudang)
+                Penerima
               </div>
               <div>
                 <div className="border-t border-slate-400 pt-1.5 mx-6 font-semibold text-slate-900">
                   ( {adminName} )
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  Warehouse Return Center • {formattedDate}
+                  Warehouse Return Center
                 </div>
               </div>
             </div>
