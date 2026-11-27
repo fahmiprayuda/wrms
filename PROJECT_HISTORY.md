@@ -1,0 +1,165 @@
+# 📦 WRMS (Warehouse Return Management System) — Project Memory & Architecture Decision Records (ADR)
+
+> Dedicated history and memory log for WRMS, built by **Fahmi** (Mentee) & **Mentor** (Principal Engineer / Software Architect).
+> Target: Enterprise-grade Reverse Logistics platform solving real-world warehouse bottlenecks inspired by Blibli's supply chain ecosystem.
+
+---
+
+## 🎯 High-Level Vision & Objectives
+1. **Solve Real Reverse Logistics Pain Points**: Transform messy spreadsheet-based return handling into an automated, auditable, high-throughput system.
+2. **Enterprise Architecture Showcase**:
+   - Clean Architecture & Domain-Driven Design (DDD).
+   - **Strategy Pattern** for diverse item ownership models (1P Blibli, 3P Merchant, FBB / Fulfillment by Blibli).
+   - Finite State Machine (FSM) for strict inspection & grading lifecycle.
+   - Idempotency & Concurrency control for inventory bin movements.
+   - 100% Unit Test coverage on critical domain logic.
+3. **Anti-AI-Slop Industrial UI**:
+   - Ergonomic, high-contrast, keyboard-first & barcode scanner-friendly interface (designed for warehouse light conditions and fast-paced operators).
+
+---
+
+## 🏢 Business Domain & Inventory Models
+
+| Model Code | Ownership Type | Definisi (Business Meaning) | Return Handling / Disposition Flow |
+|---|---|---|---|
+| **1P** | First-Party (Milik Gudang/Blibli Sendiri) | Barang yang dibeli & distok langsung oleh Blibli. | Grade A: Restock ke bin utama. Grade B: Clearance/Bazaar. Grade C/D: Scrap / Claim ke Principal/Vendor. |
+| **3P** | Pure Marketplace (Merchant Dropship) | Barang milik seller/toko luar, dikirim langsung oleh seller. | Retur masuk transit gudang -> Verifikasi resi & isi -> Return to Merchant (RTM) via kurir mitra / Dispute resolution. |
+| **FBB** | Fulfillment by Blibli (Konsinyasi Gudang) | Barang milik seller, tapi dititipkan dan disimpan di gudang Blibli. | Grade A: Restock balik ke dedicated merchant bin. Grade B/C/D: Karantina barang rusak & notifikasi seller untuk retur massal / pemusnahan. |
+
+---
+
+## 📐 Architecture Decision Records (ADR)
+
+### ADR-001: Separation of Concerns with Strategy Pattern for Dispositions
+- **Context**: Beda tipe kepemilikan barang (1P, 3P, FBB) membutuhkan aksi lanjutan yang sangat berbeda setelah di-inspeksi (Restock, Return to Merchant, Karantina, Scrap).
+- **Decision**: Menerapkan **Strategy Pattern** (`DispositionStrategy` interface) agar kode tidak menggunakan nested `if-else` atau `switch` raksasa yang melanggar *Open-Closed Principle* (OCP).
+- **Status**: Accepted.
+
+### ADR-002: State Machine for Return Merchandise Authorization (RMA) Lifecycle
+- **Status transitions**:
+  `RECEIVED` ➔ `UNBOXED` ➔ `UNDER_INSPECTION` ➔ `GRADED` ➔ `DISPOSITION_PENDING` ➔ `SETTLED` (Restocked / Dispatched / Scrapped).
+- **Status**: Proposed.
+
+---
+
+## 🛠️ Tech Stack & Conventions
+- **Framework**: Next.js 16 (App Router + Turbopack)
+- **Language**: TypeScript (Strict Mode)
+- **Database & ORM**: PostgreSQL 16 + Prisma ORM
+- **Testing Engine**: Vitest + React Testing Library
+- **UI Design System**: Tailwind CSS v4, Clean Enterprise Palette (LinkedIn-inspired): Pure White `#FFFFFF`, Canvas Gray `#F8FAFC`, Corporate Blue `#0A66C2`, Slate Text `#0F172A`/`#334155`, Subtle Borders `#E2E8F0`. Clean, modern, trustworthy, anti-AI-slop.
+
+---
+
+## 📝 Milestone History
+- **[2026-11-24 12:46] Milestone 0 - Project Kickoff & Domain Architecture**:
+  - Inisialisasi arsitektur dan dokumentasi memori.
+  - Pemetaan model bisnis 1P, 3P, dan FBB.
+  - Perancangan ADR-001 (Strategy Pattern) & ADR-002 (State Machine).
+
+- **[2026-11-24 13:23] Milestone 1 - Foundation Scaffolding & Core Domain Logic**:
+  - Next.js 16.4.6 (App Router + Turbopack), React 19.3, TypeScript 5, Tailwind CSS 4.3.3 initialized.
+  - Prisma ORM v6.19.3 dengan PostgreSQL — schema: 7 models, 6 enums, proper indexing & cascading.
+  - Clean Architecture folder structure: `services/`, `services/strategies/`, `lib/validators/`, `types/`, `constants/`.
+  - **Strategy Pattern** implemented: `FirstPartyDispositionStrategy`, `MerchantDispositionStrategy`, `FbbDispositionStrategy` + factory function.
+  - **State Machine** implemented: `RmaStateMachine` with `validateTransition()`, `canTransition()`, `getNextStatuses()`.
+  - **Zod Validators**: `loginSchema`, `createReturnOrderSchema`, `createReturnItemSchema` (with business rule: 3P/FBB require merchantName), `createInspectionSchema`.
+  - **Vitest** configured with `@vitejs/plugin-react` and jsdom environment.
+  - ✅ **74 Unit Tests** — ALL PASSING.
+
+- **[2026-11-24 13:52] Milestone 2 - Database Integration, Auth, & Clean Enterprise UI**:
+  - **PostgreSQL 16 Engine**: Database `wrms` dibuat & migrasi `20261124064644_init_wrms_schema` sukses diaplikasikan.
+  - **Prisma Seeding (`prisma/seed.ts`)**: 4 akun seeded (Super Admin, Warehouse Lead, QC Specialist, Inbound Operator), 10 Inventory Bins, 4 skenario RMA nyata (1P, 3P, FBB), rekam inspeksi & audit log.
+  - **NextAuth v5 Authentication**: JWT strategy, bcryptjs hash password verification, route handler `/api/auth/[...nextauth]`.
+  - **Clean Enterprise UI Pivot (LinkedIn-style)**: Pure White `#FFFFFF` + Soft Slate `#F8FAFC` + Corporate Blue `#0A66C2`.
+  - **Core Components & Layout**: `Button`, `Input` (dengan `useId` anti-hydration mismatch), `StatusBadge`, `OwnershipBadge` (1P/3P/FBB), `GradeBadge`, `DispositionBadge`, `Sidebar`, `Header`.
+  - **Terminal Login (`/login`) & Dashboard (`/dashboard`)**: Terkoneksi live PostgreSQL.
+  - ✅ **94 Unit Tests** — ALL PASSING.
+
+- **[2026-11-24 15:45] Milestone 3 - Inbound & Barcode/AWB Scan Module (`/inbound`)**:
+  - **`InboundService` with ACID Transaction**:
+    - Auto-generated sequential RMA format `RMA-YYYYMMDD-XXXXX`.
+    - Pembuatan `ReturnOrder` + `ReturnItem` dalam `prisma.$transaction`.
+    - Sinkronisasi kapasitas bin gudang (`currentOccupancy` di-*increment* otomatis).
+    - Pencatatan event `INBOUND_REGISTERED` ke `AuditLog`.
+  - **Smart AWB Courier Detection (`detectCourierFromAwb`)**:
+    - Deteksi otomatis ekspedisi BES (Blibli Express), JNE, SiCepat (awalan 00 12 digit), J&T (JT/JP), Anteraja.
+  - **API Route Handler (`/api/inbound`)**:
+    - `GET`: Pencarian multi-parameter (RMA, AWB, SKU, pengirim) & filter ekspedisi.
+    - `POST`: Validasi payload Zod + eksekusi transaksi database.
+    - `PATCH`: Transisi status alur (`RECEIVED` ➔ `UNBOXED` ➔ `UNDER_INSPECTION`) dengan validasi `RmaStateMachine`.
+  - **Inbound UI (`/inbound`)**:
+    - `InboundClientView`: Filter tab status, search bar real-time, tombol aksi *"Bongkar Paket"* dan *"Kirim ke QC"*.
+    - `InboundRegistrationModal`: Input resi kurir, pemilih tipe kepemilikan 1P/3P/FBB (dengan validasi nama merchant), pemilihan bin staging, dan 3 tombol quick-scenario demo.
+  - **Production Build**: `npm run build` sukses (8 routes).
+  - ✅ **106 Unit Tests** — ALL PASSING:
+    - `tests/services/inbound-service.test.ts` (12 tests)
+    - `tests/services/rma-state-machine.test.ts` (22 tests)
+    - `tests/services/disposition-strategy.test.ts` (22 tests)
+    - `tests/validators/schemas.test.ts` (24 tests)
+    - `tests/services/rma-constants.test.ts` (6 tests)
+    - `tests/components/badge.test.tsx` (14 tests)
+    - `tests/components/ui.test.tsx` (6 tests)
+
+- **[2026-11-24 16:40] Milestone 4 - Real Warehouse Inbound: Handover Manifest & Blibli Trade Types (TD/TC/CC)**:
+  - **Prisma Schema Refactor**:
+    - Model `HandoverManifest` (`manifestNumber`, `logisticsPartner`, `driverName`, `vehiclePlate`, `totalKoli`, `totalPackages`).
+    - Enum `TradeType`: **TD** (*Trade Discount* — 1P Beli Putus), **TC** (*Trade Consignment* — FBB Konsinyasi), **CC** (*Commission* — 3P Marketplace).
+    - `ReturnOrder` field `koliCount`, `isHandoverComplete`, `handoverAt`, `handoverManifestId`.
+    - Database migration `20261124093517_add_handover_manifest_and_tradetype` applied.
+  - **Realistic Seed Data (`prisma/seed.ts`)**:
+    - Pre-registered master RMA records waiting for courier drop-off (`RMA100103`, `RMA100104`, `RMA100105`).
+  - **Handover Service (`src/services/handover-service.ts`)**:
+    - `lookupCode`: Pencarian instan data master retur saat barcode AWB atau RMA di-scan.
+    - `createManifest`: Penyelesaian sesi serah terima kurir dalam `prisma.$transaction` tanpa mengubah status alur gudang sembarangan.
+  - **New Inbound UI (`src/app/(dashboard)/inbound`)**:
+    - Tab 1: **"Sesi Serah Terima Kurir (Tembak Barcode)"** dengan cell input AWB, RMA, jumlah koli fisik, live match preview, dan total koli counter.
+    - Tab 2: **"Master Data Retur"** dengan **Kode RMA sebagai Primary Key**, filter TD/TC/CC, dan status serah terima kurir.
+    - **Modal Bukti Serah Terima Resmi (`HandoverManifestModal`)**: Format surat tanda terima PT Global Digital Niaga (Blibli) lengkap dengan kolom tanda tangan driver ekspedisi & admin inbound + print support.
+    - **Ergonomics & Scanner Loop**: Input row sejajar 100% (label height `min-h-[22px]`, zero vertical skew). Alur keyboard otomatis: Scan AWB [Enter] ➔ Scan RMA [Enter] ➔ Isi Koli [Enter] ➔ Data masuk antrean & pointer cursor otomatis kembali ke input AWB!
+  - **Production Build**: `npm run build` sukses (10 routes).
+  - ✅ **117 Unit Tests** — ALL PASSING:
+    - `tests/services/handover-service.test.ts` (8 tests)
+    - `tests/services/inbound-service.test.ts` (12 tests)
+    - `tests/services/rma-state-machine.test.ts` (22 tests)
+    - `tests/services/disposition-strategy.test.ts` (22 tests)
+    - `tests/validators/schemas.test.ts` (24 tests)
+    - `tests/services/rma-constants.test.ts` (6 tests)
+    - `tests/components/badge.test.tsx` (17 tests)
+    - `tests/components/ui.test.tsx` (6 tests)
+
+- **[2026-11-25 00:15] Milestone 5 - QC Inspection & Grading Workbench Module (`/inspection`)**:
+  - **`InspectionService` (`src/services/inspection-service.ts`)**:
+    - `recordInspection`: ACID transaction execution via `prisma.$transaction`.
+    - Integrasi **ADR-002 (State Machine)**: Transisi aman status RMA (`RECEIVED` ➔ `UNBOXED` ➔ `UNDER_INSPECTION` ➔ `GRADED`) dengan validasi anti-loncat status.
+    - Integrasi **ADR-001 (Strategy Pattern)**: Auto-calculation rekomendasi disposisi instan berdasarkan tipe kepemilikan barang (**TD** / **TC** / **CC**) dan Grade (**Grade A/B/C/D**).
+    - Penyimpanan riwayat inspeksi ke `InspectionRecord`, update grade item, dan audit log `QC_INSPECTION_COMPLETED`.
+    - `getInspectionQueue` & `getRmaDetail`: Pencarian cepat dan query antrean meja QC.
+  - **API Route Handler (`/api/inspection`)**:
+    - `GET`: Pencarian antrean meja QC & detail RMA spesifik.
+    - `POST`: Validasi payload inspeksi dengan `createInspectionSchema` dan eksekusi grading.
+  - **QC Workbench UI (`src/app/(dashboard)/inspection`)**:
+    - **Header KPI**: Counter antrean menunggu inspeksi & paket sudah di-grade.
+    - **Scanner Barcode Meja QC**: Fast scan input RMA/Resi [Enter] dengan tombol tembak contoh instan.
+    - **Active Workbench View**:
+      - Kolom kiri: Info paket, Kode RMA, Nomor Resi, Kurir, Tipe Bisnis (TD/TC/CC), detail SKU/produk, serta keluhan retur customer.
+      - Kolom kanan: Checkbox pemeriksaan segel pabrik (Seal Intact) & kesesuaian deskripsi, 4 Interactive Grade Cards (Grade A, B, C, D), input kondisi fisik dengan template cepat, catatan QC, serta **Dynamic Auto-Disposition Recommendation Card** (Strategy Pattern) yang otomatis menampilkan alokasi bin dan status notifikasi seller.
+    - **Tabel Antrean Meja QC**: Filter tab (Semua, Belum di-QC, Sudah di-Grade), filter Trade Type, search bar, dan tombol langsung *"Periksa QC"*.
+  - **Production Build**: `npm run build` sukses (12 routes).
+  - ✅ **136 Unit Tests** — ALL PASSING (9 test files).
+
+- **[2026-11-25 08:11] Milestone 6 - Disposition Engine (`/disposition`), Inventory Bins (`/inventory`), & Audit Trail Logs (`/reports`)**:
+  - **`DispositionExecutionService` (`src/services/disposition-execution-service.ts`)**:
+    - `executeDisposition`: ACID transaction via `prisma.$transaction` untuk eksekusi keputusan akhir (`RESTOCK`, `CLEARANCE_SALE`, `RETURN_TO_MERCHANT`, `QUARANTINE`, `SCRAP`).
+    - Integrasi **ADR-002 (State Machine)**: Transisi aman `GRADED` ➔ `DISPOSITION_PENDING` ➔ `SETTLED` (menolak item yang belum di-QC).
+    - **Bin Capacity & Occupancy Sync**: Validasi kapasitas bin tujuan, decrement bin asal, increment bin tujuan, dan pencatatan `DispositionAction` + nomor resi pengembalian ke seller (`merchantDispatchTrackingNumber`).
+    - Pencatatan event `DISPOSITION_EXECUTED` ke `AuditLog`.
+  - **API Route Handler (`/api/disposition`)**: `GET` antrean barang yang sudah di-grade & `POST` eksekusi routing bin.
+  - **Disposition Engine UI (`src/app/(dashboard)/disposition`)**:
+    - Fast Barcode Scanner RMA + pill contoh cepat, rekomendasi otomatis dari Strategy Pattern, pemilih bin dengan indikator kapasitas, input resi balik seller untuk `RETURN_TO_MERCHANT`, serta tabel status (`Menunggu Disposisi` / `Settled`).
+  - **Inventory Bins UI (`src/app/(dashboard)/inventory`)**:
+    - Monitoring 10 zona bin gudang dengan progress bar okupansi, filter zona (`INBOUND_STAGING`, `QC_AREA`, `RESTOCK`, `CLEARANCE`, `MERCHANT_RETURN`, `QUARANTINE`, `SCRAP`), dan panel detail daftar barang di dalam bin terpilih.
+  - **Audit Trail Logs UI (`src/app/(dashboard)/reports`)**:
+    - Immutable ledger viewer menampilkan seluruh aktivitas gudang dengan filter aksi, pencarian, dan expandable diff `previousState` ➔ `newState`.
+  - **Production Build**: `npm run build` sukses (16 routes / 15 app routes + `/_not-found`).
+  - ✅ **144 Unit Tests** — ALL PASSING (10 test files, termasuk `tests/services/disposition-execution.test.ts`).

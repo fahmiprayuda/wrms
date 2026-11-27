@@ -1,0 +1,274 @@
+// ============================================================================
+// WRMS - Warehouse Return Management System
+// Prisma Schema for Reverse Logistics (Blibli Supply Chain Model)
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  WAREHOUSE_LEAD
+  QC_INSPECTOR
+  OPERATOR
+}
+
+/// Tipe Bisnis / Kepemilikan Barang Blibli
+enum TradeType {
+  TD  /// Trade Discount (Beli Putus / 1P Gudang Blibli)
+  TC  /// Trade Consignment (Konsinyasi / FBB Titip Gudang)
+  CC  /// Commission (Pure Marketplace / 3P Drop-ship)
+}
+
+enum ItemOwnership {
+  FIRST_PARTY
+  MERCHANT
+  FBB
+}
+
+enum RmaStatus {
+  RECEIVED
+  UNBOXED
+  UNDER_INSPECTION
+  GRADED
+  DISPOSITION_PENDING
+  SETTLED
+  CANCELLED
+}
+
+enum InspectionGrade {
+  GRADE_A
+  GRADE_B
+  GRADE_C
+  GRADE_D
+}
+
+enum DispositionType {
+  RESTOCK
+  CLEARANCE_SALE
+  RETURN_TO_MERCHANT
+  QUARANTINE
+  SCRAP
+}
+
+enum BinType {
+  INBOUND_STAGING
+  QC_AREA
+  RESTOCK
+  CLEARANCE
+  QUARANTINE
+  SCRAP
+  MERCHANT_RETURN
+}
+
+// ============================================================================
+// Models
+// ============================================================================
+
+/// User - Authentication & Role-Based Access Control
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  password  String
+  role      UserRole
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  receivedReturnOrders ReturnOrder[]       @relation("ReceivedByUser")
+  handoverManifests    HandoverManifest[]  @relation("ManifestReceivedByUser")
+  inspectionRecords    InspectionRecord[]  @relation("InspectorUser")
+  dispositionActions   DispositionAction[] @relation("PerformedByUser")
+  auditLogs            AuditLog[]          @relation("AuditPerformedByUser")
+
+  @@map("users")
+}
+
+/// HandoverManifest - Bukti & Sesi Serah Terima Barang Fisik dari Ekspedisi Kurir
+model HandoverManifest {
+  id               String   @id @default(cuid())
+  manifestNumber   String   @unique /// Format: "MNF-YYYYMMDD-XXXX"
+  logisticsPartner String   /// Nama Logistik (JNE, SiCepat, BES, dll)
+  driverName       String   /// Nama Driver Kurir yang menyerahkan
+  driverPhone      String?
+  vehiclePlate     String?  /// Nomor Polisi Kendaraan (misal: B 1234 XYZ)
+  totalKoli        Int      @default(0) /// Total jumlah koli fisik
+  totalPackages    Int      @default(0) /// Total paket/RMA terdata
+  notes            String?
+  receivedById     String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  receivedBy   User          @relation("ManifestReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  returnOrders ReturnOrder[]
+
+  @@index([manifestNumber])
+  @@index([logisticsPartner])
+  @@index([createdAt])
+  @@map("handover_manifests")
+}
+
+/// ReturnOrder - Core RMA entity representing a return merchandise authorization
+model ReturnOrder {
+  id                 String            @id @default(cuid())
+  rmaNumber          String            @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
+  trackingNumber     String            /// Nomor Resi (AWB) dari ekspedisi
+  courierName        String            /// Nama kurir / logistik
+  senderName         String
+  senderContact      String
+  tradeType          TradeType         @default(TD) /// TD (1P) / TC (Konsinyasi) / CC (Marketplace)
+  koliCount          Int               @default(1)  /// Jumlah koli fisik paket ini
+  notes              String?
+  status             RmaStatus         @default(RECEIVED)
+  isHandoverComplete Boolean           @default(false) /// Apakah sudah ada bukti serah terima kurir
+  handoverAt         DateTime?
+  handoverManifestId String?
+  receivedById       String
+  receivedAt         DateTime          @default(now())
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  // Relations
+  receivedBy       User              @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  handoverManifest HandoverManifest? @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  returnItems      ReturnItem[]
+
+  @@index([status])
+  @@index([rmaNumber])
+  @@index([trackingNumber])
+  @@index([tradeType])
+  @@index([handoverManifestId])
+  @@map("return_orders")
+}
+
+/// ReturnItem - Individual items within a return order
+model ReturnItem {
+  id             String           @id @default(cuid())
+  returnOrderId  String
+  sku            String
+  productName    String
+  quantity       Int
+  tradeType      TradeType        @default(TD)
+  ownershipType  ItemOwnership    @default(FIRST_PARTY)
+  merchantName   String?          /// Nama Seller (untuk TC & CC)
+  conditionNotes String?
+  currentBinId   String?
+  currentGrade   InspectionGrade?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  // Relations
+  returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  currentBin         InventoryBin?       @relation(fields: [currentBinId], references: [id], onDelete: SetNull)
+  inspectionRecords  InspectionRecord[]
+  dispositionActions DispositionAction[]
+
+  @@index([returnOrderId])
+  @@index([sku])
+  @@index([currentBinId])
+  @@map("return_items")
+}
+
+/// InspectionRecord - QC inspection results with grading
+model InspectionRecord {
+  id                String          @id @default(cuid())
+  returnItemId      String
+  inspectorId       String
+  grade             InspectionGrade
+  physicalCondition String
+  sealIntact        Boolean
+  matchesDescription Boolean
+  photoUrls         String[]
+  notes             String?
+  inspectedAt       DateTime        @default(now())
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  // Relations
+  returnItem ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  inspector  User       @relation("InspectorUser", fields: [inspectorId], references: [id], onDelete: Restrict)
+
+  @@index([returnItemId])
+  @@index([inspectorId])
+  @@index([grade])
+  @@map("inspection_records")
+}
+
+/// DispositionAction - What happens after grading (restock, return-to-merchant, scrap, etc.)
+model DispositionAction {
+  id                              String         @id @default(cuid())
+  returnItemId                    String
+  actionType                      DispositionType
+  performedById                   String
+  destinationBinId                String?
+  merchantDispatchTrackingNumber  String?
+  notes                           String?
+  executedAt                      DateTime       @default(now())
+  createdAt                       DateTime       @default(now())
+  updatedAt                       DateTime       @updatedAt
+
+  // Relations
+  returnItem     ReturnItem    @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  performedBy    User          @relation("PerformedByUser", fields: [performedById], references: [id], onDelete: Restrict)
+  destinationBin InventoryBin? @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
+
+  @@index([returnItemId])
+  @@index([actionType])
+  @@index([performedById])
+  @@map("disposition_actions")
+}
+
+/// InventoryBin - Warehouse bin/location tracking
+model InventoryBin {
+  id               String   @id @default(cuid())
+  code             String   @unique /// Format: "BIN-IB-001"
+  label            String
+  binType          BinType
+  capacity         Int
+  currentOccupancy Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  currentItems       ReturnItem[]
+  dispositionActions DispositionAction[]
+
+  @@index([binType])
+  @@map("inventory_bins")
+}
+
+/// AuditLog - Immutable audit trail for all state changes
+model AuditLog {
+  id            String   @id @default(cuid())
+  entityType    String
+  entityId      String
+  action        String
+  previousState Json?
+  newState      Json?
+  performedById String
+  ipAddress     String?
+  performedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  performedBy User @relation("AuditPerformedByUser", fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId])
+  @@index([performedById])
+  @@index([performedAt])
+  @@map("audit_logs")
+}

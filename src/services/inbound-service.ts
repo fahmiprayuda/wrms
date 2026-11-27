@@ -1,0 +1,229 @@
+import { prisma } from '@/lib/prisma';
+import { RmaStatus, ItemOwnership } from '@/types/domain';
+import { RmaStateMachine } from '@/services/rma-service';
+import { generateRmaNumber } from '@/constants/rma';
+import { createReturnOrderSchema, createReturnItemSchema } from '@/lib/validators/schemas';
+import { z } from 'zod';
+
+export const createInboundPayloadSchema = z.object({
+  trackingNumber: z.string().min(1, 'Nomor resi wajib diisi.').trim(),
+  courierName: z.string().min(1, 'Nama ekspedisi wajib diisi.').trim(),
+  senderName: z.string().min(1, 'Nama pengirim wajib diisi.').trim(),
+  senderContact: z.string().optional().default(''),
+  notes: z.string().optional().default(''),
+  // Item details
+  sku: z.string().min(1, 'SKU barang wajib diisi.').trim(),
+  productName: z.string().min(1, 'Nama produk wajib diisi.').trim(),
+  quantity: z.number().int().min(1).default(1),
+  ownershipType: z.enum(['FIRST_PARTY', 'MERCHANT', 'FBB']),
+  merchantName: z.string().optional().nullable(),
+  conditionNotes: z.string().optional().default(''),
+  stagingBinId: z.string().optional().nullable(),
+}).refine(
+  (data) => {
+    if (data.ownershipType !== 'FIRST_PARTY') {
+      return !!data.merchantName && data.merchantName.trim().length > 0;
+    }
+    return true;
+  },
+  {
+    message: 'Nama merchant wajib diisi untuk barang 3P (Merchant) dan FBB (Konsinyasi).',
+    path: ['merchantName'],
+  }
+);
+
+export type CreateInboundPayload = z.infer<typeof createInboundPayloadSchema>;
+
+/**
+ * Deteksi kurir otomatis berdasarkan format / awalan nomor resi
+ */
+export function detectCourierFromAwb(awb: string): string {
+  const cleanAwb = awb.trim().toUpperCase();
+  if (cleanAwb.startsWith('BES') || cleanAwb.startsWith('BLI')) return 'Blibli Express Service (BES)';
+  if (cleanAwb.startsWith('JNE') || /^\d{15,16}$/.test(cleanAwb)) return 'JNE Express';
+  if (cleanAwb.startsWith('00') && cleanAwb.length === 12) return 'SiCepat';
+  if (cleanAwb.startsWith('JT') || cleanAwb.startsWith('JP') || cleanAwb.startsWith('JX')) return 'J&T Express';
+  if (cleanAwb.startsWith('1000') || cleanAwb.startsWith('ANT')) return 'Anteraja';
+  return 'Lainnya / Manual';
+}
+
+export class InboundService {
+  /**
+   * Registrasi paket retur baru dengan jaminan ACID Transaction (ADR-003)
+   */
+  static async createInbound(data: CreateInboundPayload, receivedById: string) {
+    const validated = createInboundPayloadSchema.parse(data);
+
+    return await prisma.$transaction(async (tx) => {
+      // 1. Generate RMA Number secara sequential
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const todayCount = await tx.returnOrder.count({
+        where: {
+          createdAt: { gte: todayStart },
+        },
+      });
+      const rmaNumber = generateRmaNumber(todayCount + 1);
+
+      // 2. Buat ReturnOrder induk
+      const returnOrder = await tx.returnOrder.create({
+        data: {
+          rmaNumber,
+          trackingNumber: validated.trackingNumber,
+          courierName: validated.courierName,
+          senderName: validated.senderName,
+          senderContact: validated.senderContact || '',
+          notes: validated.notes || '',
+          status: RmaStatus.RECEIVED,
+          receivedById,
+        },
+      });
+
+      // 3. Buat ReturnItem terkait
+      const returnItem = await tx.returnItem.create({
+        data: {
+          returnOrderId: returnOrder.id,
+          sku: validated.sku,
+          productName: validated.productName,
+          quantity: validated.quantity,
+          ownershipType: validated.ownershipType as ItemOwnership,
+          merchantName: validated.ownershipType === 'FIRST_PARTY' ? null : validated.merchantName,
+          conditionNotes: validated.conditionNotes || '',
+          currentBinId: validated.stagingBinId || null,
+        },
+      });
+
+      // 4. Update kapasitas occupancy bin jika bin dipilih
+      if (validated.stagingBinId) {
+        await tx.inventoryBin.update({
+          where: { id: validated.stagingBinId },
+          data: {
+            currentOccupancy: {
+              increment: validated.quantity,
+            },
+          },
+        });
+      }
+
+      // 5. Catat ke AuditLog (Zero-Data-Loss Audit)
+      await tx.auditLog.create({
+        data: {
+          entityType: 'ReturnOrder',
+          entityId: returnOrder.id,
+          action: 'INBOUND_REGISTERED',
+          newState: {
+            rmaNumber,
+            trackingNumber: validated.trackingNumber,
+            itemSku: validated.sku,
+            ownershipType: validated.ownershipType,
+            quantity: validated.quantity,
+            binId: validated.stagingBinId,
+          },
+          performedById: receivedById,
+        },
+      });
+
+      return { returnOrder, returnItem };
+    });
+  }
+
+  /**
+   * Transisi status RMA (misal dari RECEIVED ke UNBOXED atau UNDER_INSPECTION)
+   */
+  static async transitionStatus(orderId: string, targetStatus: RmaStatus, performedById: string) {
+    const order = await prisma.returnOrder.findUnique({
+      where: { id: orderId },
+      include: { returnItems: true },
+    });
+
+    if (!order) {
+      throw new Error(`Return Order dengan ID "${orderId}" tidak ditemukan.`);
+    }
+
+    // Validasi aturan State Machine (ADR-002)
+    RmaStateMachine.validateTransition(order.status as RmaStatus, targetStatus);
+
+    return await prisma.$transaction(async (tx) => {
+      const updatedOrder = await tx.returnOrder.update({
+        where: { id: orderId },
+        data: { status: targetStatus },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          entityType: 'ReturnOrder',
+          entityId: orderId,
+          action: 'STATUS_TRANSITION',
+          previousState: { status: order.status },
+          newState: { status: targetStatus },
+          performedById,
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  /**
+   * Handover paket yang sudah diterima fisik dari Inbound ke Tim QC
+   * Transisi State Machine: RECEIVED -> UNBOXED -> UNDER_INSPECTION
+   */
+  static async handoverToQc(orderIds: string[], performedById: string) {
+    if (!orderIds || orderIds.length === 0) {
+      throw new Error('Pilih minimal 1 paket RMA untuk diserahkan ke tim QC.');
+    }
+
+    return await prisma.$transaction(async (tx) => {
+      const orders = await tx.returnOrder.findMany({
+        where: { id: { in: orderIds } },
+      });
+
+      if (orders.length === 0) {
+        throw new Error('Data paket RMA tidak ditemukan.');
+      }
+
+      const updatedOrders = [];
+
+      for (const order of orders) {
+        if (!order.isHandoverComplete) {
+          throw new Error(
+            `Paket ${order.rmaNumber} belum selesai serah terima kurir (belum ada manifest).`
+          );
+        }
+
+        let currentStatus = order.status as RmaStatus;
+
+        if (currentStatus === RmaStatus.RECEIVED) {
+          RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNBOXED);
+          currentStatus = RmaStatus.UNBOXED;
+        }
+
+        RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNDER_INSPECTION);
+
+        const updated = await tx.returnOrder.update({
+          where: { id: order.id },
+          data: { status: RmaStatus.UNDER_INSPECTION },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            entityType: 'ReturnOrder',
+            entityId: order.id,
+            action: 'HANDOVER_TO_QC',
+            previousState: { status: order.status },
+            newState: { status: RmaStatus.UNDER_INSPECTION },
+            performedById,
+          },
+        });
+
+        updatedOrders.push(updated);
+      }
+
+      return updatedOrders;
+    });
+  }
+}
+
+export const handoverToQcSchema = z.object({
+  orderIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 paket RMA.'),
+});
