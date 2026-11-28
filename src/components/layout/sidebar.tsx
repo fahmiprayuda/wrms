@@ -13,13 +13,16 @@ import {
   ScrollText,
   Warehouse,
   FileText,
+  Database,
 } from 'lucide-react';
+import type { UserRole } from '@/types/domain';
 
 interface NavItem {
   name: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
+  roles?: UserRole[];
 }
 
 const navItems: NavItem[] = [
@@ -29,11 +32,16 @@ const navItems: NavItem[] = [
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
   { name: 'Disposition Engine', href: '/disposition', icon: Split },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
+  { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
   { name: 'Audit Trail Logs', href: '/reports', icon: ScrollText },
 ];
 
-export function Sidebar() {
+export function Sidebar({ userRole }: { userRole?: UserRole }) {
   const pathname = usePathname();
+
+  const visibleNavItems = navItems.filter(
+    (item) => !item.roles || (userRole && item.roles.includes(userRole))
+  );
 
   return (
     <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 select-none shadow-xs">
@@ -74,7 +82,7 @@ export function Sidebar() {
 
         {/* Navigation List */}
         <nav className="p-3 space-y-0.5 mt-2">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href));
             const Icon = item.icon;
 

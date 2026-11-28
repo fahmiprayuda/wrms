@@ -1,5 +1,6 @@
 import { PrismaClient, UserRole, ItemOwnership, RmaStatus, InspectionGrade, DispositionType, BinType, TradeType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { seedMasterData } from './seed-master-data';
 
 const prisma = new PrismaClient();
 
@@ -272,6 +273,8 @@ async function main() {
       performedById: operator.id,
     },
   });
+
+  await seedMasterData(prisma);
 
   console.log('✅ Seeding completed with realistic TD, TC, and CC master data!');
 }

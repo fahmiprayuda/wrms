@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { MasterDataService } from '@/services/master-data-service';
 import { z } from 'zod';
 
 export const scannedItemSchema = z.object({
@@ -20,7 +21,8 @@ export type CreateHandoverInput = z.infer<typeof createHandoverSchema>;
 
 export class HandoverService {
   /**
-   * Cari data paket retur di database master berdasarkan RMA atau No. Resi (AWB)
+   * Cari data paket retur berdasarkan RMA atau No. Resi (AWB).
+   * Prioritas: cek tabel operasional (return_orders), lalu fallback ke Master Data (master_rma_orders).
    */
   static async lookupCode(code: string) {
     const clean = code.trim();
@@ -39,7 +41,14 @@ export class HandoverService {
       },
     });
 
-    return order;
+    if (order) {
+      return {
+        ...order,
+        source: 'OPERATIONAL' as const,
+      };
+    }
+
+    return await MasterDataService.lookupByCode(clean);
   }
 
   /**
@@ -105,20 +114,40 @@ export class HandoverService {
           });
           updatedOrderIds.push(existing.id);
         } else {
-          // Jika RMA belum ada di master DB, buat record ReturnOrder baru agar tetap tercatat di manifest & daftar paket diterima
+          // Cek apakah paket ada di Master Data eksternal (master_rma_orders)
+          const master =
+            (await MasterDataService.lookupByCode(item.rmaNumber, tx)) ||
+            (await MasterDataService.lookupByCode(item.trackingNumber, tx));
+
           const created = await tx.returnOrder.create({
             data: {
-              rmaNumber: item.rmaNumber,
-              trackingNumber: item.trackingNumber,
-              courierName: validated.logisticsPartner,
-              senderName: 'Customer Retur',
-              senderContact: '',
+              rmaNumber: master?.rmaNumber || item.rmaNumber,
+              trackingNumber: item.trackingNumber || master?.trackingNumber || '',
+              courierName: validated.logisticsPartner || master?.courierName || 'Lainnya',
+              senderName: master?.senderName || 'Customer Retur',
+              senderContact: master?.senderContact || '',
+              tradeType: master?.tradeType || 'TD',
               koliCount: item.koliCount,
+              notes: master?.notes || '',
               status: 'RECEIVED',
               isHandoverComplete: true,
               handoverAt: new Date(),
               handoverManifestId: manifest.id,
               receivedById,
+              ...(master?.returnItems && master.returnItems.length > 0
+                ? {
+                    returnItems: {
+                      create: master.returnItems.map((mi) => ({
+                        sku: mi.sku,
+                        productName: mi.productName,
+                        quantity: mi.quantity,
+                        tradeType: mi.tradeType,
+                        ownershipType: mi.ownershipType,
+                        merchantName: mi.merchantName,
+                      })),
+                    },
+                  }
+                : {}),
             },
           });
           updatedOrderIds.push(created.id);
