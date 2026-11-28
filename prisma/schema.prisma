@@ -305,3 +305,53 @@ model AuditLog {
   @@index([performedAt])
   @@map("audit_logs")
 }
+
+// ============================================================================
+// Dummy Master Data (Simulasi Data Referensi Eksternal OMS / ERP Blibli)
+// ============================================================================
+
+/// MasterRmaOrder - Data referensi RMA dari sistem pusat sebelum paket tiba di gudang
+model MasterRmaOrder {
+  id             String    @id @default(cuid())
+  rmaNumber      String    @unique
+  trackingNumber String    @unique
+  courierName    String
+  senderName     String
+  senderContact  String
+  tradeType      TradeType @default(TD)
+  expectedKoli   Int       @default(1)
+  returnReason   String?
+  warehouseCode  String    @default("WH-JKT-01")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  items MasterRmaItem[]
+
+  @@index([rmaNumber])
+  @@index([trackingNumber])
+  @@index([tradeType])
+  @@index([courierName])
+  @@map("master_rma_orders")
+}
+
+/// MasterRmaItem - Rincian SKU barang pada MasterRmaOrder
+model MasterRmaItem {
+  id            String        @id @default(cuid())
+  masterOrderId String
+  sku           String
+  productName   String
+  quantity      Int           @default(1)
+  tradeType     TradeType     @default(TD)
+  ownershipType ItemOwnership @default(FIRST_PARTY)
+  merchantName  String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relations
+  masterOrder MasterRmaOrder @relation(fields: [masterOrderId], references: [id], onDelete: Cascade)
+
+  @@index([masterOrderId])
+  @@index([sku])
+  @@map("master_rma_items")
+}

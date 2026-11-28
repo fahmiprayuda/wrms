@@ -12,6 +12,7 @@
     "test:coverage": "vitest run --coverage",
     "db:migrate": "npx prisma migrate dev",
     "db:seed": "npx prisma db seed",
+    "db:seed-master": "npx tsx prisma/seed-master-data.ts",
     "db:studio": "npx prisma studio",
     "db:generate": "npx prisma generate"
   },

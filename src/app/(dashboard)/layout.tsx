@@ -18,7 +18,7 @@ export default async function DashboardLayout({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
       {/* Sidebar Navigation */}
-      <Sidebar />
+      <Sidebar userRole={session.user.role} />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
