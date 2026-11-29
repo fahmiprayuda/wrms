@@ -52,20 +52,28 @@ export class InspectionService {
 
       // 2. Transisi status RMA via State Machine
       // Dari RECEIVED -> UNBOXED -> UNDER_INSPECTION -> GRADED
+      // Khusus Re-QC (needsReQc === true), izinkan inspeksi ulang dari GRADED / DISPOSITION_PENDING
       let currentStatus = order.status as RmaStatus;
+      const isReQc = Boolean(order.needsReQc);
 
       if (currentStatus === RmaStatus.RECEIVED) {
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNBOXED);
         currentStatus = RmaStatus.UNBOXED;
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNDER_INSPECTION);
         currentStatus = RmaStatus.UNDER_INSPECTION;
+        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       } else if (currentStatus === RmaStatus.UNBOXED) {
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNDER_INSPECTION);
         currentStatus = RmaStatus.UNDER_INSPECTION;
+        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
+      } else if (
+        isReQc &&
+        (currentStatus === RmaStatus.GRADED || currentStatus === RmaStatus.DISPOSITION_PENDING)
+      ) {
+        // Re-QC diperbolehkan ketika ada kedatangan susulan atau kembali dari Service Center
+      } else {
+        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       }
-
-      // Final step ke GRADED
-      RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
 
       // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001)
       const disposition = DispositionService.determine(
@@ -73,10 +81,11 @@ export class InspectionService {
         validated.grade as InspectionGrade
       );
 
-      // 4. Buat record inspeksi baru
+      // 4. Buat record inspeksi baru (terkait dengan shipmentId jika dipilih)
       const inspectionRecord = await tx.inspectionRecord.create({
         data: {
           returnItemId: item.id,
+          shipmentId: validated.shipmentId || null,
           inspectorId,
           grade: validated.grade,
           physicalCondition: validated.physicalCondition,
@@ -96,11 +105,13 @@ export class InspectionService {
         },
       });
 
-      // 6. Update status order induk menjadi GRADED
+      // 6. Update status order induk menjadi GRADED & reset flag needsReQc
       await tx.returnOrder.update({
         where: { id: order.id },
         data: {
           status: RmaStatus.GRADED,
+          needsReQc: false,
+          reQcReason: null,
         },
       });
 
@@ -109,7 +120,7 @@ export class InspectionService {
         data: {
           entityType: 'ReturnItem',
           entityId: item.id,
-          action: 'QC_INSPECTION_COMPLETED',
+          action: isReQc ? 'QC_REINSPECTION_COMPLETED' : 'QC_INSPECTION_COMPLETED',
           previousState: {
             grade: item.currentGrade,
             rmaStatus: order.status,
@@ -187,7 +198,6 @@ export class InspectionService {
           include: {
             inspectionRecords: {
               orderBy: { inspectedAt: 'desc' },
-              take: 1,
               include: {
                 inspector: {
                   select: { name: true, email: true },
@@ -198,6 +208,21 @@ export class InspectionService {
           },
         },
         handoverManifest: true,
+        shipments: {
+          orderBy: { shipmentSeq: 'asc' },
+          include: {
+            handoverManifest: { select: { manifestNumber: true } },
+            qcHandoverManifest: { select: { manifestNumber: true } },
+            inspectionRecords: {
+              orderBy: { inspectedAt: 'desc' },
+              include: {
+                inspector: {
+                  select: { name: true, email: true },
+                },
+              },
+            },
+          },
+        },
         receivedBy: {
           select: { name: true, email: true },
         },
@@ -236,6 +261,13 @@ export class InspectionService {
           },
         },
         handoverManifest: true,
+        shipments: {
+          orderBy: { shipmentSeq: 'asc' },
+          include: {
+            handoverManifest: { select: { manifestNumber: true } },
+            qcHandoverManifest: { select: { manifestNumber: true } },
+          },
+        },
         receivedBy: {
           select: { name: true, email: true },
         },

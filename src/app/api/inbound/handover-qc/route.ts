@@ -19,7 +19,8 @@ export async function POST(req: NextRequest) {
     const result = await InboundService.handoverToQc(
       parsed.orderIds,
       userId,
-      parsed.receivedByQcName
+      parsed.receivedByQcName,
+      parsed.shipmentIds
     );
 
     return NextResponse.json({

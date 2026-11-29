@@ -166,30 +166,22 @@ export class InboundService {
 
   /**
    * Handover paket yang sudah diterima fisik dari Inbound ke Tim QC
-   * Transisi State Machine: RECEIVED -> UNBOXED -> UNDER_INSPECTION
-   * Sekaligus mencatat checkpoint waktu (qcHandoverAt) & menerbitkan QcHandoverManifest
+   * Mendukung handover berdasarkan shipmentIds (termasuk paket susulan) maupun orderIds (legacy).
    */
   static async handoverToQc(
     orderIds: string[],
     performedById: string,
-    receivedByQcName?: string
+    receivedByQcName?: string,
+    shipmentIds?: string[]
   ) {
-    if (!orderIds || orderIds.length === 0) {
+    const hasShipments = Array.isArray(shipmentIds) && shipmentIds.length > 0;
+    const hasOrders = Array.isArray(orderIds) && orderIds.length > 0;
+    if (!hasShipments && !hasOrders) {
       throw new Error('Pilih minimal 1 paket RMA untuk diserahkan ke tim QC.');
     }
 
     return await prisma.$transaction(async (tx) => {
-      const orders = await tx.returnOrder.findMany({
-        where: { id: { in: orderIds } },
-      });
-
-      if (orders.length === 0) {
-        throw new Error('Data paket RMA tidak ditemukan.');
-      }
-
       const handoverTime = new Date();
-
-      // Generate Manifest Number: QC-MNF-YYYYMMDD-XXXX
       const dateStr = handoverTime.toISOString().slice(0, 10).replace(/-/g, '');
       const todayStart = new Date(handoverTime);
       todayStart.setHours(0, 0, 0, 0);
@@ -198,6 +190,116 @@ export class InboundService {
         where: { createdAt: { gte: todayStart } },
       });
       const manifestNumber = `QC-MNF-${dateStr}-${String(countToday + 1).padStart(4, '0')}`;
+
+      const updatedOrders: any[] = [];
+
+      if (hasShipments) {
+        const shipments = await tx.returnShipment.findMany({
+          where: { id: { in: shipmentIds } },
+          include: { returnOrder: true },
+        });
+
+        if (shipments.length === 0) {
+          throw new Error('Data kedatangan paket tidak ditemukan.');
+        }
+
+        const totalKoli = shipments.reduce((acc, s) => acc + s.koliCount, 0);
+        const totalPackages = shipments.length;
+
+        const qcManifest = await tx.qcHandoverManifest.create({
+          data: {
+            manifestNumber,
+            totalKoli,
+            totalPackages,
+            handedOverById: performedById,
+            receivedByQcName: receivedByQcName?.trim() || null,
+          },
+        });
+
+        for (const sh of shipments) {
+          if (sh.qcHandoverAt) {
+            throw new Error(
+              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah pernah diserahkan ke tim QC.`
+            );
+          }
+
+          await tx.returnShipment.update({
+            where: { id: sh.id },
+            data: {
+              qcHandoverAt: handoverTime,
+              qcHandoverManifestId: qcManifest.id,
+            },
+          });
+
+          const order = sh.returnOrder;
+          let nextStatus = order.status as RmaStatus;
+          if (nextStatus === RmaStatus.RECEIVED) {
+            RmaStateMachine.validateTransition(nextStatus, RmaStatus.UNBOXED);
+            nextStatus = RmaStatus.UNBOXED;
+            RmaStateMachine.validateTransition(nextStatus, RmaStatus.UNDER_INSPECTION);
+            nextStatus = RmaStatus.UNDER_INSPECTION;
+          }
+
+          const updated = await tx.returnOrder.update({
+            where: { id: order.id },
+            data: {
+              status: nextStatus,
+              qcHandoverAt: handoverTime,
+              qcHandoverById: performedById,
+              qcHandoverManifestId: qcManifest.id,
+              ...(sh.shipmentType === 'SUPPLEMENTARY'
+                ? {
+                    needsReQc: true,
+                    reQcReason: `Kedatangan fisik susulan #${sh.shipmentSeq} (AWB: ${sh.trackingNumber})`,
+                  }
+                : {}),
+            },
+          });
+
+          await tx.auditLog.create({
+            data: {
+              entityType: 'ReturnOrder',
+              entityId: order.id,
+              action: 'HANDOVER_TO_QC',
+              previousState: { status: order.status },
+              newState: {
+                status: nextStatus,
+                shipmentSeq: sh.shipmentSeq,
+                shipmentType: sh.shipmentType,
+                qcHandoverAt: handoverTime.toISOString(),
+                qcManifestNumber: manifestNumber,
+              },
+              performedById,
+            },
+          });
+
+          updatedOrders.push(updated);
+        }
+
+        const fullManifest = await tx.qcHandoverManifest.findUnique({
+          where: { id: qcManifest.id },
+          include: {
+            returnOrders: true,
+            returnShipments: {
+              include: {
+                returnOrder: { select: { rmaNumber: true } },
+              },
+            },
+            handedOverBy: { select: { name: true, email: true } },
+          },
+        });
+
+        return { updatedOrders, qcManifest: fullManifest };
+      }
+
+      // Legacy fallback via orderIds
+      const orders = await tx.returnOrder.findMany({
+        where: { id: { in: orderIds } },
+      });
+
+      if (orders.length === 0) {
+        throw new Error('Data paket RMA tidak ditemukan.');
+      }
 
       const totalKoli = orders.reduce((acc, o) => acc + o.koliCount, 0);
       const totalPackages = orders.length;
@@ -211,8 +313,6 @@ export class InboundService {
           receivedByQcName: receivedByQcName?.trim() || null,
         },
       });
-
-      const updatedOrders = [];
 
       for (const order of orders) {
         if (!order.isHandoverComplete) {
@@ -240,6 +340,17 @@ export class InboundService {
           },
         });
 
+        await tx.returnShipment.updateMany({
+          where: {
+            returnOrderId: order.id,
+            qcHandoverAt: null,
+          },
+          data: {
+            qcHandoverAt: handoverTime,
+            qcHandoverManifestId: qcManifest.id,
+          },
+        });
+
         await tx.auditLog.create({
           data: {
             entityType: 'ReturnOrder',
@@ -262,6 +373,11 @@ export class InboundService {
         where: { id: qcManifest.id },
         include: {
           returnOrders: true,
+          returnShipments: {
+            include: {
+              returnOrder: { select: { rmaNumber: true } },
+            },
+          },
           handedOverBy: { select: { name: true, email: true } },
         },
       });
@@ -271,7 +387,13 @@ export class InboundService {
   }
 }
 
-export const handoverToQcSchema = z.object({
-  orderIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 paket RMA.'),
-  receivedByQcName: z.string().optional(),
-});
+export const handoverToQcSchema = z
+  .object({
+    orderIds: z.array(z.string().min(1)).optional().default([]),
+    shipmentIds: z.array(z.string().min(1)).optional().default([]),
+    receivedByQcName: z.string().optional(),
+  })
+  .refine(
+    (data) => data.orderIds.length > 0 || data.shipmentIds.length > 0,
+    { message: 'Pilih minimal 1 paket RMA.', path: ['orderIds'] }
+  );

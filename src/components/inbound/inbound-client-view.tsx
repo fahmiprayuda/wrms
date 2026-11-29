@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ScanBarcode,
@@ -55,6 +56,11 @@ interface ManifestRecord {
 
 interface ReceivedOrderRecord {
   id: string;
+  orderId?: string;
+  shipmentId?: string | null;
+  shipmentSeq?: number;
+  shipmentType?: string;
+  isPendingQc?: boolean;
   rmaNumber: string;
   trackingNumber: string;
   courierName: string;
@@ -70,6 +76,8 @@ interface ReceivedOrderRecord {
     driverName: string;
   } | null;
 }
+
+const INBOUND_SESSION_STORAGE_KEY = 'wrms_inbound_handover_session_v1';
 
 interface InboundClientViewProps {
   initialReceivedOrders: ReceivedOrderRecord[];
@@ -110,12 +118,85 @@ export function InboundClientView({
       productName?: string;
       tradeType?: string;
       merchantName?: string | null;
+      isSupplementary?: boolean;
+      supplementaryNotes?: string;
     }>
   >([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [generatedManifest, setGeneratedManifest] = useState<any | null>(null);
   const [loadingManifestId, setLoadingManifestId] = useState<string | null>(null);
+  const hasHydratedSessionRef = useRef(false);
+
+  // Pulihkan draft sesi meja serah terima dari localStorage saat halaman dimuat
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(INBOUND_SESSION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.logisticsPartner === 'string' && parsed.logisticsPartner) {
+          setLogisticsPartner(parsed.logisticsPartner);
+        }
+        if (typeof parsed.driverName === 'string' && parsed.driverName) {
+          setDriverName(parsed.driverName);
+        }
+        if (typeof parsed.vehiclePlate === 'string') {
+          setVehiclePlate(parsed.vehiclePlate);
+        }
+        if (typeof parsed.notes === 'string') {
+          setNotes(parsed.notes);
+        }
+        if (Array.isArray(parsed.sessionItems) && parsed.sessionItems.length > 0) {
+          setSessionItems(parsed.sessionItems);
+          setLastScannedNotice(
+            `✓ Draft sesi sebelumnya dipulihkan (${parsed.sessionItems.length} paket).`
+          );
+        }
+      }
+    } catch (err) {
+      console.error('Gagal memulihkan draft sesi inbound:', err);
+    } finally {
+      hasHydratedSessionRef.current = true;
+    }
+  }, []);
+
+  // Simpan otomatis setiap perubahan draft sesi ke localStorage agar aman saat refresh / lost connect
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current) return;
+    try {
+      if (sessionItems.length === 0) {
+        window.localStorage.removeItem(INBOUND_SESSION_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(
+          INBOUND_SESSION_STORAGE_KEY,
+          JSON.stringify({
+            logisticsPartner,
+            driverName,
+            vehiclePlate,
+            notes,
+            sessionItems,
+          })
+        );
+      }
+    } catch (err) {
+      console.error('Gagal menyimpan draft sesi inbound:', err);
+    }
+  }, [logisticsPartner, driverName, vehiclePlate, notes, sessionItems]);
+
+  const handleClearSessionDraft = () => {
+    if (sessionItems.length === 0) return;
+    if (!window.confirm(`Hapus semua ${sessionItems.length} paket dari daftar sesi ini?`)) {
+      return;
+    }
+    setSessionItems([]);
+    setEditingIndex(null);
+    setLastScannedNotice(null);
+    try {
+      window.localStorage.removeItem(INBOUND_SESSION_STORAGE_KEY);
+    } catch {
+      // ignore storage error
+    }
+  };
 
   // Inline edit state untuk baris di tabel sesi
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -151,11 +232,11 @@ export function InboundClientView({
       prev.map((it, i) =>
         i === idx
           ? {
-              ...it,
-              rmaNumber: cleanRma,
-              trackingNumber: cleanAwb,
-              koliCount: Math.max(1, Number(editKoli) || 1),
-            }
+            ...it,
+            rmaNumber: cleanRma,
+            trackingNumber: cleanAwb,
+            koliCount: Math.max(1, Number(editKoli) || 1),
+          }
           : it
       )
     );
@@ -204,7 +285,12 @@ export function InboundClientView({
     setReceivedOrders((prev) =>
       prev.map((ord) =>
         handedOverIds.includes(ord.id)
-          ? { ...ord, status: 'UNDER_INSPECTION', qcHandoverAt: handoverTimestamp }
+          ? {
+              ...ord,
+              isPendingQc: false,
+              status: ord.status === 'RECEIVED' ? 'UNDER_INSPECTION' : ord.status,
+              qcHandoverAt: handoverTimestamp,
+            }
           : ord
       )
     );
@@ -327,6 +413,27 @@ export function InboundClientView({
       return;
     }
 
+    // Cek apakah RMA sudah pernah diterima sebelumnya di gudang (Susulan / Ketinggalan di Hub)
+    let isSupplementary = false;
+    let supplementaryNotes = '';
+    if (lookupFeedback?.isAlreadyInWarehouse) {
+      const prevDate = lookupFeedback.handoverAt
+        ? new Date(lookupFeedback.handoverAt).toLocaleString('id-ID', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })
+        : 'sebelumnya';
+      const confirmed = window.confirm(
+        `⚠️ Paket ${rma} sudah pernah diterima di gudang pada ${prevDate} (Status: ${lookupFeedback.status}).\n\nApakah paket ini adalah SUSULAN KELENGKAPAN / KOLI TERTINGGAL DI HUB?\n(Klik OK untuk mencatat sebagai paket susulan tanpa double stock)`
+      );
+      if (!confirmed) {
+        awbInputRef.current?.focus();
+        return;
+      }
+      isSupplementary = true;
+      supplementaryNotes = 'Susulan kelengkapan / koli tertinggal di hub';
+    }
+
     const addedKoli = Number(scanKoli) || 1;
 
     setSessionItems((prev) => [
@@ -338,10 +445,16 @@ export function InboundClientView({
         productName: lookupFeedback?.returnItems?.[0]?.productName || 'Barang Retur Terdaftar',
         tradeType: lookupFeedback?.tradeType || 'TD',
         merchantName: lookupFeedback?.returnItems?.[0]?.merchantName,
+        isSupplementary,
+        supplementaryNotes,
       },
     ]);
 
-    setLastScannedNotice(`✓ Paket ${rma} (${addedKoli} Koli) berhasil ditambahkan!`);
+    setLastScannedNotice(
+      isSupplementary
+        ? `✓ Paket Susulan ${rma} (${addedKoli} Koli) ditambahkan!`
+        : `✓ Paket ${rma} (${addedKoli} Koli) berhasil ditambahkan!`
+    );
 
     // Reset cell tembak barcode untuk paket berikutnya
     setScanRma('');
@@ -392,6 +505,8 @@ export function InboundClientView({
             rmaNumber: it.rmaNumber,
             trackingNumber: it.trackingNumber,
             koliCount: it.koliCount,
+            isSupplementary: Boolean(it.isSupplementary),
+            supplementaryNotes: it.supplementaryNotes || '',
           })),
         }),
       });
@@ -404,30 +519,71 @@ export function InboundClientView({
 
       // Sukses: Buka modal cetak bukti manifest & tambahkan ke daftar paket diterima
       setGeneratedManifest(json.data);
-      if (json.data.returnOrders && Array.isArray(json.data.returnOrders)) {
-        const newlyHandedOver: ReceivedOrderRecord[] = json.data.returnOrders.map((ro: any) => ({
-          id: ro.id,
-          rmaNumber: ro.rmaNumber,
-          trackingNumber: ro.trackingNumber,
-          courierName: ro.courierName || json.data.logisticsPartner,
-          koliCount: ro.koliCount,
-          status: ro.status || 'RECEIVED',
-          handoverAt: ro.handoverAt || json.data.createdAt,
-          handoverManifest: {
-            id: json.data.id,
-            manifestNumber: json.data.manifestNumber,
-            logisticsPartner: json.data.logisticsPartner,
-            driverName: json.data.driverName,
-          },
-        }));
+      const sourceShipments =
+        json.data.returnShipments && Array.isArray(json.data.returnShipments)
+          ? json.data.returnShipments.map((rs: any) => ({
+              id: rs.id,
+              orderId: rs.returnOrderId,
+              shipmentId: rs.id,
+              shipmentSeq: rs.shipmentSeq,
+              shipmentType: rs.shipmentType,
+              isPendingQc: !rs.qcHandoverAt,
+              rmaNumber: rs.returnOrder?.rmaNumber || '—',
+              trackingNumber: rs.trackingNumber,
+              courierName: rs.courierName || json.data.logisticsPartner,
+              koliCount: rs.koliCount,
+              status: rs.qcHandoverAt
+                ? rs.returnOrder?.status || 'UNDER_INSPECTION'
+                : 'RECEIVED',
+              handoverAt: rs.handoverAt || json.data.createdAt,
+              qcHandoverAt: rs.qcHandoverAt || null,
+              handoverManifest: {
+                id: json.data.id,
+                manifestNumber: json.data.manifestNumber,
+                logisticsPartner: json.data.logisticsPartner,
+                driverName: json.data.driverName,
+              },
+            }))
+          : (json.data.returnOrders || []).map((ro: any) => ({
+              id: ro.id,
+              orderId: ro.id,
+              shipmentId: null,
+              shipmentSeq: 1,
+              shipmentType: 'MAIN',
+              isPendingQc: !ro.qcHandoverAt && (ro.status || 'RECEIVED') === 'RECEIVED',
+              rmaNumber: ro.rmaNumber,
+              trackingNumber: ro.trackingNumber,
+              courierName: ro.courierName || json.data.logisticsPartner,
+              koliCount: ro.koliCount,
+              status: ro.status || 'RECEIVED',
+              handoverAt: ro.handoverAt || json.data.createdAt,
+              qcHandoverAt: ro.qcHandoverAt || null,
+              handoverManifest: {
+                id: json.data.id,
+                manifestNumber: json.data.manifestNumber,
+                logisticsPartner: json.data.logisticsPartner,
+                driverName: json.data.driverName,
+              },
+            }));
+
+      if (sourceShipments.length > 0) {
         setReceivedOrders((prev) => {
           const existingIds = new Set(prev.map((p) => p.id));
-          const merged = [...newlyHandedOver.filter((n) => !existingIds.has(n.id)), ...prev];
+          const merged = [
+            ...sourceShipments.filter((n: ReceivedOrderRecord) => !existingIds.has(n.id)),
+            ...prev,
+          ];
           return merged;
         });
       }
       setSessionItems([]);
+      setNotes('');
       setLastScannedNotice(null);
+      try {
+        window.localStorage.removeItem(INBOUND_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore storage error
+      }
       router.refresh();
     } catch (err) {
       console.error(err);
@@ -441,11 +597,14 @@ export function InboundClientView({
   const currentTotalKoli = sessionItems.reduce((acc, it) => acc + it.koliCount, 0);
 
   // Filtering Paket Diterima (Handover ke QC)
-  const pendingQcOrders = receivedOrders.filter((o) => o.status === 'RECEIVED');
+  const isEntryPendingQc = (o: ReceivedOrderRecord) =>
+    o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
+  const pendingQcOrders = receivedOrders.filter(isEntryPendingQc);
   const pendingQcCount = pendingQcOrders.length;
   const filteredReceivedOrders = receivedOrders.filter((o) => {
-    if (receivedStatusFilter === 'PENDING_QC' && o.status !== 'RECEIVED') return false;
-    if (receivedStatusFilter === 'SENT_QC' && o.status === 'RECEIVED') return false;
+    const pending = isEntryPendingQc(o);
+    if (receivedStatusFilter === 'PENDING_QC' && !pending) return false;
+    if (receivedStatusFilter === 'SENT_QC' && pending) return false;
 
     const q = receivedSearch.trim().toLowerCase();
     if (!q) return true;
@@ -517,11 +676,10 @@ export function InboundClientView({
             <PackageCheck className="w-4 h-4" />
             <span>Paket Diterima (Serah ke QC)</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                pendingQcCount > 0
-                  ? 'bg-amber-100 text-amber-800 font-semibold'
-                  : 'bg-slate-100 text-slate-700'
-              }`}
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${pendingQcCount > 0
+                ? 'bg-amber-100 text-amber-800 font-semibold'
+                : 'bg-slate-100 text-slate-700'
+                }`}
             >
               {pendingQcCount}
             </span>
@@ -733,13 +891,27 @@ export function InboundClientView({
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <div className="text-right font-mono">
                   <div className="text-[10px] text-slate-500 uppercase">Total Koli Sesi Ini</div>
                   <div className="text-sm font-bold text-[#0A66C2]">
                     {currentTotalKoli} Koli ({sessionItems.length} Paket)
                   </div>
                 </div>
+
+                {sessionItems.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    onClick={handleClearSessionDraft}
+                    disabled={isSubmitting}
+                    className="gap-1.5 text-rose-600 border-rose-200 hover:bg-rose-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Kosongkan Sesi</span>
+                  </Button>
+                )}
 
                 <Button
                   variant="primary"
@@ -769,8 +941,8 @@ export function InboundClientView({
                   <thead>
                     <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                       <th className="py-2.5 px-3">No.</th>
-                      <th className="py-2.5 px-3">Kode RMA</th>
                       <th className="py-2.5 px-3">No. Resi (AWB)</th>
+                      <th className="py-2.5 px-3">Kode RMA</th>
                       <th className="py-2.5 px-3 text-right">Koli Fisik</th>
                       <th className="py-2.5 px-3 text-right">Aksi</th>
                     </tr>
@@ -781,23 +953,6 @@ export function InboundClientView({
                       return (
                         <tr key={`${item.rmaNumber}-${idx}`} className="hover:bg-slate-50/50">
                           <td className="py-2.5 px-3 font-mono text-slate-400">{idx + 1}</td>
-                          <td className="py-2.5 px-3 font-mono font-bold text-[#0A66C2]">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                required
-                                value={editRma}
-                                onChange={(e) => setEditRma(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') saveEditingItem(idx);
-                                  if (e.key === 'Escape') cancelEditingItem();
-                                }}
-                                className="w-32 px-2 py-1 text-xs font-mono border border-[#0A66C2] rounded bg-white text-slate-900 focus:outline-none"
-                              />
-                            ) : (
-                              item.rmaNumber
-                            )}
-                          </td>
                           <td className="py-2.5 px-3 font-mono text-slate-800">
                             {isEditing ? (
                               <input
@@ -813,6 +968,30 @@ export function InboundClientView({
                               />
                             ) : (
                               item.trackingNumber
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-[#0A66C2]">
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                required
+                                value={editRma}
+                                onChange={(e) => setEditRma(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveEditingItem(idx);
+                                  if (e.key === 'Escape') cancelEditingItem();
+                                }}
+                                className="w-32 px-2 py-1 text-xs font-mono border border-[#0A66C2] rounded bg-white text-slate-900 focus:outline-none"
+                              />
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{item.rmaNumber}</span>
+                                {item.isSupplementary && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                                    SUSULAN
+                                  </span>
+                                )}
+                              </span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900">
@@ -932,11 +1111,10 @@ export function InboundClientView({
                       key={t.key}
                       type="button"
                       onClick={() => setReceivedStatusFilter(t.key as any)}
-                      className={`px-2.5 py-1.5 rounded font-medium transition-colors ${
-                        receivedStatusFilter === t.key
-                          ? 'bg-[#0A66C2] text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`px-2.5 py-1.5 rounded font-medium transition-colors ${receivedStatusFilter === t.key
+                        ? 'bg-[#0A66C2] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                        }`}
                     >
                       {t.label}
                     </button>
@@ -988,7 +1166,17 @@ export function InboundClientView({
                     filteredReceivedOrders.map((order) => (
                       <tr key={order.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4 font-mono font-bold text-sm text-[#0A66C2] whitespace-nowrap">
-                          {order.rmaNumber}
+                          <Link
+                            href={`/rma/${encodeURIComponent(order.rmaNumber)}`}
+                            className="hover:underline"
+                          >
+                            {order.rmaNumber}
+                          </Link>
+                          {order.shipmentType === 'SUPPLEMENTARY' && (
+                            <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                              SUSULAN #{order.shipmentSeq || 2}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-800 whitespace-nowrap">
                           {order.trackingNumber}
@@ -1000,9 +1188,9 @@ export function InboundClientView({
                           <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                             {order.handoverAt
                               ? new Date(order.handoverAt).toLocaleString('id-ID', {
-                                  dateStyle: 'medium',
-                                  timeStyle: 'short',
-                                })
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
                               : '—'}
                           </td>
                         )}
@@ -1010,9 +1198,9 @@ export function InboundClientView({
                           <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                             {order.qcHandoverAt
                               ? new Date(order.qcHandoverAt).toLocaleString('id-ID', {
-                                  dateStyle: 'medium',
-                                  timeStyle: 'short',
-                                })
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
                               : '—'}
                           </td>
                         )}

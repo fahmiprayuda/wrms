@@ -6,6 +6,8 @@ export const scannedItemSchema = z.object({
   rmaNumber: z.string().min(1, 'Kode RMA wajib diisi.').trim(),
   trackingNumber: z.string().min(1, 'Nomor resi (AWB) wajib diisi.').trim(),
   koliCount: z.number().int().min(1, 'Koli minimal 1.').default(1),
+  isSupplementary: z.boolean().optional().default(false),
+  supplementaryNotes: z.string().optional().default(''),
 });
 
 export const createHandoverSchema = z.object({
@@ -38,6 +40,9 @@ export class HandoverService {
       include: {
         returnItems: true,
         handoverManifest: true,
+        shipments: {
+          orderBy: { shipmentSeq: 'asc' },
+        },
       },
     });
 
@@ -45,6 +50,7 @@ export class HandoverService {
       return {
         ...order,
         source: 'OPERATIONAL' as const,
+        isAlreadyInWarehouse: Boolean(order.isHandoverComplete),
       };
     }
 
@@ -101,29 +107,108 @@ export class HandoverService {
         });
 
         if (existing) {
-          await tx.returnOrder.update({
-            where: { id: existing.id },
-            data: {
-              handoverManifestId: manifest.id,
-              isHandoverComplete: true,
-              handoverAt: new Date(),
-              koliCount: item.koliCount,
-              trackingNumber: item.trackingNumber || existing.trackingNumber,
-              courierName: validated.logisticsPartner || existing.courierName,
-            },
-          });
-          updatedOrderIds.push(existing.id);
+          if (existing.isHandoverComplete) {
+            if (!item.isSupplementary) {
+              throw new Error(
+                `Paket ${existing.rmaNumber} sudah pernah diterima di gudang. Tandai sebagai paket susulan jika ini kelengkapan/koli tertinggal.`
+              );
+            }
+
+            const existingShipmentCount = await tx.returnShipment.count({
+              where: { returnOrderId: existing.id },
+            });
+            const nextSeq = existingShipmentCount + 1;
+            const shipmentAwb = item.trackingNumber || existing.trackingNumber;
+
+            await tx.returnShipment.create({
+              data: {
+                returnOrderId: existing.id,
+                shipmentSeq: nextSeq,
+                shipmentType: 'SUPPLEMENTARY',
+                trackingNumber: shipmentAwb,
+                courierName: validated.logisticsPartner || existing.courierName,
+                koliCount: item.koliCount,
+                notes: item.supplementaryNotes || 'Susulan kelengkapan / koli tertinggal di hub',
+                handoverAt: new Date(),
+                handoverManifestId: manifest.id,
+                receivedById,
+              },
+            });
+
+            await tx.returnOrder.update({
+              where: { id: existing.id },
+              data: {
+                needsReQc: true,
+                reQcReason: `Kedatangan fisik susulan #${nextSeq} (AWB: ${shipmentAwb})`,
+              },
+            });
+
+            await tx.auditLog.create({
+              data: {
+                entityType: 'ReturnOrder',
+                entityId: existing.id,
+                action: 'SUPPLEMENTARY_SHIPMENT_RECEIVED',
+                newState: {
+                  shipmentSeq: nextSeq,
+                  trackingNumber: shipmentAwb,
+                  koliCount: item.koliCount,
+                  manifestNumber,
+                },
+                performedById: receivedById,
+              },
+            });
+
+            updatedOrderIds.push(existing.id);
+          } else {
+            const handoverTime = new Date();
+            await tx.returnOrder.update({
+              where: { id: existing.id },
+              data: {
+                handoverManifestId: manifest.id,
+                isHandoverComplete: true,
+                handoverAt: handoverTime,
+                koliCount: item.koliCount,
+                trackingNumber: item.trackingNumber || existing.trackingNumber,
+                courierName: validated.logisticsPartner || existing.courierName,
+              },
+            });
+
+            const existingShipmentCount = await tx.returnShipment.count({
+              where: { returnOrderId: existing.id },
+            });
+            if (existingShipmentCount === 0) {
+              await tx.returnShipment.create({
+                data: {
+                  returnOrderId: existing.id,
+                  shipmentSeq: 1,
+                  shipmentType: 'MAIN',
+                  trackingNumber: item.trackingNumber || existing.trackingNumber,
+                  courierName: validated.logisticsPartner || existing.courierName,
+                  koliCount: item.koliCount,
+                  handoverAt: handoverTime,
+                  handoverManifestId: manifest.id,
+                  receivedById,
+                },
+              });
+            }
+
+            updatedOrderIds.push(existing.id);
+          }
         } else {
           // Cek apakah paket ada di Master Data eksternal (master_rma_orders)
           const master =
             (await MasterDataService.lookupByCode(item.rmaNumber, tx)) ||
             (await MasterDataService.lookupByCode(item.trackingNumber, tx));
 
+          const handoverTime = new Date();
+          const finalAwb = item.trackingNumber || master?.trackingNumber || '';
+          const finalCourier = validated.logisticsPartner || master?.courierName || 'Lainnya';
+
           const created = await tx.returnOrder.create({
             data: {
               rmaNumber: master?.rmaNumber || item.rmaNumber,
-              trackingNumber: item.trackingNumber || master?.trackingNumber || '',
-              courierName: validated.logisticsPartner || master?.courierName || 'Lainnya',
+              trackingNumber: finalAwb,
+              courierName: finalCourier,
               senderName: master?.senderName || 'Customer Retur',
               senderContact: master?.senderContact || '',
               tradeType: master?.tradeType || 'TD',
@@ -131,7 +216,7 @@ export class HandoverService {
               notes: master?.notes || '',
               status: 'RECEIVED',
               isHandoverComplete: true,
-              handoverAt: new Date(),
+              handoverAt: handoverTime,
               handoverManifestId: manifest.id,
               receivedById,
               ...(master?.returnItems && master.returnItems.length > 0
@@ -148,6 +233,18 @@ export class HandoverService {
                     },
                   }
                 : {}),
+              shipments: {
+                create: {
+                  shipmentSeq: 1,
+                  shipmentType: 'MAIN',
+                  trackingNumber: finalAwb,
+                  courierName: finalCourier,
+                  koliCount: item.koliCount,
+                  handoverAt: handoverTime,
+                  handoverManifestId: manifest.id,
+                  receivedById,
+                },
+              },
             },
           });
           updatedOrderIds.push(created.id);
@@ -172,13 +269,25 @@ export class HandoverService {
         },
       });
 
-      // 6. Return manifest lengkap dengan data ReturnOrder
+      // 6. Return manifest lengkap dengan data ReturnOrder & ReturnShipment
       return await tx.handoverManifest.findUnique({
         where: { id: manifest.id },
         include: {
           returnOrders: {
             include: {
               returnItems: true,
+            },
+          },
+          returnShipments: {
+            include: {
+              returnOrder: {
+                select: {
+                  id: true,
+                  rmaNumber: true,
+                  tradeType: true,
+                  status: true,
+                },
+              },
             },
           },
           receivedBy: {

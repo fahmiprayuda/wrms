@@ -16,6 +16,11 @@ import { Input } from '@/components/ui/input';
 
 export interface QcHandoverCandidate {
   id: string;
+  orderId?: string;
+  shipmentId?: string | null;
+  shipmentSeq?: number;
+  shipmentType?: string;
+  isPendingQc?: boolean;
   rmaNumber: string;
   trackingNumber: string;
   courierName: string;
@@ -64,7 +69,10 @@ export function HandoverQcModal({
 
   if (!isOpen) return null;
 
-  const pendingQcOrders = receivedOrders.filter((o) => o.status === 'RECEIVED');
+  const isCandidatePending = (o: QcHandoverCandidate) =>
+    o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
+
+  const pendingQcOrders = receivedOrders.filter(isCandidatePending);
 
   const handleScanCrosscheck = (rawCode?: string) => {
     const code = (rawCode ?? scanCode).trim();
@@ -72,13 +80,13 @@ export function HandoverQcModal({
     setScanSuccess(null);
     if (!code) return;
 
-    const matched = receivedOrders.find(
+    const candidates = receivedOrders.filter(
       (o) =>
         o.rmaNumber.toLowerCase() === code.toLowerCase() ||
         o.trackingNumber.toLowerCase() === code.toLowerCase()
     );
 
-    if (!matched) {
+    if (candidates.length === 0) {
       setScanError(
         `Kode "${code}" tidak ditemukan di daftar paket yang sudah serah terima kurir.`
       );
@@ -86,7 +94,15 @@ export function HandoverQcModal({
       return;
     }
 
-    if (matched.status !== 'RECEIVED') {
+    // Prioritaskan kedatangan yang masih menunggu handover ke QC dan belum masuk staging
+    const matched =
+      candidates.find(
+        (c) => isCandidatePending(c) && !stagingOrders.some((s) => s.id === c.id)
+      ) ||
+      candidates.find((c) => isCandidatePending(c)) ||
+      candidates[0];
+
+    if (!isCandidatePending(matched)) {
       setScanError(
         `Paket ${matched.rmaNumber} sudah pernah di-handover ke tim QC (Status: ${matched.status}).`
       );
@@ -104,15 +120,21 @@ export function HandoverQcModal({
 
     setStagingOrders((prev) => [matched, ...prev]);
     setScanSuccess(
-      `✓ Crosscheck OK: ${matched.rmaNumber} (${matched.koliCount} Koli) siap diserahkan ke QC.`
+      `✓ Crosscheck OK: ${matched.rmaNumber}${matched.shipmentType === 'SUPPLEMENTARY' ? ` (Susulan #${matched.shipmentSeq || 2})` : ''} (${matched.koliCount} Koli) siap diserahkan ke QC.`
     );
     setScanCode('');
     setTimeout(() => scannerRef.current?.focus(), 20);
   };
 
   const handleSubmit = async () => {
-    const orderIds = stagingOrders.map((o) => o.id);
-    if (orderIds.length === 0) return;
+    if (stagingOrders.length === 0) return;
+    const shipmentIds = stagingOrders
+      .map((o) => o.shipmentId)
+      .filter((id): id is string => Boolean(id));
+    const orderIds = stagingOrders
+      .filter((o) => !o.shipmentId)
+      .map((o) => o.orderId || o.id);
+    const handedIds = stagingOrders.map((o) => o.id);
 
     setIsSubmitting(true);
     setScanError(null);
@@ -120,7 +142,7 @@ export function HandoverQcModal({
       const res = await fetch('/api/inbound/handover-qc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderIds }),
+        body: JSON.stringify({ shipmentIds, orderIds }),
       });
 
       const json = await res.json();
@@ -130,8 +152,8 @@ export function HandoverQcModal({
       }
 
       onHandoverSuccess(
-        orderIds,
-        json.message || `${orderIds.length} paket berhasil diserahkan ke tim QC.`,
+        handedIds,
+        json.message || `${stagingOrders.length} paket berhasil diserahkan ke tim QC.`,
         json.manifest
       );
       onClose();
@@ -267,7 +289,12 @@ export function HandoverQcModal({
                       <tr key={ord.id} className="hover:bg-slate-50/60">
                         <td className="py-2 px-3 font-mono text-slate-400">{idx + 1}</td>
                         <td className="py-2 px-3 font-mono font-bold text-[#0A66C2]">
-                          {ord.rmaNumber}
+                          <span>{ord.rmaNumber}</span>
+                          {ord.shipmentType === 'SUPPLEMENTARY' && (
+                            <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                              SUSULAN #{ord.shipmentSeq || 2}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-800">
                           {ord.trackingNumber}

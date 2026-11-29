@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import {
   Database,
   Calendar,
@@ -9,10 +10,11 @@ import {
   Loader2,
   Package,
   ShieldCheck,
+  ExternalLink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { TradeTypeBadge } from '@/components/ui/badge';
-import type { TradeType } from '@/types/domain';
+import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
+import type { TradeType, RmaStatus } from '@/types/domain';
 
 interface MasterRmaItemRecord {
   id: string;
@@ -37,6 +39,14 @@ interface MasterRmaOrderRecord {
   warehouseCode: string;
   createdAt: string;
   items: MasterRmaItemRecord[];
+  wrmsStatus?: {
+    exists: boolean;
+    status?: RmaStatus;
+    isHandoverComplete?: boolean;
+    handoverAt?: string | null;
+    needsReQc?: boolean;
+    shipmentCount?: number;
+  };
 }
 
 function toInputDate(date: Date): string {
@@ -334,13 +344,14 @@ export function MasterDataClientView() {
                     <th className="py-3 px-4">TIPE BISNIS</th>
                     <th className="py-3 px-4">RINCIAN BARANG (SKU)</th>
                     <th className="py-3 px-4">CUSTOMER & ALASAN</th>
+                    <th className="py-3 px-4">STATUS WRMS</th>
                     <th className="py-3 px-4">TANGGAL MASTER</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {orders.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
                         Tidak ada Master Data RMA pada rentang tanggal tersebut.
                       </td>
                     </tr>
@@ -350,9 +361,19 @@ export function MasterDataClientView() {
                       return (
                         <tr key={order.id} className="hover:bg-slate-50/70 transition-colors align-top">
                           <td className="py-3 px-4 whitespace-nowrap">
-                            <div className="font-mono font-bold text-sm text-[#0A66C2]">
-                              {order.rmaNumber}
-                            </div>
+                            {order.wrmsStatus?.exists ? (
+                              <Link
+                                href={`/rma/${encodeURIComponent(order.rmaNumber)}`}
+                                className="inline-flex items-center gap-1 font-mono font-bold text-sm text-[#0A66C2] hover:underline"
+                              >
+                                <span>{order.rmaNumber}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            ) : (
+                              <div className="font-mono font-bold text-sm text-[#0A66C2]">
+                                {order.rmaNumber}
+                              </div>
+                            )}
                             <div className="font-mono text-[11px] text-slate-600">
                               {order.trackingNumber}
                             </div>
@@ -386,6 +407,22 @@ export function MasterDataClientView() {
                             <div className="text-[11px] text-slate-500 italic">
                               {order.returnReason || '—'}
                             </div>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {order.wrmsStatus?.exists && order.wrmsStatus.status ? (
+                              <div className="space-y-1">
+                                <StatusBadge status={order.wrmsStatus.status} />
+                                {order.wrmsStatus.shipmentCount && order.wrmsStatus.shipmentCount > 1 && (
+                                  <div className="text-[10px] font-mono font-semibold text-amber-700">
+                                    {order.wrmsStatus.shipmentCount}x Kedatangan
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200">
+                                Belum Diterima
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-slate-600">
                             {new Date(order.createdAt).toLocaleString('id-ID', {

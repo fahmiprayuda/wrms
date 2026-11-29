@@ -102,6 +102,10 @@ export const createInspectionSchema = z.object({
   returnItemId: z
     .string()
     .min(1, 'Return item ID wajib diisi.'),
+  shipmentId: z
+    .string()
+    .optional()
+    .nullable(),
   grade: inspectionGradeEnum,
   physicalCondition: z
     .string()
