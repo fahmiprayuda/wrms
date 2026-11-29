@@ -71,6 +71,12 @@ enum BinType {
   MERCHANT_RETURN
 }
 
+enum ShipmentType {
+  MAIN           /// Kedatangan paket utama (pertama kali)
+  SUPPLEMENTARY  /// Kedatangan susulan (kelengkapan / koli tertinggal di hub)
+  RETURN_FROM_SC /// Kedatangan kembali dari Service Center
+}
+
 // ============================================================================
 // Models
 // ============================================================================
@@ -88,6 +94,7 @@ model User {
 
   // Relations
   receivedReturnOrders ReturnOrder[]         @relation("ReceivedByUser")
+  receivedShipments    ReturnShipment[]      @relation("ShipmentReceivedByUser")
   handoverManifests    HandoverManifest[]    @relation("ManifestReceivedByUser")
   qcHandoverManifests  QcHandoverManifest[]  @relation("QcManifestHandedOverByUser")
   inspectionRecords    InspectionRecord[]    @relation("InspectorUser")
@@ -113,8 +120,9 @@ model HandoverManifest {
   updatedAt        DateTime @updatedAt
 
   // Relations
-  receivedBy   User          @relation("ManifestReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
-  returnOrders ReturnOrder[]
+  receivedBy      User             @relation("ManifestReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  returnOrders    ReturnOrder[]
+  returnShipments ReturnShipment[]
 
   @@index([manifestNumber])
   @@index([logisticsPartner])
@@ -135,8 +143,9 @@ model QcHandoverManifest {
   updatedAt        DateTime @updatedAt
 
   // Relations
-  handedOverBy User          @relation("QcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
-  returnOrders ReturnOrder[]
+  handedOverBy    User             @relation("QcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  returnOrders    ReturnOrder[]
+  returnShipments ReturnShipment[]
 
   @@index([manifestNumber])
   @@index([createdAt])
@@ -167,6 +176,8 @@ model ReturnOrder {
   warehouseHandoverById String?           /// ID user QC yang menyerahkan ke Admin Gudang
   warehouseReceivedAt   DateTime?         /// Waktu Admin Gudang menerima paket
   warehouseReceivedById String?           /// ID user Admin Gudang yang menerima
+  needsReQc             Boolean           @default(false) /// True jika ada susulan atau balik dari SC
+  reQcReason            String?           /// Alasan perlu QC ulang
   receivedById          String
   receivedAt            DateTime          @default(now())
   createdAt             DateTime          @default(now())
@@ -177,6 +188,7 @@ model ReturnOrder {
   handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
   qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
   returnItems        ReturnItem[]
+  shipments          ReturnShipment[]
 
   @@index([status])
   @@index([rmaNumber])
@@ -185,6 +197,38 @@ model ReturnOrder {
   @@index([handoverManifestId])
   @@index([qcHandoverManifestId])
   @@map("return_orders")
+}
+
+/// ReturnShipment - Mencatat setiap kedatangan fisik paket dari kurir/ekspedisi
+/// 1 ReturnOrder (1 RMA = 1 set stok ReturnItem) bisa memiliki banyak ReturnShipment
+model ReturnShipment {
+  id                   String       @id @default(cuid())
+  returnOrderId        String
+  shipmentSeq          Int          @default(1) /// Urutan kedatangan: 1, 2, 3...
+  shipmentType         ShipmentType @default(MAIN)
+  trackingNumber       String       /// Boleh sama dengan kedatangan sebelumnya (kasus ketinggalan di hub)
+  courierName          String
+  koliCount            Int          @default(1)
+  notes                String?
+  handoverAt           DateTime     @default(now())
+  handoverManifestId   String?
+  qcHandoverAt         DateTime?
+  qcHandoverManifestId String?
+  receivedById         String
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  // Relations
+  returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
+  receivedBy         User                @relation("ShipmentReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  inspectionRecords  InspectionRecord[]
+
+  @@unique([returnOrderId, shipmentSeq])
+  @@index([returnOrderId])
+  @@index([trackingNumber])
+  @@map("return_shipments")
 }
 
 /// ReturnItem - Individual items within a return order
@@ -217,24 +261,27 @@ model ReturnItem {
 
 /// InspectionRecord - QC inspection results with grading
 model InspectionRecord {
-  id                String          @id @default(cuid())
-  returnItemId      String
-  inspectorId       String
-  grade             InspectionGrade
-  physicalCondition String
-  sealIntact        Boolean
+  id                 String          @id @default(cuid())
+  returnItemId       String
+  shipmentId         String?         /// Kedatangan fisik mana yang diinspeksi (#1 MAIN, #2 SUPPLEMENTARY, dll)
+  inspectorId        String
+  grade              InspectionGrade
+  physicalCondition  String
+  sealIntact         Boolean
   matchesDescription Boolean
-  photoUrls         String[]
-  notes             String?
-  inspectedAt       DateTime        @default(now())
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  photoUrls          String[]
+  notes              String?
+  inspectedAt        DateTime        @default(now())
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
 
   // Relations
-  returnItem ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
-  inspector  User       @relation("InspectorUser", fields: [inspectorId], references: [id], onDelete: Restrict)
+  returnItem ReturnItem      @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  shipment   ReturnShipment? @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  inspector  User            @relation("InspectorUser", fields: [inspectorId], references: [id], onDelete: Restrict)
 
   @@index([returnItemId])
+  @@index([shipmentId])
   @@index([inspectorId])
   @@index([grade])
   @@map("inspection_records")

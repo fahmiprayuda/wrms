@@ -27,21 +27,32 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
 
   const adminName = manifest.receivedBy?.name || 'Admin Inbound';
 
+  const manifestItems =
+    manifest.returnShipments && manifest.returnShipments.length > 0
+      ? manifest.returnShipments.map((rs: any) => ({
+          id: rs.id,
+          rmaNumber: rs.returnOrder?.rmaNumber || '—',
+          trackingNumber: rs.trackingNumber,
+          koliCount: rs.koliCount,
+          isSupplementary: rs.shipmentType === 'SUPPLEMENTARY',
+        }))
+      : manifest.returnOrders || [];
+
   const handlePrint = () => {
     const rowsHtml =
-      manifest.returnOrders && manifest.returnOrders.length > 0
-        ? manifest.returnOrders
-          .map(
-            (ro: any, idx: number) => `
+      manifestItems.length > 0
+        ? manifestItems
+            .map(
+              (ro: any, idx: number) => `
               <tr>
                 <td style="text-align:center;color:#64748b;">${idx + 1}</td>
-                <td style="font-family:monospace;font-weight:700;color:#0A66C2;">${escapeHtml(ro.rmaNumber)}</td>
+                <td style="font-family:monospace;font-weight:700;color:#0A66C2;">${escapeHtml(ro.rmaNumber)}${ro.isSupplementary ? ' <span style="font-size:9px;background:#fef3c7;color:#92400e;padding:1px 4px;border-radius:3px;">SUSULAN</span>' : ''}</td>
                 <td style="font-family:monospace;">${escapeHtml(ro.trackingNumber)}</td>
                 <td style="text-align:right;font-family:monospace;font-weight:700;">${escapeHtml(ro.koliCount)} Koli</td>
               </tr>
             `
-          )
-          .join('')
+            )
+            .join('')
         : `<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:16px;">Tidak ada rincian paket terlampir.</td></tr>`;
 
     const htmlContent = `
@@ -309,12 +320,17 @@ export function HandoverManifestModal({ manifest, onClose }: ManifestModalProps)
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
-                  {manifest.returnOrders && manifest.returnOrders.length > 0 ? (
-                    manifest.returnOrders.map((ro: any, idx: number) => (
+                  {manifestItems.length > 0 ? (
+                    manifestItems.map((ro: any, idx: number) => (
                       <tr key={ro.id} className="hover:bg-slate-50/50">
                         <td className="py-2 px-3 font-mono text-slate-400">{idx + 1}</td>
                         <td className="py-2 px-3 font-mono font-bold text-[#0A66C2]">
-                          {ro.rmaNumber}
+                          <span>{ro.rmaNumber}</span>
+                          {ro.isSupplementary && (
+                            <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                              SUSULAN
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-800">
                           {ro.trackingNumber}

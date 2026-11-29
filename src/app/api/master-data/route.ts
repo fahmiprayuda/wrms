@@ -83,10 +83,48 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    // Cross-check status aktual di tabel operasional WRMS (tanpa mengubah Master Data)
+    const rmaNumbers = orders.map((o) => o.rmaNumber);
+    const operationalOrders =
+      rmaNumbers.length > 0
+        ? await prisma.returnOrder.findMany({
+            where: { rmaNumber: { in: rmaNumbers } },
+            select: {
+              rmaNumber: true,
+              status: true,
+              isHandoverComplete: true,
+              handoverAt: true,
+              needsReQc: true,
+              _count: { select: { shipments: true } },
+            },
+          })
+        : [];
+
+    const operationalMap = new Map(
+      operationalOrders.map((op) => [op.rmaNumber.toUpperCase(), op])
+    );
+
+    const enrichedOrders = orders.map((ord) => {
+      const matched = operationalMap.get(ord.rmaNumber.toUpperCase());
+      return {
+        ...ord,
+        wrmsStatus: matched
+          ? {
+              exists: true,
+              status: matched.status,
+              isHandoverComplete: matched.isHandoverComplete,
+              handoverAt: matched.handoverAt,
+              needsReQc: matched.needsReQc,
+              shipmentCount: matched._count.shipments,
+            }
+          : { exists: false },
+      };
+    });
+
     return NextResponse.json({
-      data: orders,
+      data: enrichedOrders,
       meta: {
-        total: orders.length,
+        total: enrichedOrders.length,
         startDate,
         endDate,
       },

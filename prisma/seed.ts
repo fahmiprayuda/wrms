@@ -11,8 +11,10 @@ async function main() {
   await prisma.auditLog.deleteMany();
   await prisma.dispositionAction.deleteMany();
   await prisma.inspectionRecord.deleteMany();
+  await prisma.returnShipment.deleteMany();
   await prisma.returnItem.deleteMany();
   await prisma.returnOrder.deleteMany();
+  await prisma.qcHandoverManifest.deleteMany();
   await prisma.handoverManifest.deleteMany();
   await prisma.inventoryBin.deleteMany();
   await prisma.user.deleteMany();

@@ -1,0 +1,119 @@
+import React from 'react';
+import Link from 'next/link';
+import { ArrowLeft, PackageX } from 'lucide-react';
+import { prisma } from '@/lib/prisma';
+import { RmaDetailClientView } from '@/components/rma/rma-detail-client-view';
+
+export const dynamic = 'force-dynamic';
+
+export default async function RmaDetailPage({
+  params,
+}: {
+  params: Promise<{ rmaNumber: string }>;
+}) {
+  const { rmaNumber } = await params;
+  const decodedRma = decodeURIComponent(rmaNumber);
+
+  const order = await prisma.returnOrder.findFirst({
+    where: {
+      rmaNumber: { equals: decodedRma, mode: 'insensitive' },
+    },
+    include: {
+      receivedBy: { select: { name: true, email: true, role: true } },
+      handoverManifest: {
+        select: {
+          id: true,
+          manifestNumber: true,
+          logisticsPartner: true,
+          driverName: true,
+          createdAt: true,
+        },
+      },
+      qcHandoverManifest: {
+        select: {
+          id: true,
+          manifestNumber: true,
+          createdAt: true,
+          handedOverBy: { select: { name: true } },
+        },
+      },
+      shipments: {
+        orderBy: { shipmentSeq: 'asc' },
+        include: {
+          receivedBy: { select: { name: true } },
+          handoverManifest: {
+            select: {
+              manifestNumber: true,
+              logisticsPartner: true,
+              driverName: true,
+            },
+          },
+          qcHandoverManifest: {
+            select: {
+              manifestNumber: true,
+            },
+          },
+        },
+      },
+      returnItems: {
+        include: {
+          currentBin: true,
+          inspectionRecords: {
+            orderBy: { inspectedAt: 'desc' },
+            include: {
+              inspector: { select: { name: true, email: true } },
+            },
+          },
+          dispositionActions: {
+            orderBy: { executedAt: 'desc' },
+            include: {
+              performedBy: { select: { name: true } },
+              destinationBin: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!order) {
+    return (
+      <div className="max-w-xl mx-auto mt-12 p-8 rounded-lg bg-white border border-slate-200 shadow-2xs text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400">
+          <PackageX className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-lg font-bold text-slate-900">RMA Tidak Ditemukan di WRMS</h1>
+          <p className="text-xs text-slate-500">
+            Kode RMA <span className="font-mono font-semibold text-slate-700">{decodedRma}</span> belum pernah diterima atau dicatat di gudang WRMS.
+          </p>
+        </div>
+        <Link
+          href="/inbound"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0A66C2] text-white text-xs font-semibold hover:bg-[#084e96] transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Kembali ke Inbound</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const itemIds = order.returnItems.map((it) => it.id);
+  const auditLogs = await prisma.auditLog.findMany({
+    where: {
+      OR: [
+        { entityType: 'ReturnOrder', entityId: order.id },
+        ...(itemIds.length > 0
+          ? [{ entityType: 'ReturnItem', entityId: { in: itemIds } }]
+          : []),
+      ],
+    },
+    orderBy: { performedAt: 'desc' },
+    include: {
+      performedBy: { select: { name: true, role: true } },
+    },
+  });
+
+  return <RmaDetailClientView order={order as any} auditLogs={auditLogs as any} />;
+}
