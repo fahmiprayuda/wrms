@@ -98,8 +98,10 @@ model User {
   updatedAt DateTime @updatedAt
 
   // Relations
-  receivedReturnOrders ReturnOrder[]         @relation("ReceivedByUser")
-  receivedShipments    ReturnShipment[]      @relation("ShipmentReceivedByUser")
+  receivedReturnOrders   ReturnOrder[]         @relation("ReceivedByUser")
+  qcReceivedReturnOrders ReturnOrder[]         @relation("OrderQcReceivedByUser")
+  receivedShipments      ReturnShipment[]      @relation("ShipmentReceivedByUser")
+  qcReceivedShipments    ReturnShipment[]      @relation("ShipmentQcReceivedByUser")
   handoverManifests    HandoverManifest[]    @relation("ManifestReceivedByUser")
   qcHandoverManifests  QcHandoverManifest[]  @relation("QcManifestHandedOverByUser")
   inspectionRecords    InspectionRecord[]    @relation("InspectorUser")
@@ -191,6 +193,7 @@ model ReturnOrder {
 
   // Relations
   receivedBy         User                @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  qcReceivedBy       User?               @relation("OrderQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
   handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
   qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
   returnItems        ReturnItem[]
@@ -220,6 +223,8 @@ model ReturnShipment {
   handoverManifestId   String?
   qcHandoverAt         DateTime?
   qcHandoverManifestId String?
+  qcReceivedAt         DateTime?
+  qcReceivedById       String?
   receivedById         String
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
@@ -229,6 +234,7 @@ model ReturnShipment {
   handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
   qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
   receivedBy         User                @relation("ShipmentReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  qcReceivedBy       User?               @relation("ShipmentQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
   inspectionRecords  InspectionRecord[]
 
   @@unique([returnOrderId, shipmentSeq])

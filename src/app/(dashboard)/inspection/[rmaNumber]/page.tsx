@@ -9,10 +9,12 @@ export const dynamic = 'force-dynamic';
 
 export default async function InspectionRmaPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ rmaNumber: string }>;
+  searchParams: Promise<{ shipmentId?: string }>;
 }) {
-  const { rmaNumber } = await params;
+  const [{ rmaNumber }, { shipmentId }] = await Promise.all([params, searchParams]);
   const decodedRma = decodeURIComponent(rmaNumber);
 
   const [order, qcOptions] = await Promise.all([
@@ -54,6 +56,7 @@ export default async function InspectionRmaPage({
       initialOrder={order as any}
       qcCategories={qcCategories as any}
       qcActions={qcActions as any}
+      focusedShipmentId={shipmentId || null}
     />
   );
 }

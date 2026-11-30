@@ -135,14 +135,6 @@ export class HandoverService {
               },
             });
 
-            await tx.returnOrder.update({
-              where: { id: existing.id },
-              data: {
-                needsReQc: true,
-                reQcReason: `Kedatangan fisik susulan #${nextSeq} (AWB: ${shipmentAwb})`,
-              },
-            });
-
             await tx.auditLog.create({
               data: {
                 entityType: 'ReturnOrder',

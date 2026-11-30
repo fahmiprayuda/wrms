@@ -69,6 +69,16 @@ export interface ShipmentWithInspection {
   courierName: string;
   koliCount: number;
   handoverAt: string | Date;
+  qcHandoverAt?: string | Date | null;
+  qcHandoverManifest?: {
+    manifestNumber: string;
+    handedOverBy?: { name: string } | null;
+  } | null;
+  qcReceivedAt?: string | Date | null;
+  qcReceivedBy?: {
+    name: string;
+    email?: string;
+  } | null;
   inspectionRecords?: InspectionRecordItem[];
 }
 
@@ -100,10 +110,15 @@ export interface ReturnOrderWithItems {
     manifestNumber: string;
     handedOverBy?: { name: string } | null;
   } | null;
+  qcReceivedAt?: string | Date | null;
+  qcReceivedBy?: {
+    name: string;
+    email?: string;
+  } | null;
   receivedBy?: { name: string } | null;
 }
 
-function getRecordForShipment(
+export function getRecordForShipment(
   item: ReturnItemWithInspection | null,
   shipment?: ShipmentWithInspection | null
 ) {

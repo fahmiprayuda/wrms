@@ -272,7 +272,6 @@ export function InboundClientView({
   // ─── State Tab Paket Diterima (Modal Handover ke QC) ───
   const [isHandoverQcModalOpen, setIsHandoverQcModalOpen] = useState(false);
   const [receivedSearch, setReceivedSearch] = useState('');
-  const [receivedStatusFilter, setReceivedStatusFilter] = useState<'PENDING_QC' | 'SENT_QC' | 'ALL'>('PENDING_QC');
   const [handoverQcNotice, setHandoverQcNotice] = useState<string | null>(null);
   const [generatedQcManifest, setGeneratedQcManifest] = useState<any | null>(null);
 
@@ -596,16 +595,12 @@ export function InboundClientView({
   // Total koli di sesi kurir saat ini
   const currentTotalKoli = sessionItems.reduce((acc, it) => acc + it.koliCount, 0);
 
-  // Filtering Paket Diterima (Handover ke QC)
+  // Filtering Paket Diterima (Hanya paket yang belum diserahkan ke QC)
   const isEntryPendingQc = (o: ReceivedOrderRecord) =>
     o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
   const pendingQcOrders = receivedOrders.filter(isEntryPendingQc);
   const pendingQcCount = pendingQcOrders.length;
-  const filteredReceivedOrders = receivedOrders.filter((o) => {
-    const pending = isEntryPendingQc(o);
-    if (receivedStatusFilter === 'PENDING_QC' && !pending) return false;
-    if (receivedStatusFilter === 'SENT_QC' && pending) return false;
-
+  const filteredReceivedOrders = pendingQcOrders.filter((o) => {
     const q = receivedSearch.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -1101,24 +1096,8 @@ export function InboundClientView({
                   />
                 </div>
 
-                <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs">
-                  {[
-                    { key: 'PENDING_QC', label: `Belum Diserahkan ke QC (${pendingQcCount})` },
-                    { key: 'SENT_QC', label: 'Sudah di Tim QC' },
-                    { key: 'ALL', label: 'Semua' },
-                  ].map((t) => (
-                    <button
-                      key={t.key}
-                      type="button"
-                      onClick={() => setReceivedStatusFilter(t.key as any)}
-                      className={`px-2.5 py-1.5 rounded font-medium transition-colors ${receivedStatusFilter === t.key
-                        ? 'bg-[#0A66C2] text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
+                <div className="px-3 py-1.5 rounded-md bg-blue-50 border border-blue-200 text-xs font-semibold text-[#0A66C2]">
+                  Belum Diserahkan ke QC ({pendingQcCount})
                 </div>
               </div>
 
@@ -1141,25 +1120,15 @@ export function InboundClientView({
                     <th className="py-3 px-4">KODE RMA</th>
                     <th className="py-3 px-4">NO. RESI (AWB)</th>
                     <th className="py-3 px-4">KOLI</th>
-                    {(receivedStatusFilter === 'PENDING_QC' || receivedStatusFilter === 'ALL') && (
-                      <th className="py-3 px-4">
-                        {receivedStatusFilter === 'ALL' ? 'WAKTU SERAH TERIMA KURIR' : 'WAKTU SERAH TERIMA'}
-                      </th>
-                    )}
-                    {(receivedStatusFilter === 'SENT_QC' || receivedStatusFilter === 'ALL') && (
-                      <th className="py-3 px-4">WAKTU SERAH TERIMA KE QC</th>
-                    )}
+                    <th className="py-3 px-4">WAKTU SERAH TERIMA</th>
                     <th className="py-3 px-4">STATUS</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {filteredReceivedOrders.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={receivedStatusFilter === 'ALL' ? 6 : 5}
-                        className="py-10 text-center text-slate-400"
-                      >
-                        Tidak ada paket yang cocok dengan filter saat ini.
+                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                        Semua paket sudah diserahkan ke Tim QC atau tidak ada paket yang cocok dengan pencarian.
                       </td>
                     </tr>
                   ) : (
@@ -1184,26 +1153,14 @@ export function InboundClientView({
                         <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
                           {order.koliCount} Koli
                         </td>
-                        {(receivedStatusFilter === 'PENDING_QC' || receivedStatusFilter === 'ALL') && (
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                            {order.handoverAt
-                              ? new Date(order.handoverAt).toLocaleString('id-ID', {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })
-                              : '—'}
-                          </td>
-                        )}
-                        {(receivedStatusFilter === 'SENT_QC' || receivedStatusFilter === 'ALL') && (
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                            {order.qcHandoverAt
-                              ? new Date(order.qcHandoverAt).toLocaleString('id-ID', {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })
-                              : '—'}
-                          </td>
-                        )}
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {order.handoverAt
+                            ? new Date(order.handoverAt).toLocaleString('id-ID', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })
+                            : '—'}
+                        </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <StatusBadge status={order.status as any} />
                         </td>
