@@ -15,6 +15,7 @@ import {
   FileText,
   Database,
   SlidersHorizontal,
+  Scale,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -31,7 +32,8 @@ const navItems: NavItem[] = [
   { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
   { name: 'History Manifest', href: '/manifests', icon: FileText },
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
-  { name: 'Disposition Engine', href: '/disposition', icon: Split },
+  { name: 'Handover QC → SC', href: '/qc-handover', icon: Scale },
+  { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
   { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
   { name: 'Konfigurasi QC', href: '/qc-settings', icon: SlidersHorizontal, badge: 'Admin', roles: ['SUPER_ADMIN'] },

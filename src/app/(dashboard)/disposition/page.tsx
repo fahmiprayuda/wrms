@@ -1,15 +1,18 @@
 import React from 'react';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus } from '@/types/domain';
+import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { DispositionClientView } from '@/components/disposition/disposition-client-view';
 
 export const metadata = {
-  title: 'Disposition Engine & Routing — WRMS',
-  description: 'Eksekusi keputusan disposisi akhir barang retur dan pemindahan bin gudang',
+  title: 'Stock Control & Putaway Storage — WRMS',
+  description: 'Penerimaan serah terima QC dan eksekusi penyimpanan bin gudang',
 };
 
+export const dynamic = 'force-dynamic';
+
 export default async function DispositionPage() {
-  const [orders, bins] = await Promise.all([
+  const [orders, bins, incomingManifests] = await Promise.all([
     prisma.returnOrder.findMany({
       where: {
         status: {
@@ -18,6 +21,12 @@ export default async function DispositionPage() {
       },
       orderBy: { updatedAt: 'desc' },
       include: {
+        warehouseHandoverManifest: {
+          select: {
+            manifestNumber: true,
+            receivedByScName: true,
+          },
+        },
         returnItems: {
           include: {
             currentBin: true,
@@ -43,7 +52,14 @@ export default async function DispositionPage() {
     prisma.inventoryBin.findMany({
       orderBy: { code: 'asc' },
     }),
+    WarehouseHandoverService.getWarehouseManifests(),
   ]);
 
-  return <DispositionClientView initialOrders={orders as any} bins={bins as any} />;
+  return (
+    <DispositionClientView
+      initialOrders={orders as any}
+      bins={bins as any}
+      incomingManifests={incomingManifests as any}
+    />
+  );
 }
