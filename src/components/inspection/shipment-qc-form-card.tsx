@@ -162,6 +162,7 @@ interface ShipmentQcFormCardProps {
   shipment: ShipmentWithInspection | null;
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
+  forceNewForm?: boolean;
   onSaved: (
     orderId: string,
     itemId: string,
@@ -178,9 +179,10 @@ export function ShipmentQcFormCard({
   shipment,
   qcCategories,
   qcActions,
+  forceNewForm = false,
   onSaved,
 }: ShipmentQcFormCardProps) {
-  const existingRec = getRecordForShipment(item, shipment);
+  const existingRec = forceNewForm ? null : getRecordForShipment(item, shipment);
 
   const [sealIntact, setSealIntact] = useState<boolean>(existingRec?.sealIntact ?? true);
   const [matchesDescription, setMatchesDescription] = useState<boolean>(

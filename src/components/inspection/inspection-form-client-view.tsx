@@ -16,6 +16,7 @@ interface InspectionFormClientViewProps {
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
   focusedShipmentId?: string | null;
+  forceNewForm?: boolean;
 }
 
 export function InspectionFormClientView({
@@ -23,13 +24,16 @@ export function InspectionFormClientView({
   qcCategories,
   qcActions,
   focusedShipmentId,
+  forceNewForm = false,
 }: InspectionFormClientViewProps) {
   const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
   const item = order.returnItems?.[0];
   const allShipments = order.shipments || [];
   const visibleShipments = focusedShipmentId
     ? allShipments.filter((sh) => sh.id === focusedShipmentId)
-    : allShipments;
+    : forceNewForm && allShipments.length > 0
+      ? [allShipments[allShipments.length - 1]]
+      : allShipments;
   const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
 
   const handleFormSaved = (
@@ -183,6 +187,7 @@ export function InspectionFormClientView({
               shipment={sh}
               qcCategories={qcCategories}
               qcActions={qcActions}
+              forceNewForm={forceNewForm}
               onSaved={handleFormSaved}
             />
           ))
@@ -194,6 +199,7 @@ export function InspectionFormClientView({
             shipment={null}
             qcCategories={qcCategories}
             qcActions={qcActions}
+            forceNewForm={forceNewForm}
             onSaved={handleFormSaved}
           />
         )}

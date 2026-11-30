@@ -1,18 +1,20 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
-  Package,
-  Truck,
-  Clock,
-  MapPin,
-  RotateCcw,
   CheckCircle2,
   ClipboardCheck,
-  History,
-  FileText,
+  Clock,
+  Eye,
+  MapPin,
+  Package,
+  PackageCheck,
+  Plus,
+  RotateCcw,
+  Truck,
+  X,
 } from 'lucide-react';
 import {
   StatusBadge,
@@ -23,200 +25,243 @@ import {
 
 interface RmaDetailClientViewProps {
   order: any;
-  auditLogs: any[];
+  auditLogs?: any[];
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  INBOUND_REGISTERED: 'Registrasi Inbound',
-  HANDOVER_TO_QC: 'Diserahkan ke Tim QC',
-  SUPPLEMENTARY_SHIPMENT_RECEIVED: 'Kedatangan Paket Susulan / Hub',
-  QC_INSPECTION_COMPLETED: 'Inspeksi QC Selesai',
-  QC_REINSPECTION_COMPLETED: 'QC Ulang (Re-QC) Selesai',
-  STATUS_TRANSITION: 'Perubahan Status RMA',
-  DISPOSITION_EXECUTED: 'Eksekusi Disposisi Gudang',
-};
-
-function renderHumanReadableDetails(log: any) {
-  const data = (log.newState || {}) as Record<string, any>;
-  const prev = (log.previousState || {}) as Record<string, any>;
-
-  if (
-    log.action === 'QC_INSPECTION_COMPLETED' ||
-    log.action === 'QC_REINSPECTION_COMPLETED'
-  ) {
-    const rec = data.dispositionRecommendation;
-    return (
-      <div className="mt-1.5 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {data.qcCategoryLabel && (
-            <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
-              Kategori: {data.qcCategoryLabel}
-            </span>
-          )}
-          {data.qcActionLabel && (
-            <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
-              Action: {data.qcActionLabel}
-            </span>
-          )}
-          {!data.qcCategoryLabel && data.grade && <GradeBadge grade={data.grade} />}
-          {rec?.actionType && <DispositionBadge action={rec.actionType} />}
-          {rec?.targetBinType && (
-            <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-700">
-              Area Bin: {rec.targetBinType}
-            </span>
-          )}
-          {rec?.requiresMerchantNotification && (
-            <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-medium text-amber-800">
-              Perlu Notifikasi Seller
-            </span>
-          )}
-        </div>
-        {rec?.notes && (
-          <p className="text-[11px] text-slate-600 italic bg-white px-2.5 py-1.5 rounded border border-slate-200">
-            &ldquo;{rec.notes}&rdquo;
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  if (log.action === 'HANDOVER_TO_QC') {
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-        {data.qcManifestNumber && (
-          <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono font-semibold text-[#0A66C2]">
-            Surat Jalan: {data.qcManifestNumber}
-          </span>
-        )}
-        {data.shipmentSeq && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            Kedatangan #{data.shipmentSeq}{' '}
-            {data.shipmentType === 'SUPPLEMENTARY' ? '(Susulan)' : ''}
-          </span>
-        )}
-        {data.status && <StatusBadge status={data.status} />}
-      </div>
-    );
-  }
-
-  if (log.action === 'SUPPLEMENTARY_SHIPMENT_RECEIVED') {
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-        {data.manifestNumber && (
-          <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono font-semibold text-[#0A66C2]">
-            Manifest: {data.manifestNumber}
-          </span>
-        )}
-        {data.shipmentSeq && (
-          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 font-mono font-semibold text-amber-800">
-            Kedatangan #{data.shipmentSeq}
-          </span>
-        )}
-        {data.trackingNumber && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            Resi: {data.trackingNumber}
-          </span>
-        )}
-        {data.koliCount && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            {data.koliCount} Koli
-          </span>
-        )}
-      </div>
-    );
-  }
-
-  if (log.action === 'STATUS_TRANSITION') {
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-        {prev.status && <StatusBadge status={prev.status} />}
-        <span className="text-slate-400 font-bold">➔</span>
-        {data.status && <StatusBadge status={data.status} />}
-      </div>
-    );
-  }
-
-  if (log.action === 'INBOUND_REGISTERED') {
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-        {data.trackingNumber && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            Resi: {data.trackingNumber}
-          </span>
-        )}
-        {data.itemSku && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            SKU: {data.itemSku} ({data.quantity || 1} pcs)
-          </span>
-        )}
-      </div>
-    );
-  }
-
-  if (log.action === 'DISPOSITION_EXECUTED') {
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-        {data.actionType && <DispositionBadge action={data.actionType} />}
-        {data.destinationBinCode && (
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">
-            Bin Tujuan: {data.destinationBinCode}
-          </span>
-        )}
-        {data.notes && <span className="text-slate-600 italic">&ldquo;{data.notes}&rdquo;</span>}
-      </div>
-    );
-  }
-
-  const entries = Object.entries(data).filter(
-    ([, val]) => val !== null && val !== undefined && typeof val !== 'object'
-  );
-  if (entries.length === 0) return null;
-
-  return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5">
-      {entries.map(([key, val]) => (
-        <span
-          key={key}
-          className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-700"
-        >
-          <span className="text-slate-400">{key}:</span>{' '}
-          <span className="font-medium">{String(val)}</span>
-        </span>
-      ))}
-    </div>
-  );
+function formatDateTime(val?: string | Date | null) {
+  if (!val) return '—';
+  return new Date(val).toLocaleString('id-ID', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
 }
 
-export function RmaDetailClientView({ order, auditLogs }: RmaDetailClientViewProps) {
-  const firstItem = order.returnItems?.[0];
-  const currentBin = firstItem?.currentBin;
+function getShipmentLabel(shipmentType?: string, seq?: number) {
+  if (!shipmentType || shipmentType === 'MAIN') return 'Utama';
+  if (shipmentType === 'RETURN_FROM_SC') return `Balikan SC #${seq || 2}`;
+  if (shipmentType === 'RETURN_FROM_MP') return `Balikan MP #${seq || 2}`;
+  return `Susulan #${seq || 2}`;
+}
+
+export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
+  const [selectedQcModal, setSelectedQcModal] = useState<{
+    formTitle: string;
+    shipmentLabel: string;
+    record: any;
+    shipment: any;
+  } | null>(null);
+
+  const firstItem = order.returnItems?.[0] || null;
+  const allInspectionRecords: any[] = firstItem?.inspectionRecords || [];
+  const dispositionActions: any[] = firstItem?.dispositionActions || [];
+  const shipments: any[] = order.shipments || [];
+
+  const getRecordForShipment = (shipmentId?: string | null) => {
+    if (!shipmentId) return allInspectionRecords[0] || null;
+    return (
+      allInspectionRecords.find((r) => r.shipmentId === shipmentId) ||
+      (shipments.length === 1 ? allInspectionRecords[0] : null)
+    );
+  };
+
+  // Susun daftar checkpoint secara kronologis tanpa duplikasi
+  interface TimelineStep {
+    key: string;
+    title: string;
+    subtitle?: string;
+    timestamp: string | Date;
+    actorLabel: string;
+    actorName: string;
+    badge?: React.ReactNode;
+    extra?: string;
+    icon: React.ReactNode;
+    dotColor: string;
+  }
+
+  const timelineSteps: TimelineStep[] = [];
+
+  if (shipments.length > 0) {
+    shipments.forEach((sh, idx) => {
+      const seqLabel = getShipmentLabel(sh.shipmentType, sh.shipmentSeq || idx + 1);
+      const rec = getRecordForShipment(sh.id);
+
+      timelineSteps.push({
+        key: `wh-${sh.id}`,
+        title: `Diterima WH Return (${seqLabel})`,
+        timestamp: sh.handoverAt || order.receivedAt,
+        actorLabel: 'Diterima oleh',
+        actorName: sh.receivedBy?.name || order.receivedBy?.name || '—',
+        extra: `${sh.trackingNumber} (${sh.courierName}) • ${sh.koliCount} Koli${
+          sh.handoverManifest?.manifestNumber
+            ? ` • ${sh.handoverManifest.manifestNumber}`
+            : ''
+        }`,
+        icon: <Truck className="w-3.5 h-3.5 text-amber-600" />,
+        dotColor: 'border-amber-300 bg-amber-50',
+      });
+
+      if (sh.qcHandoverAt) {
+        timelineSteps.push({
+          key: `qch-${sh.id}`,
+          title: `Diserahkan ke QC (${seqLabel})`,
+          timestamp: sh.qcHandoverAt,
+          actorLabel: 'Diserahkan oleh',
+          actorName:
+            sh.qcHandoverManifest?.handedOverBy?.name ||
+            order.qcHandoverManifest?.handedOverBy?.name ||
+            'Admin Inbound',
+          extra: sh.qcHandoverManifest?.manifestNumber
+            ? `Manifest: ${sh.qcHandoverManifest.manifestNumber}`
+            : undefined,
+          icon: <Package className="w-3.5 h-3.5 text-blue-600" />,
+          dotColor: 'border-blue-300 bg-blue-50',
+        });
+      }
+
+      if (sh.qcReceivedAt) {
+        timelineSteps.push({
+          key: `qcr-${sh.id}`,
+          title: `Divalidasi Masuk QC (${seqLabel})`,
+          timestamp: sh.qcReceivedAt,
+          actorLabel: 'Diterima oleh',
+          actorName: sh.qcReceivedBy?.name || order.qcReceivedBy?.name || 'Petugas QC',
+          icon: <PackageCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
+          dotColor: 'border-sky-300 bg-sky-50',
+        });
+      }
+
+      if (rec) {
+        timelineSteps.push({
+          key: `qc-${rec.id}`,
+          title: `Selesai Pemeriksaan QC (${seqLabel})`,
+          timestamp: rec.inspectedAt,
+          actorLabel: 'Eksekutor QC',
+          actorName: rec.inspector?.name || 'Petugas QC',
+          badge: rec.qcCategoryLabel ? (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0A66C2]">
+              {rec.qcCategoryLabel}
+              {rec.qcActionLabel ? ` → ${rec.qcActionLabel}` : ''}
+            </span>
+          ) : (
+            <GradeBadge grade={rec.grade} />
+          ),
+          icon: <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />,
+          dotColor: 'border-emerald-300 bg-emerald-50',
+        });
+      }
+    });
+  } else {
+    // Fallback untuk data lama tanpa ReturnShipment
+    timelineSteps.push({
+      key: `wh-${order.id}`,
+      title: 'Diterima WH Return',
+      timestamp: order.handoverAt || order.receivedAt,
+      actorLabel: 'Diterima oleh',
+      actorName: order.receivedBy?.name || '—',
+      extra: `${order.trackingNumber} (${order.courierName}) • ${order.koliCount} Koli${
+        order.handoverManifest?.manifestNumber
+          ? ` • ${order.handoverManifest.manifestNumber}`
+          : ''
+      }`,
+      icon: <Truck className="w-3.5 h-3.5 text-amber-600" />,
+      dotColor: 'border-amber-300 bg-amber-50',
+    });
+
+    if (order.qcHandoverAt) {
+      timelineSteps.push({
+        key: `qch-${order.id}`,
+        title: 'Diserahkan ke QC',
+        timestamp: order.qcHandoverAt,
+        actorLabel: 'Diserahkan oleh',
+        actorName: order.qcHandoverManifest?.handedOverBy?.name || 'Admin Inbound',
+        extra: order.qcHandoverManifest?.manifestNumber
+          ? `Manifest: ${order.qcHandoverManifest.manifestNumber}`
+          : undefined,
+        icon: <Package className="w-3.5 h-3.5 text-blue-600" />,
+        dotColor: 'border-blue-300 bg-blue-50',
+      });
+    }
+
+    if (order.qcReceivedAt) {
+      timelineSteps.push({
+        key: `qcr-${order.id}`,
+        title: 'Divalidasi Masuk QC',
+        timestamp: order.qcReceivedAt,
+        actorLabel: 'Diterima oleh',
+        actorName: order.qcReceivedBy?.name || 'Petugas QC',
+        icon: <PackageCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
+        dotColor: 'border-sky-300 bg-sky-50',
+      });
+    }
+
+    if (allInspectionRecords[0]) {
+      const rec = allInspectionRecords[0];
+      timelineSteps.push({
+        key: `qc-${rec.id}`,
+        title: 'Selesai Pemeriksaan QC',
+        timestamp: rec.inspectedAt,
+        actorLabel: 'Eksekutor QC',
+        actorName: rec.inspector?.name || 'Petugas QC',
+        badge: rec.qcCategoryLabel ? (
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0A66C2]">
+            {rec.qcCategoryLabel}
+            {rec.qcActionLabel ? ` → ${rec.qcActionLabel}` : ''}
+          </span>
+        ) : (
+          <GradeBadge grade={rec.grade} />
+        ),
+        icon: <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />,
+        dotColor: 'border-emerald-300 bg-emerald-50',
+      });
+    }
+  }
+
+  for (const disp of dispositionActions) {
+    timelineSteps.push({
+      key: `disp-${disp.id}`,
+      title: 'Disposisi / Putaway Gudang',
+      timestamp: disp.executedAt,
+      actorLabel: 'Dieksekusi oleh',
+      actorName: disp.performedBy?.name || 'Tim Gudang',
+      badge: <DispositionBadge action={disp.actionType} />,
+      extra: disp.destinationBin?.code ? `Bin Tujuan: ${disp.destinationBin.code}` : undefined,
+      icon: <MapPin className="w-3.5 h-3.5 text-purple-600" />,
+      dotColor: 'border-purple-300 bg-purple-50',
+    });
+  }
+
+  // Urutkan timeline dari yang paling baru (up-to-date di paling atas)
+  const orderedTimelineSteps = [...timelineSteps]
+    .map((step, index) => ({ step, index }))
+    .sort((a, b) => {
+      const timeDiff =
+        new Date(b.step.timestamp).getTime() - new Date(a.step.timestamp).getTime();
+      return timeDiff !== 0 ? timeDiff : b.index - a.index;
+    })
+    .map((entry) => entry.step);
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
+    <div className="p-6 max-w-6xl mx-auto space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
           <Link
             href="/inbound"
-            className="p-2 rounded-md bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+            className="p-2 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
             title="Kembali"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-xl font-bold font-mono text-slate-900">{order.rmaNumber}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold font-mono text-slate-900">
+                {order.rmaNumber}
+              </h1>
               <StatusBadge status={order.status} />
-              <TradeTypeBadge type={order.tradeType} merchantName={firstItem?.merchantName} />
-              {order.needsReQc && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                  <RotateCcw className="w-3 h-3" />
-                  Perlu QC Ulang
-                </span>
-              )}
+              <TradeTypeBadge type={order.tradeType} />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Riwayat posisi barang, kedatangan fisik, dan jejak audit keluar-masuk gudang WRMS.
+              Ringkasan info RMA &amp; timeline pergerakan barang.
             </p>
           </div>
         </div>
@@ -224,236 +269,398 @@ export function RmaDetailClientView({ order, auditLogs }: RmaDetailClientViewPro
 
       {/* Alert QC Ulang jika aktif */}
       {order.needsReQc && (
-        <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2.5">
-          <RotateCcw className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
+          <RotateCcw className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div>
-            <div className="font-bold text-amber-900">Perhatian: RMA Ini Memerlukan QC Ulang</div>
-            <div className="text-amber-800 mt-0.5">
-              {order.reQcReason || 'Terdapat kedatangan fisik susulan untuk RMA ini.'}
-            </div>
+            <span className="font-bold">Memerlukan QC Ulang: </span>
+            <span>{order.reQcReason || 'Ditandai perlu pemeriksaan ulang.'}</span>
           </div>
         </div>
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-2">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 text-[#0A66C2]" />
-            Posisi & Bin Saat Ini
+      {/* Layout 2 Kolom Simpel: Kiri = Info RMA & Form QC | Kanan = Timeline */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* KOLOM KIRI: INFO UTAMA RMA */}
+        <div className="lg:col-span-5 bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
+            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Info Utama RMA
+            </h2>
           </div>
-          <div className="text-sm font-bold text-slate-900">
-            {currentBin ? `${currentBin.code} — ${currentBin.label}` : 'Belum dialokasikan ke Bin'}
-          </div>
-          <div className="text-xs text-slate-500 font-mono">
-            AWB Utama: {order.trackingNumber} ({order.courierName})
-          </div>
+
+          <dl className="divide-y divide-slate-100 text-xs">
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">No. RMA</dt>
+              <dd className="col-span-2 font-mono font-bold text-slate-900">
+                {order.rmaNumber}
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">No. Order</dt>
+              <dd className="col-span-2 font-mono text-slate-800">
+                {order.orderItemId || '—'}
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">Nama Produk</dt>
+              <dd className="col-span-2 font-medium text-slate-900">
+                {firstItem?.productName || '—'}
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">Qty</dt>
+              <dd className="col-span-2 font-mono font-semibold text-slate-800">
+                {firstItem?.quantity ?? '—'} pcs
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">SKU</dt>
+              <dd className="col-span-2 font-mono text-slate-800">
+                {firstItem?.sku || '—'}
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">Tipe</dt>
+              <dd className="col-span-2">
+                <TradeTypeBadge type={order.tradeType} />
+              </dd>
+            </div>
+            <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
+              <dt className="text-slate-500">Alasan Return</dt>
+              <dd className="col-span-2 text-slate-700">
+                {firstItem?.returnReason || order.notes || '—'}
+              </dd>
+            </div>
+            <div className="px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500 font-medium">Form Hasil QC</dt>
+                <Link
+                  href={`/inspection/${encodeURIComponent(order.rmaNumber)}?newForm=1`}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0A66C2] text-white text-[11px] font-semibold hover:bg-[#084e96] transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Form QC</span>
+                </Link>
+              </div>
+              <dd className="space-y-1.5">
+                {(() => {
+                  // Gabungkan semua InspectionRecord (urut kronologis lama -> baru) + shipment yang belum di-QC
+                  const chronologicalRecords = [...allInspectionRecords].sort(
+                    (a, b) =>
+                      new Date(a.inspectedAt).getTime() - new Date(b.inspectedAt).getTime()
+                  );
+
+                  const recordEntries = chronologicalRecords.map((rec, idx) => {
+                    const matchedShipment = shipments.find((s) => s.id === rec.shipmentId) || null;
+                    const label = matchedShipment
+                      ? getShipmentLabel(matchedShipment.shipmentType, matchedShipment.shipmentSeq)
+                      : shipments.length <= 1
+                        ? 'Utama'
+                        : 'QC Ulang';
+                    return {
+                      key: `rec-${rec.id}`,
+                      formTitle: `Form QC ${idx + 1}`,
+                      shipmentLabel: label,
+                      record: rec,
+                      shipment: matchedShipment,
+                    };
+                  });
+
+                  const uninspectedShipments = shipments
+                    .filter((sh) => !getRecordForShipment(sh.id))
+                    .map((sh, idx) => ({
+                      key: `pending-${sh.id}`,
+                      formTitle: `Form QC ${recordEntries.length + idx + 1}`,
+                      shipmentLabel: getShipmentLabel(sh.shipmentType, sh.shipmentSeq),
+                      record: null,
+                      shipment: sh,
+                    }));
+
+                  const entries =
+                    recordEntries.length > 0 || uninspectedShipments.length > 0
+                      ? [...recordEntries, ...uninspectedShipments]
+                      : [
+                          {
+                            key: 'pending-legacy',
+                            formTitle: 'Form QC 1',
+                            shipmentLabel: 'Utama',
+                            record: null,
+                            shipment: null,
+                          },
+                        ];
+
+                  return entries.map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      onClick={() =>
+                        setSelectedQcModal({
+                          formTitle: entry.formTitle,
+                          shipmentLabel: entry.shipmentLabel,
+                          record: entry.record,
+                          shipment: entry.shipment,
+                        })
+                      }
+                      className="w-full text-left flex items-center justify-between gap-2 p-2 rounded border border-slate-200 hover:border-[#0A66C2] hover:bg-blue-50/40 transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                        <span className="text-[#0A66C2] font-semibold">
+                          {entry.formTitle}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          ({entry.shipmentLabel})
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {entry.record ? (
+                          entry.record.qcCategoryLabel ? (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
+                              {entry.record.qcCategoryLabel}
+                            </span>
+                          ) : (
+                            <GradeBadge grade={entry.record.grade} />
+                          )
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] text-slate-500">
+                            Belum di-QC
+                          </span>
+                        )}
+                        <Eye className="w-3.5 h-3.5 text-slate-400" />
+                      </span>
+                    </button>
+                  ));
+                })()}
+              </dd>
+            </div>
+          </dl>
         </div>
 
-        <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-2">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-            <Truck className="w-3.5 h-3.5 text-[#0A66C2]" />
-            Checkpoint Waktu Utama
-          </div>
-          <div className="text-xs space-y-1 text-slate-700">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Kurir → Inbound:</span>
-              <span className="font-mono font-semibold">
-                {order.handoverAt
-                  ? new Date(order.handoverAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })
-                  : '—'}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Inbound → QC:</span>
-              <span className="font-mono font-semibold">
-                {order.qcHandoverAt
-                  ? new Date(order.qcHandoverAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })
-                  : '—'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-2">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-            <Package className="w-3.5 h-3.5 text-[#0A66C2]" />
-            Customer & Total Kedatangan
-          </div>
-          <div className="text-sm font-bold text-slate-900">{order.senderName}</div>
-          <div className="text-xs text-slate-500">
-            Total kedatangan fisik:{' '}
-            <span className="font-mono font-bold text-[#0A66C2]">
-              {order.shipments?.length || (order.isHandoverComplete ? 1 : 0)}x
+        {/* KOLOM KANAN: TIMELINE CHECKPOINT */}
+        <div className="lg:col-span-7 bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[#0A66C2]" />
+              Timeline Pergerakan Barang
+            </h2>
+            <span className="text-[11px] font-mono text-slate-500">
+              {timelineSteps.length} checkpoint
             </span>
           </div>
-        </div>
-      </div>
 
-      {/* Daftar Item / SKU (Anti Double Stock) */}
-      <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-3">
-        <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-          <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
-          Rincian Barang & Status QC / Disposisi
-        </h2>
-        <div className="border border-slate-200 rounded-md overflow-hidden">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-                <th className="py-2.5 px-3">SKU & Produk</th>
-                <th className="py-2.5 px-3 text-right">Qty</th>
-                <th className="py-2.5 px-3">Grade QC Terakhir</th>
-                <th className="py-2.5 px-3">Disposisi Terakhir</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {order.returnItems?.length > 0 ? (
-                order.returnItems.map((item: any) => {
-                  const latestDisposition = item.dispositionActions?.[0];
-                  return (
-                    <tr key={item.id}>
-                      <td className="py-2.5 px-3">
-                        <div className="font-semibold text-slate-900">{item.productName}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{item.sku}</div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold">
-                        {item.quantity} pcs
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <GradeBadge grade={item.currentGrade} />
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {latestDisposition ? (
-                          <DispositionBadge action={latestDisposition.actionType} />
-                        ) : (
-                          <span className="text-slate-400">Belum didisposisi</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={4} className="py-6 text-center text-slate-400">
-                    Belum ada rincian SKU tercatat (paket titipan non-master).
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+          <div className="p-5">
+            {orderedTimelineSteps.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-6">
+                Belum ada aktivitas tercatat.
+              </p>
+            ) : (
+              <div className="relative pl-6 space-y-5 before:content-[''] before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200">
+                {orderedTimelineSteps.map((step) => (
+                  <div key={step.key} className="relative">
+                    <div
+                      className={`absolute -left-6 top-0.5 w-6 h-6 rounded-full border flex items-center justify-center ${step.dotColor}`}
+                    >
+                      {step.icon}
+                    </div>
 
-      {/* Riwayat Kedatangan Fisik (ReturnShipment) */}
-      <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-3">
-        <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-          <FileText className="w-4 h-4 text-[#0A66C2]" />
-          Riwayat Kedatangan Fisik Paket ({order.shipments?.length || 0} Kedatangan)
-        </h2>
-        <div className="border border-slate-200 rounded-md overflow-hidden">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-                <th className="py-2.5 px-3">Kedatangan</th>
-                <th className="py-2.5 px-3">Tipe</th>
-                <th className="py-2.5 px-3">No. Resi (AWB) & Kurir</th>
-                <th className="py-2.5 px-3">Koli</th>
-                <th className="py-2.5 px-3">Manifest Kurir / QC</th>
-                <th className="py-2.5 px-3">Waktu Diterima</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {order.shipments && order.shipments.length > 0 ? (
-                order.shipments.map((sh: any) => (
-                  <tr key={sh.id}>
-                    <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
-                      #{sh.shipmentSeq}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          sh.shipmentType === 'SUPPLEMENTARY'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : sh.shipmentType === 'RETURN_FROM_SC'
-                              ? 'bg-purple-50 text-purple-800 border-purple-200'
-                              : 'bg-blue-50 text-[#0A66C2] border-blue-200'
-                        }`}
-                      >
-                        {sh.shipmentType}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-mono font-semibold text-slate-800">{sh.trackingNumber}</div>
-                      <div className="text-[11px] text-slate-500">{sh.courierName}</div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono font-semibold">{sh.koliCount} Koli</td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 space-y-0.5">
-                      <div>Kurir: {sh.handoverManifest?.manifestNumber || '—'}</div>
-                      <div>QC: {sh.qcHandoverManifest?.manifestNumber || '—'}</div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
-                      {new Date(sh.handoverAt).toLocaleString('id-ID', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-400">
-                    {order.isHandoverComplete
-                      ? `Diterima sebelum pencatatan multi-shipment (${order.handoverManifest?.manifestNumber || '—'})`
-                      : 'Belum ada kedatangan fisik yang tercatat.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                    <div className="p-3 rounded-md border border-slate-200 bg-slate-50/40 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">
+                          {step.title}
+                        </span>
+                        {step.badge}
+                      </div>
 
-      {/* Timeline Jejak Audit & Pergerakan Barang */}
-      <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
-        <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-          <History className="w-4 h-4 text-[#0A66C2]" />
-          Timeline Pergerakan & Audit Trail ({auditLogs.length} Aktivitas)
-        </h2>
+                      <div className="text-[11px] text-slate-600 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        <div>
+                          <span className="text-slate-400">Tanggal &amp; Jam: </span>
+                          <span className="font-mono text-slate-700">
+                            {formatDateTime(step.timestamp)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400">{step.actorLabel}: </span>
+                          <span className="font-semibold text-slate-800">
+                            {step.actorName}
+                          </span>
+                        </div>
+                      </div>
 
-        {auditLogs.length === 0 ? (
-          <div className="text-xs text-slate-400 py-6 text-center">
-            Belum ada log aktivitas tercatat.
+                      {step.extra && (
+                        <div className="text-[11px] font-mono text-slate-500 pt-0.5">
+                          {step.extra}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="relative pl-5 border-l-2 border-slate-200 space-y-4">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="relative">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#0A66C2] ring-4 ring-white absolute -left-[27px] top-1" />
-                <div className="p-3 rounded-md bg-slate-50 border border-slate-200 text-xs space-y-1">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      {ACTION_LABELS[log.action] || log.action}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-500 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(log.performedAt).toLocaleString('id-ID', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    Oleh: <span className="font-semibold text-slate-800">{log.performedBy?.name || 'System'}</span>{' '}
-                    <span className="font-mono text-[10px] text-slate-400">({log.performedBy?.role || '—'})</span>
-                  </div>
-                  {log.newState && renderHumanReadableDetails(log)}
+        </div>
+      </div>
+
+      {/* Modal Tampilan Read-Only Hasil QC */}
+      {selectedQcModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg bg-white border border-slate-200 shadow-xl">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between sticky top-0 z-10">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Hasil Pemeriksaan QC — {selectedQcModal.formTitle} ({selectedQcModal.shipmentLabel})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedQcModal(null)}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {/* Info Produk Ringkas */}
+              <div className="p-3 rounded-md bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 block">No. RMA</span>
+                  <span className="font-mono font-bold text-slate-900">{order.rmaNumber}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 block">No. Order</span>
+                  <span className="font-mono text-slate-800">{order.orderItemId || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 block">SKU • Qty</span>
+                  <span className="font-mono text-slate-800">
+                    {firstItem?.sku || '—'} • {firstItem?.quantity ?? '—'} pcs
+                  </span>
+                </div>
+                <div className="col-span-2 sm:col-span-3">
+                  <span className="text-[10px] uppercase text-slate-500 block">Nama Produk</span>
+                  <span className="font-semibold text-slate-900">
+                    {firstItem?.productName || '—'}
+                  </span>
+                </div>
+                <div className="col-span-2 sm:col-span-3">
+                  <span className="text-[10px] uppercase text-slate-500 block">Alasan Return</span>
+                  <span className="text-slate-700">
+                    {firstItem?.returnReason || order.notes || '—'}
+                  </span>
                 </div>
               </div>
-            ))}
+
+              {!selectedQcModal.record ? (
+                <div className="p-6 text-center rounded-md border border-dashed border-slate-300 text-slate-500">
+                  Kedatangan ini belum selesai diperiksa oleh tim QC.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40">
+                      <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
+                        Kategori Hasil QC
+                      </span>
+                      <span className="text-sm font-bold text-[#0A66C2]">
+                        {selectedQcModal.record.qcCategoryLabel ||
+                          selectedQcModal.record.grade ||
+                          '—'}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-md border border-slate-200 bg-emerald-50/40">
+                      <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
+                        Action Tindak Lanjut
+                      </span>
+                      <span className="text-sm font-bold text-emerald-700">
+                        {selectedQcModal.record.qcActionLabel || '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-2.5 rounded border border-slate-200">
+                      <span className="text-[10px] uppercase text-slate-500 block">
+                        Kondisi Segel
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {selectedQcModal.record.sealIntact ? 'Segel Utuh' : 'Segel Terbuka / Rusak'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded border border-slate-200">
+                      <span className="text-[10px] uppercase text-slate-500 block">
+                        Kesesuaian Barang
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {selectedQcModal.record.matchesDescription
+                          ? 'Sesuai Deskripsi'
+                          : 'Tidak Sesuai'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded border border-slate-200 space-y-1">
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Deskripsi Hasil Pengecekan Fisik
+                    </span>
+                    <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                      {selectedQcModal.record.physicalCondition || '—'}
+                    </p>
+                  </div>
+
+                  {selectedQcModal.record.notes && (
+                    <div className="p-3 rounded border border-slate-200 space-y-1">
+                      <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                        Catatan Tambahan QC
+                      </span>
+                      <p className="text-slate-700 whitespace-pre-wrap">
+                        {selectedQcModal.record.notes}
+                      </p>
+                    </div>
+                  )}
+
+                  {Array.isArray(selectedQcModal.record.photoUrls) &&
+                    selectedQcModal.record.photoUrls.length > 0 && (
+                      <div className="space-y-2">
+                        <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                          Foto Hasil QC ({selectedQcModal.record.photoUrls.length})
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {selectedQcModal.record.photoUrls.map((url: string, i: number) => (
+                            <a
+                              key={i}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block rounded border border-slate-200 overflow-hidden hover:border-[#0A66C2]"
+                            >
+                              <img
+                                src={url}
+                                alt={`Foto QC ${i + 1}`}
+                                className="w-full h-28 object-cover"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span>
+                      Diperiksa oleh:{' '}
+                      <strong className="text-slate-800">
+                        {selectedQcModal.record.inspector?.name || 'Petugas QC'}
+                      </strong>
+                    </span>
+                    <span className="font-mono">
+                      {formatDateTime(selectedQcModal.record.inspectedAt)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -419,7 +419,14 @@ export function InspectionClientView({
                     order.qcReceivedBy?.name ||
                     '—';
                   const qcExecutorName = record?.inspector?.name || '—';
-                  const isSupplementary = shipment?.shipmentType === 'SUPPLEMENTARY';
+                  const isRepeatArrival =
+                    shipment?.shipmentType && shipment.shipmentType !== 'MAIN';
+                  const repeatLabel =
+                    shipment?.shipmentType === 'RETURN_FROM_SC'
+                      ? `Balikan SC #${shipment?.shipmentSeq}`
+                      : shipment?.shipmentType === 'RETURN_FROM_MP'
+                        ? `Balikan MP #${shipment?.shipmentSeq}`
+                        : `Susulan #${shipment?.shipmentSeq}`;
                   const targetHref = shipment
                     ? `/inspection/${encodeURIComponent(order.rmaNumber)}?shipmentId=${encodeURIComponent(shipment.id)}`
                     : `/inspection/${encodeURIComponent(order.rmaNumber)}`;
@@ -434,9 +441,18 @@ export function InspectionClientView({
                           >
                             {order.rmaNumber}
                           </Link>
-                          {isSupplementary && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                              Susulan #{shipment?.shipmentSeq}
+                          {isRepeatArrival && (
+                            <span
+                              className={clsx(
+                                'px-1.5 py-0.2 rounded text-[10px] font-semibold border',
+                                shipment?.shipmentType === 'RETURN_FROM_SC'
+                                  ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                  : shipment?.shipmentType === 'RETURN_FROM_MP'
+                                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                    : 'bg-amber-100 text-amber-800 border-amber-200'
+                              )}
+                            >
+                              {repeatLabel}
                             </span>
                           )}
                           {order.needsReQc && (
