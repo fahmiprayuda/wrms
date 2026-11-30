@@ -81,13 +81,17 @@ export class InspectionService {
         validated.grade as InspectionGrade
       );
 
-      // 4. Buat record inspeksi baru (terkait dengan shipmentId jika dipilih)
+      // 4. Buat record inspeksi baru (terkait dengan shipmentId & snapshot kategori/action)
       const inspectionRecord = await tx.inspectionRecord.create({
         data: {
           returnItemId: item.id,
           shipmentId: validated.shipmentId || null,
           inspectorId,
           grade: validated.grade,
+          qcCategoryCode: validated.qcCategoryCode || null,
+          qcCategoryLabel: validated.qcCategoryLabel || null,
+          qcActionCode: validated.qcActionCode || null,
+          qcActionLabel: validated.qcActionLabel || null,
           physicalCondition: validated.physicalCondition,
           sealIntact: validated.sealIntact,
           matchesDescription: validated.matchesDescription,
@@ -127,6 +131,10 @@ export class InspectionService {
           },
           newState: {
             grade: validated.grade,
+            qcCategoryCode: validated.qcCategoryCode || null,
+            qcCategoryLabel: validated.qcCategoryLabel || null,
+            qcActionCode: validated.qcActionCode || null,
+            qcActionLabel: validated.qcActionLabel || null,
             rmaStatus: RmaStatus.GRADED,
             dispositionRecommendation: {
               actionType: disposition.actionType,
@@ -208,6 +216,12 @@ export class InspectionService {
           },
         },
         handoverManifest: true,
+        qcHandoverManifest: {
+          select: {
+            manifestNumber: true,
+            handedOverBy: { select: { name: true } },
+          },
+        },
         shipments: {
           orderBy: { shipmentSeq: 'asc' },
           include: {
@@ -261,6 +275,12 @@ export class InspectionService {
           },
         },
         handoverManifest: true,
+        qcHandoverManifest: {
+          select: {
+            manifestNumber: true,
+            handedOverBy: { select: { name: true } },
+          },
+        },
         shipments: {
           orderBy: { shipmentSeq: 'asc' },
           include: {

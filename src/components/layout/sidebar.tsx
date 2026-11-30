@@ -14,6 +14,7 @@ import {
   Warehouse,
   FileText,
   Database,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -33,6 +34,7 @@ const navItems: NavItem[] = [
   { name: 'Disposition Engine', href: '/disposition', icon: Split },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
   { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
+  { name: 'Konfigurasi QC', href: '/qc-settings', icon: SlidersHorizontal, badge: 'Admin', roles: ['SUPER_ADMIN'] },
   { name: 'Audit Trail Logs', href: '/reports', icon: ScrollText },
 ];
 
