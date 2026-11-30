@@ -247,12 +247,6 @@ export class InboundService {
               qcHandoverAt: handoverTime,
               qcHandoverById: performedById,
               qcHandoverManifestId: qcManifest.id,
-              ...(sh.shipmentType === 'SUPPLEMENTARY'
-                ? {
-                    needsReQc: true,
-                    reQcReason: `Kedatangan fisik susulan #${sh.shipmentSeq} (AWB: ${sh.trackingNumber})`,
-                  }
-                : {}),
             },
           });
 

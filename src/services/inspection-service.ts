@@ -67,10 +67,13 @@ export class InspectionService {
         currentStatus = RmaStatus.UNDER_INSPECTION;
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       } else if (
-        isReQc &&
-        (currentStatus === RmaStatus.GRADED || currentStatus === RmaStatus.DISPOSITION_PENDING)
+        currentStatus === RmaStatus.GRADED ||
+        ((isReQc || Boolean(validated.shipmentId)) &&
+          (currentStatus === RmaStatus.DISPOSITION_PENDING ||
+            currentStatus === RmaStatus.SETTLED))
       ) {
-        // Re-QC diperbolehkan ketika ada kedatangan susulan atau kembali dari Service Center
+        // Izinkan input/edit QC ketika order sudah GRADED (misal edit hasil QC atau kedatangan susulan),
+        // atau ketika Re-QC / kedatangan susulan diinspeksi saat order sudah masuk tahap disposisi/settled.
       } else {
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       }
@@ -109,11 +112,18 @@ export class InspectionService {
         },
       });
 
-      // 6. Update status order induk menjadi GRADED & reset flag needsReQc
+      // 6. Update status order induk menjadi GRADED (kecuali sudah DISPOSITION_PENDING/SETTLED non-ReQC) & reset flag needsReQc
+      const nextOrderStatus =
+        isReQc ||
+        currentStatus === RmaStatus.UNDER_INSPECTION ||
+        currentStatus === RmaStatus.GRADED
+          ? RmaStatus.GRADED
+          : currentStatus;
+
       await tx.returnOrder.update({
         where: { id: order.id },
         data: {
-          status: RmaStatus.GRADED,
+          status: nextOrderStatus,
           needsReQc: false,
           reQcReason: null,
         },
@@ -177,15 +187,28 @@ export class InspectionService {
       },
     };
 
+    const andConditions: any[] = [
+      {
+        OR: [
+          { shipments: { some: { qcReceivedAt: { not: null } } } },
+          { shipments: { none: {} }, qcReceivedAt: { not: null } },
+        ],
+      },
+    ];
+
     if (params?.search) {
       const q = params.search.trim();
-      where.OR = [
-        { rmaNumber: { contains: q, mode: 'insensitive' } },
-        { trackingNumber: { contains: q, mode: 'insensitive' } },
-        { returnItems: { some: { productName: { contains: q, mode: 'insensitive' } } } },
-        { returnItems: { some: { sku: { contains: q, mode: 'insensitive' } } } },
-      ];
+      andConditions.push({
+        OR: [
+          { rmaNumber: { contains: q, mode: 'insensitive' } },
+          { trackingNumber: { contains: q, mode: 'insensitive' } },
+          { returnItems: { some: { productName: { contains: q, mode: 'insensitive' } } } },
+          { returnItems: { some: { sku: { contains: q, mode: 'insensitive' } } } },
+        ],
+      });
     }
+
+    where.AND = andConditions;
 
     if (params?.tradeType && params.tradeType !== 'ALL') {
       where.tradeType = params.tradeType;
@@ -222,11 +245,22 @@ export class InspectionService {
             handedOverBy: { select: { name: true } },
           },
         },
+        qcReceivedBy: {
+          select: { name: true, email: true },
+        },
         shipments: {
           orderBy: { shipmentSeq: 'asc' },
           include: {
             handoverManifest: { select: { manifestNumber: true } },
-            qcHandoverManifest: { select: { manifestNumber: true } },
+            qcHandoverManifest: {
+              select: {
+                manifestNumber: true,
+                handedOverBy: { select: { name: true } },
+              },
+            },
+            qcReceivedBy: {
+              select: { name: true, email: true },
+            },
             inspectionRecords: {
               orderBy: { inspectedAt: 'desc' },
               include: {
@@ -292,6 +326,190 @@ export class InspectionService {
           select: { name: true, email: true },
         },
       },
+    });
+  }
+
+  /**
+   * Ambil daftar manifest serah terima dari Admin Inbound ke Tim QC
+   * untuk proses validasi / cross-check penerimaan barang oleh petugas QC
+   */
+  static async getIncomingQcManifests() {
+    const manifests = await prisma.qcHandoverManifest.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        handedOverBy: {
+          select: { id: true, name: true, email: true },
+        },
+        returnShipments: {
+          orderBy: { shipmentSeq: 'asc' },
+          include: {
+            qcReceivedBy: {
+              select: { id: true, name: true, email: true },
+            },
+            returnOrder: {
+              include: {
+                returnItems: {
+                  select: {
+                    id: true,
+                    sku: true,
+                    productName: true,
+                    quantity: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        returnOrders: {
+          where: { shipments: { none: {} } },
+          include: {
+            qcReceivedBy: {
+              select: { id: true, name: true, email: true },
+            },
+            returnItems: {
+              select: {
+                id: true,
+                sku: true,
+                productName: true,
+                quantity: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return manifests;
+  }
+
+  /**
+   * Validasi & terima parsial item/kedatangan dalam manifest QC oleh petugas QC
+   */
+  static async receiveQcManifestItems(
+    input: { shipmentIds?: string[]; orderIds?: string[] },
+    receivedById: string
+  ) {
+    const shipmentIds = Array.from(new Set(input.shipmentIds || [])).filter(Boolean);
+    const orderIds = Array.from(new Set(input.orderIds || [])).filter(Boolean);
+
+    if (shipmentIds.length === 0 && orderIds.length === 0) {
+      throw new Error('Pilih minimal 1 paket/RMA untuk divalidasi masuk ke antrean QC.');
+    }
+
+    const now = new Date();
+
+    return await prisma.$transaction(async (tx) => {
+      let receivedCount = 0;
+
+      if (shipmentIds.length > 0) {
+        const shipments = await tx.returnShipment.findMany({
+          where: { id: { in: shipmentIds } },
+          include: { returnOrder: true },
+        });
+
+        if (shipments.length === 0) {
+          throw new Error('Data kedatangan paket tidak ditemukan.');
+        }
+
+        for (const sh of shipments) {
+          if (!sh.qcHandoverAt) {
+            throw new Error(
+              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) belum diserahkan oleh Admin Inbound.`
+            );
+          }
+          if (sh.qcReceivedAt) {
+            throw new Error(
+              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah divalidasi & diterima QC sebelumnya.`
+            );
+          }
+
+          await tx.returnShipment.update({
+            where: { id: sh.id },
+            data: {
+              qcReceivedAt: now,
+              qcReceivedById: receivedById,
+            },
+          });
+
+          if (!sh.returnOrder.qcReceivedAt) {
+            await tx.returnOrder.update({
+              where: { id: sh.returnOrderId },
+              data: {
+                qcReceivedAt: now,
+                qcReceivedById: receivedById,
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: {
+              entityType: 'ReturnShipment',
+              entityId: sh.id,
+              action: 'QC_MANIFEST_RECEIVED',
+              previousState: { qcReceivedAt: null },
+              newState: {
+                rmaNumber: sh.returnOrder.rmaNumber,
+                shipmentSeq: sh.shipmentSeq,
+                qcReceivedAt: now.toISOString(),
+                qcReceivedById: receivedById,
+              },
+              performedById: receivedById,
+            },
+          });
+
+          receivedCount += 1;
+        }
+      }
+
+      if (orderIds.length > 0) {
+        const orders = await tx.returnOrder.findMany({
+          where: { id: { in: orderIds } },
+        });
+
+        if (orders.length === 0) {
+          throw new Error('Data RMA tidak ditemukan.');
+        }
+
+        for (const ord of orders) {
+          if (!ord.qcHandoverAt) {
+            throw new Error(`RMA ${ord.rmaNumber} belum diserahkan oleh Admin Inbound.`);
+          }
+          if (ord.qcReceivedAt) {
+            throw new Error(`RMA ${ord.rmaNumber} sudah divalidasi & diterima QC sebelumnya.`);
+          }
+
+          await tx.returnOrder.update({
+            where: { id: ord.id },
+            data: {
+              qcReceivedAt: now,
+              qcReceivedById: receivedById,
+            },
+          });
+
+          await tx.auditLog.create({
+            data: {
+              entityType: 'ReturnOrder',
+              entityId: ord.id,
+              action: 'QC_MANIFEST_RECEIVED',
+              previousState: { qcReceivedAt: null },
+              newState: {
+                rmaNumber: ord.rmaNumber,
+                qcReceivedAt: now.toISOString(),
+                qcReceivedById: receivedById,
+              },
+              performedById: receivedById,
+            },
+          });
+
+          receivedCount += 1;
+        }
+      }
+
+      return {
+        receivedCount,
+        receivedAt: now.toISOString(),
+      };
     });
   }
 }

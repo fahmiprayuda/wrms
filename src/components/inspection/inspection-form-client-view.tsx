@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { ArrowLeft, RotateCcw, Info } from 'lucide-react';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import { InspectionGrade } from '@/types/domain';
 import {
@@ -15,15 +15,22 @@ interface InspectionFormClientViewProps {
   initialOrder: ReturnOrderWithItems;
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
+  focusedShipmentId?: string | null;
 }
 
 export function InspectionFormClientView({
   initialOrder,
   qcCategories,
   qcActions,
+  focusedShipmentId,
 }: InspectionFormClientViewProps) {
   const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
   const item = order.returnItems?.[0];
+  const allShipments = order.shipments || [];
+  const visibleShipments = focusedShipmentId
+    ? allShipments.filter((sh) => sh.id === focusedShipmentId)
+    : allShipments;
+  const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
 
   const handleFormSaved = (
     _orderId: string,
@@ -101,8 +108,13 @@ export function InspectionFormClientView({
         <div className="flex items-center gap-2 flex-wrap">
           <TradeTypeBadge type={order.tradeType} merchantName={item.merchantName} />
           <StatusBadge status={order.status} />
-          {order.needsReQc && (
+          {hasSupplementary && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+              Susulan
+            </span>
+          )}
+          {order.needsReQc && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">
               <RotateCcw className="w-3 h-3" />
               Perlu QC Ulang
             </span>
@@ -138,12 +150,23 @@ export function InspectionFormClientView({
           </div>
         </div>
 
+        {hasSupplementary && (
+          <div className="p-3 rounded bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
+            <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
+            <div>
+              <strong>Info Produk Susulan:</strong> RMA ini memiliki kedatangan paket susulan.
+              Silakan isi form QC susulan di bawah, dan cek apakah produk utama perlu diturunkan
+              dari storage untuk dilakukan QC Ulang.
+            </div>
+          </div>
+        )}
+
         {order.needsReQc && (
-          <div className="p-2.5 rounded bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-center gap-2">
-            <RotateCcw className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <div className="p-2.5 rounded bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-center gap-2">
+            <RotateCcw className="w-3.5 h-3.5 text-rose-700 shrink-0" />
             <span>
               <strong>Perlu QC Ulang:</strong>{' '}
-              {order.reQcReason || 'Terdapat kedatangan fisik susulan untuk RMA ini.'}
+              {order.reQcReason || 'RMA ini dijadwalkan untuk QC ulang.'}
             </span>
           </div>
         )}
@@ -151,8 +174,8 @@ export function InspectionFormClientView({
 
       {/* Form QC Terpisah Per Kedatangan Fisik */}
       <div className="space-y-5">
-        {order.shipments && order.shipments.length > 0 ? (
-          order.shipments.map((sh) => (
+        {visibleShipments.length > 0 ? (
+          visibleShipments.map((sh) => (
             <ShipmentQcFormCard
               key={`${order.id}-${sh.id}`}
               order={order}

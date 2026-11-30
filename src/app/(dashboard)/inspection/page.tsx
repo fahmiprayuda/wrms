@@ -10,6 +10,14 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function InspectionPage() {
-  const orders = await InspectionService.getInspectionQueue();
-  return <InspectionClientView initialOrders={orders as any} />;
+  const [orders, manifests] = await Promise.all([
+    InspectionService.getInspectionQueue(),
+    InspectionService.getIncomingQcManifests(),
+  ]);
+  return (
+    <InspectionClientView
+      initialOrders={orders as any}
+      initialManifests={manifests as any}
+    />
+  );
 }
