@@ -75,6 +75,7 @@ enum ShipmentType {
   MAIN           /// Kedatangan paket utama (pertama kali)
   SUPPLEMENTARY  /// Kedatangan susulan (kelengkapan / koli tertinggal di hub)
   RETURN_FROM_SC /// Kedatangan kembali dari Service Center
+  RETURN_FROM_MP /// Kedatangan kembali karena gagal kirim ke MP / alamat tidak ketemu
 }
 
 enum QcOptionType {

@@ -2,11 +2,28 @@ import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
 import { z } from 'zod';
 
+export const REPEAT_SHIPMENT_TYPES = [
+  'SUPPLEMENTARY',
+  'RETURN_FROM_SC',
+  'RETURN_FROM_MP',
+] as const;
+
+export type RepeatShipmentType = (typeof REPEAT_SHIPMENT_TYPES)[number];
+
+export interface SuggestedReturnContext {
+  suggestedShipmentType: RepeatShipmentType;
+  alertTitle: string;
+  alertDescription: string;
+  lastActionLabel?: string | null;
+  lastActionAt?: string | null;
+}
+
 export const scannedItemSchema = z.object({
   rmaNumber: z.string().min(1, 'Kode RMA wajib diisi.').trim(),
   trackingNumber: z.string().min(1, 'Nomor resi (AWB) wajib diisi.').trim(),
   koliCount: z.number().int().min(1, 'Koli minimal 1.').default(1),
   isSupplementary: z.boolean().optional().default(false),
+  shipmentType: z.enum(REPEAT_SHIPMENT_TYPES).optional(),
   supplementaryNotes: z.string().optional().default(''),
 });
 
@@ -20,6 +37,71 @@ export const createHandoverSchema = z.object({
 });
 
 export type CreateHandoverInput = z.infer<typeof createHandoverSchema>;
+
+export function detectRepeatShipmentContext(order: {
+  rmaNumber: string;
+  returnItems?: Array<{
+    inspectionRecords?: Array<{
+      qcActionCode?: string | null;
+      qcActionLabel?: string | null;
+      inspectedAt?: Date | string;
+    }>;
+    dispositionActions?: Array<{
+      actionType?: string | null;
+      executedAt?: Date | string;
+    }>;
+  }>;
+}): SuggestedReturnContext {
+  const firstItem = order.returnItems?.[0];
+  const lastInspection = firstItem?.inspectionRecords?.[0];
+  const lastDisposition = firstItem?.dispositionActions?.[0];
+
+  const actionText = `${lastInspection?.qcActionCode || ''} ${lastInspection?.qcActionLabel || ''}`.toUpperCase();
+  const dispType = (lastDisposition?.actionType || '').toUpperCase();
+
+  const isFromSc =
+    dispType === 'SEND_TO_SC' ||
+    actionText.includes('SERVICE CENTER') ||
+    actionText.includes('SERVICE_CENTER') ||
+    /\bSC\b/.test(actionText);
+
+  if (isFromSc) {
+    const rawAt = lastDisposition?.executedAt || lastInspection?.inspectedAt;
+    return {
+      suggestedShipmentType: 'RETURN_FROM_SC',
+      alertTitle: 'Terdeteksi Balikan dari Service Center',
+      alertDescription: `RMA ${order.rmaNumber} terakhir diarahkan/dikirim ke Service Center. Kemungkinan paket ini adalah barang balikan hasil servis.`,
+      lastActionLabel: lastInspection?.qcActionLabel || 'Service Center',
+      lastActionAt: rawAt ? new Date(rawAt).toISOString() : null,
+    };
+  }
+
+  const isFromMp =
+    dispType === 'RETURN_TO_MERCHANT' ||
+    actionText.includes('MERCHANT') ||
+    /\bMP\b/.test(actionText);
+
+  if (isFromMp) {
+    const rawAt = lastDisposition?.executedAt || lastInspection?.inspectedAt;
+    return {
+      suggestedShipmentType: 'RETURN_FROM_MP',
+      alertTitle: 'Terdeteksi Balikan Gagal Kirim MP / Merchant',
+      alertDescription: `RMA ${order.rmaNumber} terakhir diarahkan/dikirim ke MP / Merchant. Kemungkinan paket ini kembali karena alamat tidak ketemu atau ditolak.`,
+      lastActionLabel: lastInspection?.qcActionLabel || 'Kirim ke MP',
+      lastActionAt: rawAt ? new Date(rawAt).toISOString() : null,
+    };
+  }
+
+  return {
+    suggestedShipmentType: 'SUPPLEMENTARY',
+    alertTitle: 'RMA Sudah Pernah Diterima (Kemungkinan Paket Susulan)',
+    alertDescription: `RMA ${order.rmaNumber} sudah tercatat di gudang dan belum tercatat keluar ke SC/MP. Kemungkinan ini adalah paket susulan / kelengkapan.`,
+    lastActionLabel: lastInspection?.qcActionLabel || null,
+    lastActionAt: lastInspection?.inspectedAt
+      ? new Date(lastInspection.inspectedAt).toISOString()
+      : null,
+  };
+}
 
 export class HandoverService {
   /**
@@ -38,7 +120,18 @@ export class HandoverService {
         ],
       },
       include: {
-        returnItems: true,
+        returnItems: {
+          include: {
+            inspectionRecords: {
+              orderBy: { inspectedAt: 'desc' },
+              take: 1,
+            },
+            dispositionActions: {
+              orderBy: { executedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
         handoverManifest: true,
         shipments: {
           orderBy: { shipmentSeq: 'asc' },
@@ -51,6 +144,9 @@ export class HandoverService {
         ...order,
         source: 'OPERATIONAL' as const,
         isAlreadyInWarehouse: Boolean(order.isHandoverComplete),
+        suggestedReturnContext: order.isHandoverComplete
+          ? detectRepeatShipmentContext(order)
+          : null,
       };
     }
 
@@ -119,16 +215,22 @@ export class HandoverService {
             });
             const nextSeq = existingShipmentCount + 1;
             const shipmentAwb = item.trackingNumber || existing.trackingNumber;
+            const resolvedShipmentType = item.shipmentType || 'SUPPLEMENTARY';
+            const defaultNotesMap: Record<RepeatShipmentType, string> = {
+              SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
+              RETURN_FROM_SC: 'Balikan dari Service Center',
+              RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
+            };
 
             await tx.returnShipment.create({
               data: {
                 returnOrderId: existing.id,
                 shipmentSeq: nextSeq,
-                shipmentType: 'SUPPLEMENTARY',
+                shipmentType: resolvedShipmentType,
                 trackingNumber: shipmentAwb,
                 courierName: validated.logisticsPartner || existing.courierName,
                 koliCount: item.koliCount,
-                notes: item.supplementaryNotes || 'Susulan kelengkapan / koli tertinggal di hub',
+                notes: item.supplementaryNotes || defaultNotesMap[resolvedShipmentType],
                 handoverAt: new Date(),
                 handoverManifestId: manifest.id,
                 receivedById,
@@ -139,9 +241,13 @@ export class HandoverService {
               data: {
                 entityType: 'ReturnOrder',
                 entityId: existing.id,
-                action: 'SUPPLEMENTARY_SHIPMENT_RECEIVED',
+                action:
+                  resolvedShipmentType === 'SUPPLEMENTARY'
+                    ? 'SUPPLEMENTARY_SHIPMENT_RECEIVED'
+                    : 'REPEAT_SHIPMENT_RECEIVED',
                 newState: {
                   shipmentSeq: nextSeq,
+                  shipmentType: resolvedShipmentType,
                   trackingNumber: shipmentAwb,
                   koliCount: item.koliCount,
                   manifestNumber,

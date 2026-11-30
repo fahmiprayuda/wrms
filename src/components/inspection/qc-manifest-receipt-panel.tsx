@@ -62,6 +62,7 @@ interface ManifestRow {
   courierName: string;
   koliCount: number;
   isSupplementary: boolean;
+  shipmentType?: string;
   shipmentSeq?: number;
   productName: string;
   sku: string;
@@ -86,7 +87,8 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       trackingNumber: sh.trackingNumber,
       courierName: sh.courierName,
       koliCount: sh.koliCount,
-      isSupplementary: sh.shipmentType === 'SUPPLEMENTARY',
+      isSupplementary: sh.shipmentType !== 'MAIN',
+      shipmentType: sh.shipmentType,
       shipmentSeq: sh.shipmentSeq,
       productName: firstItem?.productName || '—',
       sku: firstItem?.sku || '—',
@@ -507,8 +509,21 @@ export function QcManifestReceiptPanel({
                                 {row.rmaNumber}
                               </Link>
                               {row.isSupplementary && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                                  Susulan #{row.shipmentSeq}
+                                <span
+                                  className={clsx(
+                                    'px-1.5 py-0.2 rounded text-[10px] font-semibold border',
+                                    row.shipmentType === 'RETURN_FROM_SC'
+                                      ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                      : row.shipmentType === 'RETURN_FROM_MP'
+                                        ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                        : 'bg-amber-100 text-amber-800 border-amber-200'
+                                  )}
+                                >
+                                  {row.shipmentType === 'RETURN_FROM_SC'
+                                    ? `Balikan SC #${row.shipmentSeq}`
+                                    : row.shipmentType === 'RETURN_FROM_MP'
+                                      ? `Balikan MP #${row.shipmentSeq}`
+                                      : `Susulan #${row.shipmentSeq}`}
                                 </span>
                               )}
                             </div>

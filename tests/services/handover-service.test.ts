@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   createHandoverSchema,
   scannedItemSchema,
+  detectRepeatShipmentContext,
 } from '@/services/handover-service';
 
 describe('HandoverService Unit Tests', () => {
@@ -83,6 +84,82 @@ describe('HandoverService Unit Tests', () => {
         scannedItems: [],
       });
       expect(res.success).toBe(false);
+    });
+
+    it('harus menerima shipmentType RETURN_FROM_SC dan RETURN_FROM_MP', () => {
+      const resSc = scannedItemSchema.safeParse({
+        rmaNumber: 'RMA100103',
+        trackingNumber: 'JNE-SC-1',
+        koliCount: 1,
+        isSupplementary: true,
+        shipmentType: 'RETURN_FROM_SC',
+      });
+      const resMp = scannedItemSchema.safeParse({
+        rmaNumber: 'RMA100104',
+        trackingNumber: 'JNE-MP-1',
+        koliCount: 1,
+        isSupplementary: true,
+        shipmentType: 'RETURN_FROM_MP',
+      });
+      expect(resSc.success).toBe(true);
+      expect(resMp.success).toBe(true);
+    });
+  });
+
+  describe('detectRepeatShipmentContext', () => {
+    it('mendeteksi RETURN_FROM_SC jika disposisi terakhir SEND_TO_SC', () => {
+      const ctx = detectRepeatShipmentContext({
+        rmaNumber: 'RMA100101',
+        returnItems: [
+          {
+            dispositionActions: [
+              { actionType: 'SEND_TO_SC', executedAt: '2026-11-30T10:00:00Z' },
+            ],
+            inspectionRecords: [],
+          },
+        ],
+      });
+      expect(ctx.suggestedShipmentType).toBe('RETURN_FROM_SC');
+      expect(ctx.alertTitle).toContain('Service Center');
+    });
+
+    it('mendeteksi RETURN_FROM_MP jika action QC terakhir mengarah ke MP / Merchant', () => {
+      const ctx = detectRepeatShipmentContext({
+        rmaNumber: 'RMA100102',
+        returnItems: [
+          {
+            dispositionActions: [],
+            inspectionRecords: [
+              {
+                qcActionCode: 'RETURN_MP',
+                qcActionLabel: 'Kirim ke MP',
+                inspectedAt: '2026-11-30T10:00:00Z',
+              },
+            ],
+          },
+        ],
+      });
+      expect(ctx.suggestedShipmentType).toBe('RETURN_FROM_MP');
+      expect(ctx.alertTitle).toContain('MP');
+    });
+
+    it('default ke SUPPLEMENTARY jika belum ada jejak keluar ke SC atau MP', () => {
+      const ctx = detectRepeatShipmentContext({
+        rmaNumber: 'RMA100103',
+        returnItems: [
+          {
+            dispositionActions: [],
+            inspectionRecords: [
+              {
+                qcActionCode: 'KEEP_WH',
+                qcActionLabel: 'Kembali ke Gudang',
+                inspectedAt: '2026-11-30T10:00:00Z',
+              },
+            ],
+          },
+        ],
+      });
+      expect(ctx.suggestedShipmentType).toBe('SUPPLEMENTARY');
     });
   });
 });

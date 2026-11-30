@@ -12,9 +12,9 @@ export default async function InspectionRmaPage({
   searchParams,
 }: {
   params: Promise<{ rmaNumber: string }>;
-  searchParams: Promise<{ shipmentId?: string }>;
+  searchParams: Promise<{ shipmentId?: string; newForm?: string }>;
 }) {
-  const [{ rmaNumber }, { shipmentId }] = await Promise.all([params, searchParams]);
+  const [{ rmaNumber }, { shipmentId, newForm }] = await Promise.all([params, searchParams]);
   const decodedRma = decodeURIComponent(rmaNumber);
 
   const [order, qcOptions] = await Promise.all([
@@ -57,6 +57,7 @@ export default async function InspectionRmaPage({
       qcCategories={qcCategories as any}
       qcActions={qcActions as any}
       focusedShipmentId={shipmentId || null}
+      forceNewForm={newForm === '1'}
     />
   );
 }
