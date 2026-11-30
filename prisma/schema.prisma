@@ -77,6 +77,11 @@ enum ShipmentType {
   RETURN_FROM_SC /// Kedatangan kembali dari Service Center
 }
 
+enum QcOptionType {
+  CATEGORY /// Kategori hasil QC (Notmatch, Keep Log, Keep WH, Keep PO, dll)
+  ACTION   /// Action tindak lanjut barang (Kembali ke Gudang, MP, Customer, SC, Klaim, Destroy)
+}
+
 // ============================================================================
 // Models
 // ============================================================================
@@ -156,6 +161,7 @@ model QcHandoverManifest {
 model ReturnOrder {
   id                    String            @id @default(cuid())
   rmaNumber             String            @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
+  orderItemId           String?           /// No. Order ID - Item (contoh: 12312312312-123123123123)
   trackingNumber        String            /// Nomor Resi (AWB) dari ekspedisi
   courierName           String            /// Nama kurir / logistik
   senderName            String
@@ -259,13 +265,35 @@ model ReturnItem {
   @@map("return_items")
 }
 
-/// InspectionRecord - QC inspection results with grading
+/// QcConfigOption - Master konfigurasi dinamis Kategori & Action QC (dikelola Super Admin)
+model QcConfigOption {
+  id             String       @id @default(cuid())
+  optionType     QcOptionType
+  code           String
+  label          String
+  description    String?
+  defaultBinType BinType?
+  isActive       Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([optionType, code])
+  @@index([optionType, isActive])
+  @@map("qc_config_options")
+}
+
+/// InspectionRecord - QC inspection results with grading & dynamic category/action
 model InspectionRecord {
   id                 String          @id @default(cuid())
   returnItemId       String
   shipmentId         String?         /// Kedatangan fisik mana yang diinspeksi (#1 MAIN, #2 SUPPLEMENTARY, dll)
   inspectorId        String
-  grade              InspectionGrade
+  grade              InspectionGrade @default(GRADE_A)
+  qcCategoryCode     String?         /// Snapshot kode kategori hasil QC (misal: KEEP_WH, KEEP_LOG)
+  qcCategoryLabel    String?         /// Snapshot label kategori saat diinspeksi
+  qcActionCode       String?         /// Snapshot kode action tindak lanjut (misal: RETURN_TO_WH, CLAIM_LOGISTICS)
+  qcActionLabel      String?         /// Snapshot label action saat diinspeksi
   physicalCondition  String
   sealIntact         Boolean
   matchesDescription Boolean
@@ -361,6 +389,7 @@ model AuditLog {
 model MasterRmaOrder {
   id             String    @id @default(cuid())
   rmaNumber      String    @unique
+  orderItemId    String?
   trackingNumber String    @unique
   courierName    String
   senderName     String

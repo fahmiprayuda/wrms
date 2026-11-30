@@ -207,6 +207,7 @@ export class HandoverService {
           const created = await tx.returnOrder.create({
             data: {
               rmaNumber: master?.rmaNumber || item.rmaNumber,
+              orderItemId: master?.orderItemId || null,
               trackingNumber: finalAwb,
               courierName: finalCourier,
               senderName: master?.senderName || 'Customer Retur',

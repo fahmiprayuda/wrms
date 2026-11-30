@@ -33,6 +33,7 @@ export class MasterDataService {
       id: master.id,
       source: 'MASTER_DATA' as const,
       rmaNumber: master.rmaNumber,
+      orderItemId: master.orderItemId,
       trackingNumber: master.trackingNumber,
       courierName: master.courierName,
       senderName: master.senderName,

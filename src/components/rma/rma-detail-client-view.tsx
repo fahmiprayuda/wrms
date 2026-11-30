@@ -48,7 +48,17 @@ function renderHumanReadableDetails(log: any) {
     return (
       <div className="mt-1.5 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {data.grade && <GradeBadge grade={data.grade} />}
+          {data.qcCategoryLabel && (
+            <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
+              Kategori: {data.qcCategoryLabel}
+            </span>
+          )}
+          {data.qcActionLabel && (
+            <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
+              Action: {data.qcActionLabel}
+            </span>
+          )}
+          {!data.qcCategoryLabel && data.grade && <GradeBadge grade={data.grade} />}
           {rec?.actionType && <DispositionBadge action={rec.actionType} />}
           {rec?.targetBinType && (
             <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-700">

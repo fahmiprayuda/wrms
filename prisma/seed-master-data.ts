@@ -11,6 +11,7 @@ interface MasterSeedItem {
 
 interface MasterSeedOrder {
   rmaNumber: string;
+  orderItemId: string;
   trackingNumber: string;
   courierName: string;
   senderName: string;
@@ -142,6 +143,7 @@ export function buildFiftyMasterOrders(): MasterSeedOrder[] {
 
     orders.push({
       rmaNumber,
+      orderItemId: `20261100${seq}-990011${seq}`,
       trackingNumber,
       courierName: courier.name,
       senderName: customer.name,
@@ -174,6 +176,7 @@ export async function seedMasterData(prisma: PrismaClient) {
     await prisma.masterRmaOrder.create({
       data: {
         rmaNumber: order.rmaNumber,
+        orderItemId: order.orderItemId,
         trackingNumber: order.trackingNumber,
         courierName: order.courierName,
         senderName: order.senderName,

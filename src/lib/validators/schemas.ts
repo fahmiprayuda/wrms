@@ -106,7 +106,11 @@ export const createInspectionSchema = z.object({
     .string()
     .optional()
     .nullable(),
-  grade: inspectionGradeEnum,
+  grade: inspectionGradeEnum.optional().default('GRADE_A'),
+  qcCategoryCode: z.string().trim().max(40).optional().nullable(),
+  qcCategoryLabel: z.string().trim().max(80).optional().nullable(),
+  qcActionCode: z.string().trim().max(40).optional().nullable(),
+  qcActionLabel: z.string().trim().max(80).optional().nullable(),
   physicalCondition: z
     .string()
     .trim()
@@ -115,7 +119,12 @@ export const createInspectionSchema = z.object({
   sealIntact: z.boolean(),
   matchesDescription: z.boolean(),
   photoUrls: z
-    .array(z.string().url('Format URL foto tidak valid.'))
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^(\/uploads\/|https?:\/\/)/, 'Format URL foto tidak valid.')
+    )
     .max(10, 'Maksimal 10 foto.')
     .optional()
     .default([]),
