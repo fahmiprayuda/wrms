@@ -149,6 +149,39 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
           dotColor: 'border-emerald-300 bg-emerald-50',
         });
       }
+
+      if (sh.warehouseHandoverAt) {
+        timelineSteps.push({
+          key: `sc-handover-${sh.id}`,
+          title: `Diserahkan ke Stock Control (${seqLabel})`,
+          timestamp: sh.warehouseHandoverAt,
+          actorLabel: 'Diserahkan QC / Penerima SC',
+          actorName: `${sh.warehouseHandoverBy?.name || 'QC'} → ${
+            sh.warehouseHandoverManifest?.receivedByScName || 'Stock Control'
+          }`,
+          extra: `${
+            sh.weightKg ? `Berat: ${Number(sh.weightKg).toFixed(2)} kg` : 'Berat: —'
+          }${
+            sh.warehouseHandoverManifest?.manifestNumber
+              ? ` • ${sh.warehouseHandoverManifest.manifestNumber}`
+              : ''
+          }`,
+          icon: <Package className="w-3.5 h-3.5 text-indigo-600" />,
+          dotColor: 'border-indigo-300 bg-indigo-50',
+        });
+      }
+
+      if (sh.warehouseReceivedAt) {
+        timelineSteps.push({
+          key: `sc-recv-${sh.id}`,
+          title: `Diterima Stock Control (${seqLabel})`,
+          timestamp: sh.warehouseReceivedAt,
+          actorLabel: 'Diterima oleh',
+          actorName: sh.warehouseReceivedBy?.name || 'Stock Control',
+          icon: <PackageCheck className="w-3.5 h-3.5 text-emerald-600" />,
+          dotColor: 'border-emerald-300 bg-emerald-50',
+        });
+      }
     });
   } else {
     // Fallback untuk data lama tanpa ReturnShipment

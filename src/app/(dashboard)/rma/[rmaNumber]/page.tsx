@@ -21,6 +21,14 @@ export default async function RmaDetailPage({
     include: {
       receivedBy: { select: { name: true, email: true, role: true } },
       qcReceivedBy: { select: { name: true } },
+      warehouseHandoverBy: { select: { name: true } },
+      warehouseReceivedBy: { select: { name: true } },
+      warehouseHandoverManifest: {
+        select: {
+          manifestNumber: true,
+          receivedByScName: true,
+        },
+      },
       handoverManifest: {
         select: {
           id: true,
@@ -43,6 +51,14 @@ export default async function RmaDetailPage({
         include: {
           receivedBy: { select: { name: true } },
           qcReceivedBy: { select: { name: true } },
+          warehouseHandoverBy: { select: { name: true } },
+          warehouseReceivedBy: { select: { name: true } },
+          warehouseHandoverManifest: {
+            select: {
+              manifestNumber: true,
+              receivedByScName: true,
+            },
+          },
           handoverManifest: {
             select: {
               manifestNumber: true,

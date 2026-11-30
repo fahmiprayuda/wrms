@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Split,
   ScanBarcode,
@@ -12,6 +13,8 @@ import {
   Truck,
   Sparkles,
   ArrowRight,
+  PackageCheck,
+  Scale,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
@@ -78,12 +81,18 @@ interface DispositionOrder {
   courierName: string;
   tradeType: TradeType;
   status: RmaStatus;
+  weightKg?: number | null;
+  warehouseHandoverManifest?: {
+    manifestNumber: string;
+    receivedByScName: string;
+  } | null;
   returnItems: DispositionItem[];
 }
 
 interface DispositionClientViewProps {
   initialOrders: DispositionOrder[];
   bins: BinOption[];
+  incomingManifests?: any[];
 }
 
 const ACTION_OPTIONS: Array<{ value: DispositionType; label: string; binType: string }> = [
@@ -94,9 +103,15 @@ const ACTION_OPTIONS: Array<{ value: DispositionType; label: string; binType: st
   { value: 'SCRAP', label: 'Pemusnahan (Scrap)', binType: 'SCRAP' },
 ];
 
-export function DispositionClientView({ initialOrders, bins: initialBins }: DispositionClientViewProps) {
+export function DispositionClientView({
+  initialOrders,
+  bins: initialBins,
+  incomingManifests = [],
+}: DispositionClientViewProps) {
+  const router = useRouter();
   const [orders, setOrders] = useState<DispositionOrder[]>(initialOrders);
   const [bins, setBins] = useState<BinOption[]>(initialBins);
+  const [confirmingManifestId, setConfirmingManifestId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [tradeTypeFilter, setTradeTypeFilter] = useState<'ALL' | TradeType>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'SETTLED'>('PENDING');
@@ -278,6 +293,31 @@ export function DispositionClientView({ initialOrders, bins: initialBins }: Disp
       ? DispositionService.determine(selectedItem.ownershipType, selectedItem.currentGrade)
       : null;
 
+  const pendingManifests = incomingManifests.filter((m) => !m.scConfirmedAt);
+
+  const handleConfirmScReceipt = async (manifestId: string) => {
+    setConfirmingManifestId(manifestId);
+    setErrorMessage('');
+    setSuccessMessage('');
+    try {
+      const res = await fetch('/api/warehouse-handover/receive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manifestId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Gagal mengonfirmasi penerimaan manifest.');
+      }
+      setSuccessMessage(json.message || 'Manifest diterima Stock Control.');
+      router.refresh();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Gagal mengonfirmasi penerimaan manifest.');
+    } finally {
+      setConfirmingManifestId(null);
+    }
+  };
+
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       {/* Header */}
@@ -285,7 +325,7 @@ export function DispositionClientView({ initialOrders, bins: initialBins }: Disp
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              Disposition Engine & Bin Routing
+              Stock Control &amp; Putaway Storage
             </h1>
             <span className="text-xs px-2 py-0.5 rounded font-mono bg-blue-50 text-[#0A66C2] font-semibold border border-blue-200">
               ADR-001 Strategy
@@ -315,6 +355,57 @@ export function DispositionClientView({ initialOrders, bins: initialBins }: Disp
           </div>
         </div>
       </div>
+
+      {/* Manifest Masuk dari QC (Menunggu Konfirmasi Terima Stock Control) */}
+      {pendingManifests.length > 0 && (
+        <div className="bg-white rounded-lg border border-amber-200 shadow-xs overflow-hidden">
+          <div className="px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900 uppercase tracking-wider">
+              <PackageCheck className="w-4 h-4 text-amber-700" />
+              <span>Manifest Serah Terima Masuk dari QC ({pendingManifests.length})</span>
+            </div>
+            <span className="text-[11px] text-amber-800">
+              Konfirmasi terima barang &amp; berat (kg) sebelum input lokasi storage
+            </span>
+          </div>
+          <div className="divide-y divide-amber-100">
+            {pendingManifests.map((mnf) => (
+              <div
+                key={mnf.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-[#0A66C2]">
+                      {mnf.manifestNumber}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
+                      <Scale className="w-3 h-3" />
+                      {mnf.totalPackages} paket • {Number(mnf.totalWeightKg || 0).toFixed(2)} kg
+                    </span>
+                  </div>
+                  <div className="text-slate-600">
+                    Diserahkan QC: <strong>{mnf.handedOverBy?.name}</strong> → Penerima SC:{' '}
+                    <strong>{mnf.receivedByScName}</strong>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  disabled={confirmingManifestId === mnf.id}
+                  onClick={() => handleConfirmScReceipt(mnf.id)}
+                >
+                  <PackageCheck className="w-3.5 h-3.5 mr-1.5" />
+                  <span>
+                    {confirmingManifestId === mnf.id
+                      ? 'Mengonfirmasi...'
+                      : 'Konfirmasi Terima Barang'}
+                  </span>
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Scanner Barcode RMA */}
       <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-xs space-y-3">
@@ -649,6 +740,11 @@ export function DispositionClientView({ initialOrders, bins: initialBins }: Disp
                     <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">
                         {order.rmaNumber}
+                        {order.weightKg ? (
+                          <div className="text-[10px] font-normal text-slate-500">
+                            Berat: {Number(order.weightKg).toFixed(2)} kg
+                          </div>
+                        ) : null}
                       </td>
                       <td className="py-3 px-4 max-w-xs">
                         <div className="font-medium text-slate-900 truncate">{item?.productName}</div>

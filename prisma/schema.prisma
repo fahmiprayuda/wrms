@@ -103,9 +103,15 @@ model User {
   qcReceivedReturnOrders ReturnOrder[]         @relation("OrderQcReceivedByUser")
   receivedShipments      ReturnShipment[]      @relation("ShipmentReceivedByUser")
   qcReceivedShipments    ReturnShipment[]      @relation("ShipmentQcReceivedByUser")
-  handoverManifests    HandoverManifest[]    @relation("ManifestReceivedByUser")
-  qcHandoverManifests  QcHandoverManifest[]  @relation("QcManifestHandedOverByUser")
-  inspectionRecords    InspectionRecord[]    @relation("InspectorUser")
+  handoverManifests          HandoverManifest[]          @relation("ManifestReceivedByUser")
+  qcHandoverManifests        QcHandoverManifest[]        @relation("QcManifestHandedOverByUser")
+  whHandoverManifestsSent    WarehouseHandoverManifest[] @relation("WhManifestHandedOverByUser")
+  whHandoverManifestsRecv    WarehouseHandoverManifest[] @relation("WhManifestReceivedByScUser")
+  whHandoverOrdersSent       ReturnOrder[]               @relation("OrderWhHandedOverByUser")
+  whHandoverOrdersRecv       ReturnOrder[]               @relation("OrderWhReceivedByUser")
+  whHandoverShipmentsSent    ReturnShipment[]            @relation("ShipmentWhHandedOverByUser")
+  whHandoverShipmentsRecv    ReturnShipment[]            @relation("ShipmentWhReceivedByUser")
+  inspectionRecords          InspectionRecord[]          @relation("InspectorUser")
   dispositionActions   DispositionAction[] @relation("PerformedByUser")
   auditLogs            AuditLog[]          @relation("AuditPerformedByUser")
 
@@ -160,6 +166,31 @@ model QcHandoverManifest {
   @@map("qc_handover_manifests")
 }
 
+/// WarehouseHandoverManifest - Surat Jalan Serah Terima QC -> Tim Gudang Stock Control
+model WarehouseHandoverManifest {
+  id               String    @id @default(cuid())
+  manifestNumber   String    @unique /// Format: "SC-MNF-YYYYMMDD-XXXX"
+  totalPackages    Int       @default(0)
+  totalWeightKg    Float     @default(0)
+  notes            String?
+  handedOverById   String    /// Petugas QC yang menyerahkan
+  receivedByScId   String?   /// User Stock Control yang dipilih dari dropdown
+  receivedByScName String    /// Nama petugas Stock Control
+  scConfirmedAt    DateTime? /// Waktu Stock Control konfirmasi terima manifest
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Relations
+  handedOverBy    User             @relation("WhManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  receivedBySc    User?            @relation("WhManifestReceivedByScUser", fields: [receivedByScId], references: [id], onDelete: SetNull)
+  returnOrders    ReturnOrder[]
+  returnShipments ReturnShipment[]
+
+  @@index([manifestNumber])
+  @@index([createdAt])
+  @@map("warehouse_handover_manifests")
+}
+
 /// ReturnOrder - Core RMA entity representing a return merchandise authorization
 model ReturnOrder {
   id                    String            @id @default(cuid())
@@ -181,10 +212,12 @@ model ReturnOrder {
   qcReceivedAt          DateTime?         /// Waktu tim QC menerima paket
   qcReceivedById        String?           /// ID user QC yang menerima paket
   qcHandoverManifestId  String?           /// Referensi ke surat jalan QC
-  warehouseHandoverAt   DateTime?         /// Waktu QC menyerahkan ke Admin Gudang
-  warehouseHandoverById String?           /// ID user QC yang menyerahkan ke Admin Gudang
-  warehouseReceivedAt   DateTime?         /// Waktu Admin Gudang menerima paket
-  warehouseReceivedById String?           /// ID user Admin Gudang yang menerima
+  warehouseHandoverAt         DateTime?         /// Waktu QC menyerahkan ke Admin Gudang
+  warehouseHandoverById       String?           /// ID user QC yang menyerahkan ke Admin Gudang
+  warehouseReceivedAt         DateTime?         /// Waktu Admin Gudang menerima paket
+  warehouseReceivedById       String?           /// ID user Admin Gudang yang menerima
+  warehouseHandoverManifestId String?           /// Referensi ke surat jalan QC -> Stock Control
+  weightKg                    Float?            /// Berat produk (kg) saat serah terima QC -> SC
   needsReQc             Boolean           @default(false) /// True jika ada susulan atau balik dari SC
   reQcReason            String?           /// Alasan perlu QC ulang
   receivedById          String
@@ -195,9 +228,12 @@ model ReturnOrder {
   // Relations
   receivedBy         User                @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
   qcReceivedBy       User?               @relation("OrderQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
-  handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
-  qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
-  returnItems        ReturnItem[]
+  handoverManifest          HandoverManifest?          @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  qcHandoverManifest        QcHandoverManifest?        @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
+  warehouseHandoverManifest WarehouseHandoverManifest? @relation(fields: [warehouseHandoverManifestId], references: [id], onDelete: SetNull)
+  warehouseHandoverBy       User?                      @relation("OrderWhHandedOverByUser", fields: [warehouseHandoverById], references: [id], onDelete: SetNull)
+  warehouseReceivedBy       User?                      @relation("OrderWhReceivedByUser", fields: [warehouseReceivedById], references: [id], onDelete: SetNull)
+  returnItems               ReturnItem[]
   shipments          ReturnShipment[]
 
   @@index([status])
@@ -224,18 +260,27 @@ model ReturnShipment {
   handoverManifestId   String?
   qcHandoverAt         DateTime?
   qcHandoverManifestId String?
-  qcReceivedAt         DateTime?
-  qcReceivedById       String?
-  receivedById         String
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
+  qcReceivedAt                DateTime?
+  qcReceivedById              String?
+  weightKg                    Float?
+  warehouseHandoverAt         DateTime?
+  warehouseHandoverById       String?
+  warehouseReceivedAt         DateTime?
+  warehouseReceivedById       String?
+  warehouseHandoverManifestId String?
+  receivedById                String
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
 
   // Relations
-  returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
-  handoverManifest   HandoverManifest?   @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
-  qcHandoverManifest QcHandoverManifest? @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
-  receivedBy         User                @relation("ShipmentReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
-  qcReceivedBy       User?               @relation("ShipmentQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
+  returnOrder               ReturnOrder                @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  handoverManifest          HandoverManifest?          @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  qcHandoverManifest        QcHandoverManifest?        @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
+  warehouseHandoverManifest WarehouseHandoverManifest? @relation(fields: [warehouseHandoverManifestId], references: [id], onDelete: SetNull)
+  receivedBy                User                       @relation("ShipmentReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  qcReceivedBy              User?                      @relation("ShipmentQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
+  warehouseHandoverBy       User?                      @relation("ShipmentWhHandedOverByUser", fields: [warehouseHandoverById], references: [id], onDelete: SetNull)
+  warehouseReceivedBy       User?                      @relation("ShipmentWhReceivedByUser", fields: [warehouseReceivedById], references: [id], onDelete: SetNull)
   inspectionRecords  InspectionRecord[]
 
   @@unique([returnOrderId, shipmentSeq])
