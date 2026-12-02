@@ -145,21 +145,27 @@ export function QcManifestReceiptPanel({
     return { manifest: m, rows, receivedCount, pendingCount };
   });
 
-  const visibleManifests = enriched.filter((entry) => {
-    if (filterMode === 'PENDING' && entry.pendingCount === 0) return false;
-    if (scanInput.trim()) {
-      const q = scanInput.trim().toLowerCase();
-      const matchManifest = entry.manifest.manifestNumber.toLowerCase().includes(q);
-      const matchRow = entry.rows.some(
-        (r) =>
-          r.rmaNumber.toLowerCase().includes(q) ||
-          r.trackingNumber.toLowerCase().includes(q) ||
-          r.sku.toLowerCase().includes(q)
-      );
-      return matchManifest || matchRow;
-    }
-    return true;
-  });
+  const visibleManifests = enriched
+    .filter((entry) => {
+      if (filterMode === 'PENDING' && entry.pendingCount === 0) return false;
+      if (scanInput.trim()) {
+        const q = scanInput.trim().toLowerCase();
+        const matchManifest = entry.manifest.manifestNumber.toLowerCase().includes(q);
+        const matchRow = entry.rows.some(
+          (r) =>
+            r.rmaNumber.toLowerCase().includes(q) ||
+            r.trackingNumber.toLowerCase().includes(q) ||
+            r.sku.toLowerCase().includes(q)
+        );
+        return matchManifest || matchRow;
+      }
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.manifest.createdAt).getTime() -
+        new Date(a.manifest.createdAt).getTime()
+    );
 
   const submitValidation = async (
     rowsToValidate: ManifestRow[],
@@ -420,8 +426,11 @@ export function QcManifestReceiptPanel({
                     </strong>{' '}
                     •{' '}
                     {new Date(manifest.createdAt).toLocaleString('id-ID', {
-                      dateStyle: 'short',
-                      timeStyle: 'short',
+                      day: '2-digit',
+                      month: 'long',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
                     })}
                   </span>
                 </div>
@@ -471,9 +480,10 @@ export function QcManifestReceiptPanel({
                           />
                         )}
                       </th>
-                      <th className="py-2.5 px-4">Kode RMA &amp; Resi</th>
-                      <th className="py-2.5 px-4">Barang &amp; SKU</th>
-                      <th className="py-2.5 px-4">Koli</th>
+                      <th className="py-2.5 px-4">Kode RMA</th>
+                      <th className="py-2.5 px-4">Nama Produk</th>
+                      <th className="py-2.5 px-4 text-center">Quantity</th>
+                      <th className="py-2.5 px-4 text-center">Koli</th>
                       <th className="py-2.5 px-4">Status Validasi QC</th>
                       <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
@@ -500,7 +510,7 @@ export function QcManifestReceiptPanel({
                               className="rounded border-slate-300 text-[#0A66C2] focus:ring-[#0A66C2] disabled:opacity-40"
                             />
                           </td>
-                          <td className="py-2.5 px-4">
+                          <td className="py-2.5 px-4 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <Link
                                 href={`/rma/${encodeURIComponent(row.rmaNumber)}`}
@@ -527,9 +537,6 @@ export function QcManifestReceiptPanel({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 font-mono">
-                              {row.trackingNumber} ({row.courierName})
-                            </div>
                           </td>
                           <td className="py-2.5 px-4 max-w-xs">
                             <div
@@ -538,11 +545,13 @@ export function QcManifestReceiptPanel({
                             >
                               {row.productName}
                             </div>
-                            <div className="text-[10px] text-slate-500 font-mono">
-                              {row.sku} • {row.quantity} pcs
-                            </div>
                           </td>
-                          <td className="py-2.5 px-4 font-mono">{row.koliCount} koli</td>
+                          <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                            {row.quantity}
+                          </td>
+                          <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
+                            {row.koliCount}
+                          </td>
                           <td className="py-2.5 px-4">
                             {isReceived ? (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">

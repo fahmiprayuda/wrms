@@ -30,8 +30,11 @@ interface QcResultsClientViewProps {
 function formatDateTime(val?: string | Date | null) {
   if (!val) return '—';
   return new Date(val).toLocaleString('id-ID', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -271,19 +274,20 @@ export function QcResultsClientView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">No. RMA &amp; Kedatangan</th>
-                <th className="py-3 px-4">Produk &amp; SKU</th>
+                <th className="py-3 px-4">Kode RMA</th>
+                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4 text-center">Quantity</th>
                 <th className="py-3 px-4">Kategori &amp; Action QC</th>
                 <th className="py-3 px-4">Eksekutor QC</th>
                 <th className="py-3 px-4">Waktu QC</th>
-                <th className="py-3 px-4">Status RMA</th>
+                <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     Belum ada hasil pemeriksaan QC yang cocok dengan filter.
                   </td>
                 </tr>
@@ -295,14 +299,18 @@ export function QcResultsClientView({
 
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         <Link
                           href={`/rma/${encodeURIComponent(order?.rmaNumber || '')}`}
                           className="font-mono font-bold text-[#0A66C2] hover:underline"
                         >
                           {order?.rmaNumber || '—'}
                         </Link>
-                        <div className="text-[10px] text-slate-500">{arrivalLabel}</div>
+                        {arrivalLabel !== 'Utama' && (
+                          <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                            {arrivalLabel}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 max-w-xs">
                         <div
@@ -311,9 +319,9 @@ export function QcResultsClientView({
                         >
                           {item?.productName || '—'}
                         </div>
-                        <div className="text-[10px] font-mono text-slate-500">
-                          {item?.sku || '—'} • {item?.quantity || 1} pcs
-                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {item?.quantity || 1}
                       </td>
                       <td className="py-3 px-4">
                         {rec.qcCategoryLabel ? (

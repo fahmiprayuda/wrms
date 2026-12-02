@@ -57,18 +57,17 @@ export function InspectionClientView({
     return acc + shPending + ordPending;
   }, 0);
 
-  const [activeTab, setActiveTab] = useState<'MANIFEST' | 'QUEUE'>(() =>
-    initialOrders.length === 0 && pendingReceiptCount > 0 ? 'MANIFEST' : 'QUEUE'
+  const [activeTab, setActiveTab] = useState<'MANIFEST' | 'PENDING' | 'GRADED' | 'ALL'>(
+    'MANIFEST'
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'GRADED'>('PENDING');
 
   const [scannedRma, setScannedRma] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const scannerInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (activeTab === 'QUEUE') {
+    if (activeTab !== 'MANIFEST') {
       scannerInputRef.current?.focus();
     }
   }, [activeTab]);
@@ -145,8 +144,8 @@ export function InspectionClientView({
   };
 
   const filteredEntries = queueEntries.filter((entry) => {
-    if (statusFilter === 'PENDING' && !entry.isPending) return false;
-    if (statusFilter === 'GRADED' && entry.isPending) return false;
+    if (activeTab === 'PENDING' && !entry.isPending) return false;
+    if (activeTab === 'GRADED' && entry.isPending) return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -213,8 +212,8 @@ export function InspectionClientView({
         </div>
       </div>
 
-      {/* TOP-LEVEL TABS: PENERIMAAN MANIFEST VS ANTREAN MEJA QC */}
-      <div className="flex items-center gap-2 border-b border-slate-200">
+      {/* TOP-LEVEL TABS */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab('MANIFEST')}
@@ -236,16 +235,48 @@ export function InspectionClientView({
 
         <button
           type="button"
-          onClick={() => setActiveTab('QUEUE')}
+          onClick={() => setActiveTab('PENDING')}
           className={clsx(
             'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
-            activeTab === 'QUEUE'
+            activeTab === 'PENDING'
               ? 'border-[#0A66C2] text-[#0A66C2]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           )}
         >
           <ClipboardCheck className="w-4 h-4" />
           <span>Antrean Barang Retur Meja QC</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
+            {pendingCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('GRADED')}
+          className={clsx(
+            'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
+            activeTab === 'GRADED'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          )}
+        >
+          <span>Sudah di-QC</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
+            {gradedCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('ALL')}
+          className={clsx(
+            'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
+            activeTab === 'ALL'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          )}
+        >
+          <span>Semua</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
             {queueEntries.length}
           </span>
@@ -316,7 +347,11 @@ export function InspectionClientView({
         <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/50">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Antrean Barang Retur Meja QC
+              {activeTab === 'PENDING'
+                ? 'Antrean Barang Retur Meja QC'
+                : activeTab === 'GRADED'
+                  ? 'Barang Sudah di-QC'
+                  : 'Semua Barang Meja QC'}
             </span>
             <span className="text-xs font-mono text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
               {filteredEntries.length} Paket
@@ -324,51 +359,14 @@ export function InspectionClientView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Filter Status */}
-            <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs">
-              <button
-                onClick={() => setStatusFilter('PENDING')}
-                className={clsx(
-                  'px-2.5 py-1 rounded font-medium transition-colors',
-                  statusFilter === 'PENDING'
-                    ? 'bg-[#0A66C2] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                Belum di-QC ({pendingCount})
-              </button>
-              <button
-                onClick={() => setStatusFilter('GRADED')}
-                className={clsx(
-                  'px-2.5 py-1 rounded font-medium transition-colors',
-                  statusFilter === 'GRADED'
-                    ? 'bg-[#0A66C2] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                Sudah di-QC ({gradedCount})
-              </button>
-              <button
-                onClick={() => setStatusFilter('ALL')}
-                className={clsx(
-                  'px-2.5 py-1 rounded font-medium transition-colors',
-                  statusFilter === 'ALL'
-                    ? 'bg-[#0A66C2] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                Semua
-              </button>
-            </div>
-
             {/* Search */}
             <div className="relative">
               <input
                 type="text"
-                placeholder="Cari RMA / Resi / SKU..."
+                placeholder="Cari RMA / Nama Produk..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="text-xs pl-7 pr-3 py-1.5 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2] w-48"
+                className="text-xs pl-7 pr-3 py-1.5 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2] w-52"
               />
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />
             </div>
@@ -380,16 +378,18 @@ export function InspectionClientView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">Kode RMA &amp; Resi</th>
-                <th className="py-3 px-4">Barang &amp; SKU</th>
-                {(statusFilter === 'PENDING' || statusFilter === 'ALL') && (
+                <th className="py-3 px-4">Kode RMA</th>
+                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4 text-center">Quantity</th>
+                <th className="py-3 px-4 text-center">Koli</th>
+                {(activeTab === 'PENDING' || activeTab === 'ALL') && (
                   <th className="py-3 px-4">Admin Penyerah (ke QC)</th>
                 )}
                 <th className="py-3 px-4">Validator QC</th>
-                {(statusFilter === 'GRADED' || statusFilter === 'ALL') && (
+                {(activeTab === 'GRADED' || activeTab === 'ALL') && (
                   <th className="py-3 px-4">Eksekutor QC</th>
                 )}
-                <th className="py-3 px-4">Status RMA</th>
+                <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Hasil QC</th>
                 <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
@@ -398,7 +398,7 @@ export function InspectionClientView({
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={statusFilter === 'ALL' ? 8 : 7}
+                    colSpan={activeTab === 'ALL' ? 10 : 9}
                     className="py-8 text-center text-slate-400"
                   >
                     Tidak ada paket retur yang cocok dengan filter.
@@ -407,8 +407,6 @@ export function InspectionClientView({
               ) : (
                 filteredEntries.map((entry) => {
                   const { order, shipment, item, record } = entry;
-                  const awb = shipment?.trackingNumber || order.trackingNumber;
-                  const courier = shipment?.courierName || order.courierName;
                   const handoverAdminName =
                     shipment?.qcHandoverManifest?.handedOverBy?.name ||
                     order.qcHandoverManifest?.handedOverBy?.name ||
@@ -433,7 +431,7 @@ export function InspectionClientView({
 
                   return (
                     <tr key={entry.entryKey} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <Link
                             href={`/rma/${encodeURIComponent(order.rmaNumber)}`}
@@ -461,19 +459,19 @@ export function InspectionClientView({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          {awb} ({courier})
-                        </div>
                       </td>
                       <td className="py-3 px-4 max-w-xs">
                         <div className="font-medium text-slate-900 truncate" title={item?.productName}>
                           {item?.productName || '—'}
                         </div>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          {item?.sku} • {item?.quantity || 1} pcs
-                        </div>
                       </td>
-                      {(statusFilter === 'PENDING' || statusFilter === 'ALL') && (
+                      <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {item?.quantity || 1}
+                      </td>
+                      <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
+                        {shipment?.koliCount ?? order.koliCount ?? 1}
+                      </td>
+                      {(activeTab === 'PENDING' || activeTab === 'ALL') && (
                         <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">
                             <UserCheck className="w-3.5 h-3.5 text-slate-400" />
@@ -487,7 +485,7 @@ export function InspectionClientView({
                           {qcValidatorName}
                         </span>
                       </td>
-                      {(statusFilter === 'GRADED' || statusFilter === 'ALL') && (
+                      {(activeTab === 'GRADED' || activeTab === 'ALL') && (
                         <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">
                             <UserCheck className="w-3.5 h-3.5 text-emerald-600" />

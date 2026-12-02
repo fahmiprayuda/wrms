@@ -1221,9 +1221,12 @@ export function InboundClientView({
                         <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                           {order.handoverAt
                             ? new Date(order.handoverAt).toLocaleString('id-ID', {
-                              dateStyle: 'medium',
-                              timeStyle: 'short',
-                            })
+                                day: '2-digit',
+                                month: 'long',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
                             : '—'}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
