@@ -482,8 +482,9 @@ export function QcHandoverClientView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                  <th className="py-2.5 px-4">No. RMA &amp; Order ID-Item</th>
-                  <th className="py-2.5 px-4">Produk &amp; SKU</th>
+                  <th className="py-2.5 px-4">Kode RMA</th>
+                  <th className="py-2.5 px-4">Nama Produk</th>
+                  <th className="py-2.5 px-4 text-center">Quantity</th>
                   <th className="py-2.5 px-4">Hasil QC (Storage &amp; Action)</th>
                   <th className="py-2.5 px-4">Catatan QC</th>
                   <th className="py-2.5 px-4">Eksekutor QC</th>
@@ -493,14 +494,14 @@ export function QcHandoverClientView({
               <tbody className="divide-y divide-slate-100">
                 {availableReadyEntries.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                    <td colSpan={7} className="py-8 text-center text-slate-400">
                       Tidak ada barang selesai QC yang menunggu serah terima ke Stock Control.
                     </td>
                   </tr>
                 ) : (
                   availableReadyEntries.map((entry) => (
                     <tr key={entry.entryKey} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4">
+                      <td className="py-2.5 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <Link
                             href={`/rma/${encodeURIComponent(entry.rmaNumber)}`}
@@ -514,17 +515,14 @@ export function QcHandoverClientView({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          Order: {entry.orderItemId}
-                        </div>
                       </td>
                       <td className="py-2.5 px-4 max-w-xs">
                         <div className="font-medium text-slate-900 truncate">
                           {entry.productName}
                         </div>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          {entry.sku} • {entry.quantity} pcs
-                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {entry.quantity}
                       </td>
                       <td className="py-2.5 px-4">
                         <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">

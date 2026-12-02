@@ -712,7 +712,8 @@ export function DispositionClientView({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
                 <th className="py-3 px-4">Kode RMA</th>
-                <th className="py-3 px-4">Barang & SKU</th>
+                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4 text-center">Quantity</th>
                 <th className="py-3 px-4">Tipe</th>
                 <th className="py-3 px-4">Grade QC</th>
                 <th className="py-3 px-4">Rekomendasi / Hasil</th>
@@ -723,7 +724,7 @@ export function DispositionClientView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                  <td colSpan={8} className="py-8 text-center text-slate-400">
                     Belum ada barang yang selesai di-Grade QC pada filter ini. Selesaikan inspeksi di menu QC & Inspection terlebih dahulu.
                   </td>
                 </tr>
@@ -738,7 +739,7 @@ export function DispositionClientView({
 
                   return (
                     <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
                         {order.rmaNumber}
                         {order.weightKg ? (
                           <div className="text-[10px] font-normal text-slate-500">
@@ -748,9 +749,9 @@ export function DispositionClientView({
                       </td>
                       <td className="py-3 px-4 max-w-xs">
                         <div className="font-medium text-slate-900 truncate">{item?.productName}</div>
-                        <div className="text-[10px] font-mono text-slate-500">
-                          {item?.sku} • {item?.quantity} pcs
-                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {item?.quantity ?? 1}
                       </td>
                       <td className="py-3 px-4">
                         <TradeTypeBadge type={order.tradeType} merchantName={item?.merchantName} />

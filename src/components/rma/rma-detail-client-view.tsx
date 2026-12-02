@@ -32,8 +32,11 @@ interface RmaDetailClientViewProps {
 function formatDateTime(val?: string | Date | null) {
   if (!val) return '—';
   return new Date(val).toLocaleString('id-ID', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
