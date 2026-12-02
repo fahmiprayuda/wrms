@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -182,6 +183,7 @@ export function ShipmentQcFormCard({
   forceNewForm = false,
   onSaved,
 }: ShipmentQcFormCardProps) {
+  const router = useRouter();
   const existingRec = forceNewForm ? null : getRecordForShipment(item, shipment);
 
   const [sealIntact, setSealIntact] = useState<boolean>(existingRec?.sealIntact ?? true);
@@ -495,6 +497,9 @@ export function ShipmentQcFormCard({
         physicalCondition,
         savedRecord
       );
+
+      router.push('/inspection');
+      router.refresh();
     } catch (err: any) {
       setFormError(err.message || 'Terjadi kesalahan sistem.');
     } finally {

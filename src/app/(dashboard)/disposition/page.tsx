@@ -18,6 +18,7 @@ export default async function DispositionPage() {
         status: {
           in: [RmaStatus.GRADED, RmaStatus.DISPOSITION_PENDING, RmaStatus.SETTLED],
         },
+        warehouseReceivedAt: { not: null },
       },
       orderBy: { updatedAt: 'desc' },
       include: {

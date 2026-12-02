@@ -241,7 +241,10 @@ export class WarehouseHandoverService {
           if (!ord) {
             throw new Error(`RMA (${item.orderId}) tidak ditemukan.`);
           }
-          if (ord.warehouseHandoverAt) {
+          const unhandedShipmentCount = await tx.returnShipment.count({
+            where: { returnOrderId: ord.id, warehouseHandoverAt: null },
+          });
+          if (ord.warehouseHandoverAt && unhandedShipmentCount === 0) {
             throw new Error(
               `RMA ${ord.rmaNumber} sudah pernah diserahkan ke Stock Control.`
             );
@@ -256,6 +259,21 @@ export class WarehouseHandoverService {
               warehouseHandoverManifestId: manifest.id,
             },
           });
+
+          if (unhandedShipmentCount > 0) {
+            await tx.returnShipment.updateMany({
+              where: {
+                returnOrderId: ord.id,
+                warehouseHandoverAt: null,
+              },
+              data: {
+                weightKg: item.weightKg,
+                warehouseHandoverAt: now,
+                warehouseHandoverById: handedOverById,
+                warehouseHandoverManifestId: manifest.id,
+              },
+            });
+          }
 
           await tx.auditLog.create({
             data: {

@@ -16,6 +16,7 @@ import {
   Database,
   SlidersHorizontal,
   Scale,
+  FileCheck2,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -32,6 +33,7 @@ const navItems: NavItem[] = [
   { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
   { name: 'History Manifest', href: '/manifests', icon: FileText },
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
+  { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
   { name: 'Handover QC → SC', href: '/qc-handover', icon: Scale },
   { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },

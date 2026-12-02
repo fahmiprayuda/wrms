@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -44,6 +45,7 @@ function getShipmentLabel(shipmentType?: string, seq?: number) {
 }
 
 export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
+  const router = useRouter();
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
     shipmentLabel: string;
@@ -278,13 +280,16 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
       {/* Top Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
-          <Link
-            href="/inbound"
-            className="p-2 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
-            title="Kembali"
+          <button
+            type="button"
+            onClick={() =>
+              window.history.length > 1 ? router.back() : router.push('/inbound')
+            }
+            className="p-2 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
+            title="Kembali ke halaman sebelumnya"
           >
             <ArrowLeft className="w-4 h-4" />
-          </Link>
+          </button>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold font-mono text-slate-900">
@@ -554,34 +559,44 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
 
             <div className="p-5 space-y-4 text-xs">
               {/* Info Produk Ringkas */}
-              <div className="p-3 rounded-md bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500 block">No. RMA</span>
-                  <span className="font-mono font-bold text-slate-900">{order.rmaNumber}</span>
+              <dl className="rounded-md bg-slate-50 border border-slate-200 divide-y divide-slate-200/70 text-xs">
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">No. RMA</dt>
+                  <dd className="col-span-2 font-mono font-bold text-slate-900">
+                    {order.rmaNumber}
+                  </dd>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500 block">No. Order</span>
-                  <span className="font-mono text-slate-800">{order.orderItemId || '—'}</span>
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">No. Order</dt>
+                  <dd className="col-span-2 font-mono text-slate-800">
+                    {order.orderItemId || '—'}
+                  </dd>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500 block">SKU • Qty</span>
-                  <span className="font-mono text-slate-800">
-                    {firstItem?.sku || '—'} • {firstItem?.quantity ?? '—'} pcs
-                  </span>
-                </div>
-                <div className="col-span-2 sm:col-span-3">
-                  <span className="text-[10px] uppercase text-slate-500 block">Nama Produk</span>
-                  <span className="font-semibold text-slate-900">
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">Nama Produk</dt>
+                  <dd className="col-span-2 font-semibold text-slate-900">
                     {firstItem?.productName || '—'}
-                  </span>
+                  </dd>
                 </div>
-                <div className="col-span-2 sm:col-span-3">
-                  <span className="text-[10px] uppercase text-slate-500 block">Alasan Return</span>
-                  <span className="text-slate-700">
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">Quantity</dt>
+                  <dd className="col-span-2 font-mono font-semibold text-slate-800">
+                    {firstItem?.quantity ?? '—'}
+                  </dd>
+                </div>
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">SKU</dt>
+                  <dd className="col-span-2 font-mono text-slate-800">
+                    {firstItem?.sku || '—'}
+                  </dd>
+                </div>
+                <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
+                  <dt className="text-slate-500">Alasan Return</dt>
+                  <dd className="col-span-2 text-slate-700">
                     {firstItem?.returnReason || order.notes || '—'}
-                  </span>
+                  </dd>
                 </div>
-              </div>
+              </dl>
 
               {!selectedQcModal.record ? (
                 <div className="p-6 text-center rounded-md border border-dashed border-slate-300 text-slate-500">

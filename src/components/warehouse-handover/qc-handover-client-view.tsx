@@ -31,13 +31,16 @@ interface ReadyQueueEntry {
   orderId: string;
   shipmentId: string | null;
   rmaNumber: string;
+  orderItemId: string;
   trackingNumber: string;
-  shipmentLabel: string;
+  allTrackingNumbers: string[];
+  shipmentCount: number;
   productName: string;
   sku: string;
   quantity: number;
   qcCategoryLabel: string;
   qcActionLabel: string;
+  qcNotes: string;
   inspectorName: string;
 }
 
@@ -56,48 +59,33 @@ function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
     const firstItem = order.returnItems?.[0];
     const shipments: any[] = order.shipments || [];
 
-    if (shipments.length > 0) {
-      return shipments
-        .filter(
-          (sh) =>
-            !sh.warehouseHandoverAt &&
-            ((sh.inspectionRecords && sh.inspectionRecords.length > 0) ||
-              (firstItem?.inspectionRecords && firstItem.inspectionRecords.length > 0))
-        )
-        .map((sh) => {
-          const rec =
-            sh.inspectionRecords?.[0] ||
-            firstItem?.inspectionRecords?.find((r: any) => r.shipmentId === sh.id) ||
-            (sh.shipmentSeq === 1 ? firstItem?.inspectionRecords?.[0] : null);
-          const label =
-            sh.shipmentType === 'RETURN_FROM_SC'
-              ? `Balikan SC #${sh.shipmentSeq}`
-              : sh.shipmentType === 'RETURN_FROM_MP'
-                ? `Balikan MP #${sh.shipmentSeq}`
-                : sh.shipmentType === 'SUPPLEMENTARY'
-                  ? `Susulan #${sh.shipmentSeq}`
-                  : 'Utama';
+    const hasUnhandedShipments =
+      shipments.length > 0
+        ? shipments.some(
+            (sh) =>
+              !sh.warehouseHandoverAt &&
+              ((sh.inspectionRecords && sh.inspectionRecords.length > 0) ||
+                (firstItem?.inspectionRecords && firstItem.inspectionRecords.length > 0))
+          )
+        : !order.warehouseHandoverAt;
 
-          return {
-            entryKey: `sh-${sh.id}`,
-            orderId: order.id,
-            shipmentId: sh.id,
-            rmaNumber: order.rmaNumber,
-            trackingNumber: sh.trackingNumber,
-            shipmentLabel: label,
-            productName: firstItem?.productName || '—',
-            sku: firstItem?.sku || '—',
-            quantity: firstItem?.quantity || 1,
-            qcCategoryLabel: rec?.qcCategoryLabel || rec?.grade || '—',
-            qcActionLabel: rec?.qcActionLabel || '—',
-            inspectorName: rec?.inspector?.name || 'Petugas QC',
-          };
-        });
+    if (!hasUnhandedShipments) return [];
+
+    const latestRec =
+      firstItem?.inspectionRecords?.[0] ||
+      shipments
+        .flatMap((s) => s.inspectionRecords || [])
+        .sort(
+          (a: any, b: any) =>
+            new Date(b.inspectedAt).getTime() - new Date(a.inspectedAt).getTime()
+        )[0];
+
+    if (!latestRec) return [];
+
+    const trackingSet = new Set<string>([order.trackingNumber]);
+    for (const sh of shipments) {
+      if (sh.trackingNumber) trackingSet.add(sh.trackingNumber);
     }
-
-    if (order.warehouseHandoverAt) return [];
-    const rec = firstItem?.inspectionRecords?.[0];
-    if (!rec) return [];
 
     return [
       {
@@ -105,14 +93,17 @@ function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
         orderId: order.id,
         shipmentId: null,
         rmaNumber: order.rmaNumber,
+        orderItemId: order.orderItemId || '—',
         trackingNumber: order.trackingNumber,
-        shipmentLabel: 'Utama',
+        allTrackingNumbers: Array.from(trackingSet),
+        shipmentCount: shipments.length || 1,
         productName: firstItem?.productName || '—',
         sku: firstItem?.sku || '—',
         quantity: firstItem?.quantity || 1,
-        qcCategoryLabel: rec.qcCategoryLabel || rec.grade || '—',
-        qcActionLabel: rec.qcActionLabel || '—',
-        inspectorName: rec.inspector?.name || 'Petugas QC',
+        qcCategoryLabel: latestRec.qcCategoryLabel || latestRec.grade || '—',
+        qcActionLabel: latestRec.qcActionLabel || '—',
+        qcNotes: latestRec.notes || '',
+        inspectorName: latestRec.inspector?.name || 'Petugas QC',
       },
     ];
   });
@@ -127,7 +118,7 @@ export function QcHandoverClientView({
   const readyEntries = flattenReadyOrders(initialReadyOrders);
   const manifests = initialManifests;
 
-  const [activeTab, setActiveTab] = useState<'WEIGH' | 'HISTORY'>('WEIGH');
+  const [activeTab, setActiveTab] = useState<'READY' | 'WEIGH' | 'HISTORY'>('READY');
   const [selectedScId, setSelectedScId] = useState<string>(() => {
     const op = staff.find((u) => u.role === 'OPERATOR' || u.role === 'WAREHOUSE_LEAD');
     return op?.id || staff[0]?.id || '';
@@ -148,6 +139,56 @@ export function QcHandoverClientView({
 
   const scanInputRef = useRef<HTMLInputElement>(null);
   const weightInputRef = useRef<HTMLInputElement>(null);
+  const hasHydratedDraftRef = useRef(false);
+
+  const DRAFT_STORAGE_KEY = 'wrms_qc_handover_draft_v1';
+
+  // Pulihkan draft sesi timbang QC -> SC dari localStorage saat halaman dimuat
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.selectedScId && staff.some((u) => u.id === parsed.selectedScId)) {
+          setSelectedScId(parsed.selectedScId);
+        }
+        if (typeof parsed.manifestNotes === 'string') {
+          setManifestNotes(parsed.manifestNotes);
+        }
+        if (Array.isArray(parsed.sessionItems) && parsed.sessionItems.length > 0) {
+          const validKeys = new Set(readyEntries.map((e) => e.entryKey));
+          const restored = parsed.sessionItems.filter((it: SessionHandoverItem) =>
+            validKeys.has(it.entryKey)
+          );
+          if (restored.length > 0) {
+            setSessionItems(restored);
+          }
+        }
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia / korup
+    } finally {
+      hasHydratedDraftRef.current = true;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Simpan draft otomatis setiap ada perubahan sesi timbang
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current) return;
+    try {
+      window.localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          selectedScId,
+          manifestNotes,
+          sessionItems,
+        })
+      );
+    } catch {
+      // Abaikan quota error
+    }
+  }, [selectedScId, manifestNotes, sessionItems]);
 
   useEffect(() => {
     if (activeTab === 'WEIGH') {
@@ -159,18 +200,19 @@ export function QcHandoverClientView({
     if (sessionItems.some((it) => it.entryKey === entry.entryKey)) {
       setFeedback({
         type: 'error',
-        message: `Paket ${entry.rmaNumber} (${entry.shipmentLabel}) sudah masuk daftar sesi serah terima.`,
+        message: `Paket ${entry.rmaNumber} sudah masuk daftar sesi serah terima.`,
       });
       return;
     }
     setFeedback(null);
+    setActiveTab('WEIGH');
     setMatchedEntry(entry);
     setScanCode(entry.rmaNumber);
     setWeightInput('');
     setTimeout(() => {
       weightInputRef.current?.focus();
       weightInputRef.current?.select();
-    }, 30);
+    }, 40);
   };
 
   const handleScanEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -183,7 +225,7 @@ export function QcHandoverClientView({
       (entry) =>
         !sessionItems.some((s) => s.entryKey === entry.entryKey) &&
         (entry.rmaNumber.toUpperCase() === code ||
-          entry.trackingNumber.toUpperCase() === code)
+          entry.allTrackingNumbers.some((t) => t.toUpperCase() === code))
     );
 
     if (!found) {
@@ -286,6 +328,11 @@ export function QcHandoverClientView({
 
       setSessionItems([]);
       setManifestNotes('');
+      try {
+        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
       setFeedback({
         type: 'success',
         message:
@@ -349,7 +396,24 @@ export function QcHandoverClientView({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab('READY')}
+          className={clsx(
+            'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
+            activeTab === 'READY'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          )}
+        >
+          <PackageCheck className="w-4 h-4" />
+          <span>Barang Selesai QC (Siap Diserahkan)</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-blue-50 text-[#0A66C2] border border-blue-200">
+            {availableReadyEntries.length}
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={() => setActiveTab('WEIGH')}
@@ -362,9 +426,9 @@ export function QcHandoverClientView({
         >
           <Scale className="w-4 h-4" />
           <span>Meja Timbang &amp; Serah Terima</span>
-          {readyEntries.length > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-blue-50 text-[#0A66C2] border border-blue-200">
-              {readyEntries.length}
+          {sessionItems.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {sessionItems.length}
             </span>
           )}
         </button>
@@ -402,12 +466,107 @@ export function QcHandoverClientView({
         </div>
       )}
 
-      {activeTab === 'WEIGH' ? (
-        <div className="space-y-6">
-          {/* Panel Scan + Input Berat */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Kiri: Form Scan & Timbang */}
-            <div className="lg:col-span-5 bg-white rounded-lg border border-slate-200 p-5 space-y-4">
+      {activeTab === 'READY' ? (
+        /* TAB BARANG SELESAI QC (SIAP DISERAHKAN KE STOCK CONTROL) */
+        <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Barang Selesai QC (Siap Diserahkan ke Stock Control)
+            </h2>
+            <span className="text-xs font-mono text-slate-500">
+              {availableReadyEntries.length} RMA menunggu
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
+                  <th className="py-2.5 px-4">No. RMA &amp; Order ID-Item</th>
+                  <th className="py-2.5 px-4">Produk &amp; SKU</th>
+                  <th className="py-2.5 px-4">Hasil QC (Storage &amp; Action)</th>
+                  <th className="py-2.5 px-4">Catatan QC</th>
+                  <th className="py-2.5 px-4">Eksekutor QC</th>
+                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {availableReadyEntries.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      Tidak ada barang selesai QC yang menunggu serah terima ke Stock Control.
+                    </td>
+                  </tr>
+                ) : (
+                  availableReadyEntries.map((entry) => (
+                    <tr key={entry.entryKey} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <Link
+                            href={`/rma/${encodeURIComponent(entry.rmaNumber)}`}
+                            className="font-mono font-bold text-[#0A66C2] hover:underline"
+                          >
+                            {entry.rmaNumber}
+                          </Link>
+                          {entry.shipmentCount > 1 && (
+                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                              {entry.shipmentCount} kedatangan digabung
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono">
+                          Order: {entry.orderItemId}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 max-w-xs">
+                        <div className="font-medium text-slate-900 truncate">
+                          {entry.productName}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {entry.sku} • {entry.quantity} pcs
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
+                          {entry.qcCategoryLabel}
+                        </span>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          → {entry.qcActionLabel}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 max-w-[200px] text-[11px] text-slate-600">
+                        {entry.qcNotes ? (
+                          <span className="line-clamp-2" title={entry.qcNotes}>
+                            {entry.qcNotes}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700 font-medium">
+                        {entry.inspectorName}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectForWeigh(entry)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0A66C2] text-[#0A66C2] bg-white hover:bg-blue-50 text-xs font-medium transition-colors"
+                        >
+                          <Scale className="w-3 h-3" />
+                          <span>Timbang &amp; Serahkan</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeTab === 'WEIGH' ? (
+        <div className="space-y-5">
+          {/* Panel Atas: Form Scan & Timbang */}
+          <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                 <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
                 <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
@@ -415,7 +574,43 @@ export function QcHandoverClientView({
                 </h2>
               </div>
 
-              <div className="space-y-3">
+              {/* Baris 1: Petugas Stock Control & Catatan Manifest (sejajar 1 baris) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                    Petugas Stock Control (Penerima)
+                  </label>
+                  <select
+                    value={selectedScId}
+                    onChange={(e) => setSelectedScId(e.target.value)}
+                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                  >
+                    {staff.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                    Catatan Manifest (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={manifestNotes}
+                    onChange={(e) => setManifestNotes(e.target.value)}
+                    placeholder="Contoh: Serah terima shift pagi"
+                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                  />
+                </div>
+              </div>
+
+              <hr className="border-slate-200" />
+
+              {/* Baris 2: Scan RMA & Input Berat (sejajar 1 baris) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
                     1. Scan Kode RMA / No. Resi
@@ -430,25 +625,6 @@ export function QcHandoverClientView({
                     className="w-full px-3 py-2 rounded border border-slate-300 font-mono text-xs bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
                   />
                 </div>
-
-                {matchedEntry && (
-                  <div className="p-3 rounded bg-blue-50/50 border border-blue-200 text-xs space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-[#0A66C2]">
-                        {matchedEntry.rmaNumber} ({matchedEntry.shipmentLabel})
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
-                        {matchedEntry.qcCategoryLabel}
-                      </span>
-                    </div>
-                    <div className="font-medium text-slate-900">
-                      {matchedEntry.productName}
-                    </div>
-                    <div className="text-[11px] text-slate-500 font-mono">
-                      {matchedEntry.sku} • {matchedEntry.quantity} pcs
-                    </div>
-                  </div>
-                )}
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
@@ -479,45 +655,30 @@ export function QcHandoverClientView({
                 </div>
               </div>
 
-              <hr className="border-slate-200" />
-
-              {/* Info Petugas Stock Control & Submit */}
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    Petugas Stock Control (Penerima)
-                  </label>
-                  <select
-                    value={selectedScId}
-                    onChange={(e) => setSelectedScId(e.target.value)}
-                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                  >
-                    {staff.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.role})
-                      </option>
-                    ))}
-                  </select>
+              {matchedEntry && (
+                <div className="p-3 rounded bg-blue-50/50 border border-blue-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-bold text-[#0A66C2] mr-2">
+                      {matchedEntry.rmaNumber}
+                    </span>
+                    <span className="font-medium text-slate-900">
+                      {matchedEntry.productName}
+                    </span>
+                    <span className="text-[11px] text-slate-500 font-mono ml-2">
+                      ({matchedEntry.sku} • {matchedEntry.quantity} pcs)
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
+                    {matchedEntry.qcCategoryLabel}
+                  </span>
                 </div>
+              )}
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    Catatan Manifest (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={manifestNotes}
-                    onChange={(e) => setManifestNotes(e.target.value)}
-                    placeholder="Contoh: Serah terima shift pagi"
-                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                  />
-                </div>
-
+              <div className="pt-1 flex justify-end">
                 <Button
                   type="button"
                   onClick={handleSubmitManifest}
                   disabled={isSubmitting || sessionItems.length === 0}
-                  className="w-full"
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
@@ -532,8 +693,8 @@ export function QcHandoverClientView({
               </div>
             </div>
 
-            {/* Kanan: Daftar Sesi Serah Terima */}
-            <div className="lg:col-span-7 bg-white rounded-lg border border-slate-200 overflow-hidden">
+            {/* Panel Bawah: Daftar Sesi Serah Terima */}
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                   Daftar Sesi Serah Terima Saat Ini
@@ -549,8 +710,10 @@ export function QcHandoverClientView({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
                       <th className="py-2.5 px-4">No. RMA</th>
-                      <th className="py-2.5 px-4">Produk</th>
-                      <th className="py-2.5 px-4">Hasil QC</th>
+                      <th className="py-2.5 px-4">No. Order ID-Item</th>
+                      <th className="py-2.5 px-4">Nama Produk</th>
+                      <th className="py-2.5 px-4 text-center">Qty</th>
+                      <th className="py-2.5 px-4">Kategori Hasil QC (Kelompok Storage)</th>
                       <th className="py-2.5 px-4 text-right">Berat (kg)</th>
                       <th className="py-2.5 px-4 text-right">Hapus</th>
                     </tr>
@@ -558,33 +721,36 @@ export function QcHandoverClientView({
                   <tbody className="divide-y divide-slate-100">
                     {sessionItems.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400">
-                          Belum ada barang di sesi ini. Scan RMA atau klik barang di tabel bawah untuk menimbang.
+                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                          Belum ada barang di sesi ini. Scan RMA di kiri atau pilih dari tab Barang Selesai QC.
                         </td>
                       </tr>
                     ) : (
                       sessionItems.map((it) => (
                         <tr key={it.entryKey} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-4 font-mono font-bold text-[#0A66C2]">
+                          <td className="py-2.5 px-4 font-mono font-bold text-[#0A66C2] whitespace-nowrap">
                             {it.rmaNumber}
-                            <div className="text-[10px] font-normal text-slate-500">
-                              {it.shipmentLabel}
-                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                            {it.orderItemId}
                           </td>
                           <td className="py-2.5 px-4 max-w-xs">
-                            <div className="font-medium text-slate-900 truncate">
+                            <div className="font-medium text-slate-900 truncate" title={it.productName}>
                               {it.productName}
                             </div>
                             <div className="text-[10px] font-mono text-slate-500">
-                              {it.sku} • {it.quantity} pcs
+                              {it.sku}
                             </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                            {it.quantity}
                           </td>
                           <td className="py-2.5 px-4">
                             <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
                               {it.qcCategoryLabel}
                             </span>
                           </td>
-                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
+                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                             {it.weightKg.toFixed(2)} kg
                           </td>
                           <td className="py-2.5 px-4 text-right">
@@ -608,87 +774,6 @@ export function QcHandoverClientView({
                 </table>
               </div>
             </div>
-          </div>
-
-          {/* Tabel Barang Selesai QC yang Siap Diserahkan */}
-          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Barang Selesai QC (Siap Diserahkan ke Stock Control)
-              </h2>
-              <span className="text-xs font-mono text-slate-500">
-                {availableReadyEntries.length} paket menunggu
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                    <th className="py-2.5 px-4">Kode RMA &amp; Resi</th>
-                    <th className="py-2.5 px-4">Produk &amp; SKU</th>
-                    <th className="py-2.5 px-4">Hasil QC (Storage &amp; Action)</th>
-                    <th className="py-2.5 px-4">Eksekutor QC</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {availableReadyEntries.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
-                        Tidak ada barang selesai QC yang menunggu serah terima ke Stock Control.
-                      </td>
-                    </tr>
-                  ) : (
-                    availableReadyEntries.map((entry) => (
-                      <tr key={entry.entryKey} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-4">
-                          <Link
-                            href={`/rma/${encodeURIComponent(entry.rmaNumber)}`}
-                            className="font-mono font-bold text-[#0A66C2] hover:underline"
-                          >
-                            {entry.rmaNumber}
-                          </Link>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            {entry.trackingNumber} • {entry.shipmentLabel}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 max-w-xs">
-                          <div className="font-medium text-slate-900 truncate">
-                            {entry.productName}
-                          </div>
-                          <div className="text-[10px] text-slate-500 font-mono">
-                            {entry.sku} • {entry.quantity} pcs
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4">
-                          <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
-                            {entry.qcCategoryLabel}
-                          </span>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            → {entry.qcActionLabel}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-700 font-medium">
-                          {entry.inspectorName}
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectForWeigh(entry)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0A66C2] text-[#0A66C2] bg-white hover:bg-blue-50 text-xs font-medium transition-colors"
-                          >
-                            <Scale className="w-3 h-3" />
-                            <span>Timbang &amp; Serahkan</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       ) : (
         /* TAB RIWAYAT MANIFEST QC -> SC */
