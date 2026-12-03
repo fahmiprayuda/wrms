@@ -29,7 +29,7 @@ interface QcResultsClientViewProps {
 
 function formatDateTime(val?: string | Date | null) {
   if (!val) return '—';
-  return new Date(val).toLocaleString('id-ID', {
+  return new Date(val).toLocaleString('en-GB', {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
@@ -39,17 +39,17 @@ function formatDateTime(val?: string | Date | null) {
 }
 
 function getShipmentLabel(shipment?: any) {
-  if (!shipment) return 'Utama';
+  if (!shipment) return 'Main';
   if (shipment.shipmentType === 'RETURN_FROM_SC') {
-    return `Balikan SC #${shipment.shipmentSeq}`;
+    return `Return from SC #${shipment.shipmentSeq}`;
   }
   if (shipment.shipmentType === 'RETURN_FROM_MP') {
-    return `Balikan MP #${shipment.shipmentSeq}`;
+    return `Return from MP #${shipment.shipmentSeq}`;
   }
   if (shipment.shipmentType === 'SUPPLEMENTARY') {
-    return `Susulan #${shipment.shipmentSeq}`;
+    return `Follow-up #${shipment.shipmentSeq}`;
   }
-  return 'Utama';
+  return 'Main';
 }
 
 export function printQcResultSlip(record: any) {
@@ -207,21 +207,21 @@ export function QcResultsClientView({
           <div className="flex items-center gap-2">
             <FileCheck2 className="w-5 h-5 text-[#0A66C2]" />
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              QC Result (Hasil Pemeriksaan QC)
+              QC Result Archive
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Arsip seluruh hasil pemeriksaan QC — lihat detail, foto hasil QC, dan cetak slip untuk ditempel pada barang.
+            Archive of all completed QC inspection results — view details, photos, and print slips to attach to items.
           </p>
         </div>
 
         <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right self-start md:self-auto">
           <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-            Total Hasil QC
+            Total QC Results
           </span>
           <span className="text-base font-bold text-emerald-600 font-mono">
             {filteredRecords.length}{' '}
-            <span className="text-xs text-slate-400 font-normal">record</span>
+            <span className="text-xs text-slate-400 font-normal">records</span>
           </span>
         </div>
       </div>
@@ -233,7 +233,7 @@ export function QcResultsClientView({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari No. RMA, Order ID, Produk, SKU, atau Eksekutor QC..."
+            placeholder="Search RMA, Order ID, Product, SKU, or QC Inspector..."
             className="w-full text-xs pl-8 pr-3 py-2 rounded border border-slate-200 bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
           />
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
@@ -245,7 +245,7 @@ export function QcResultsClientView({
             onChange={(e) => setCategoryFilter(e.target.value)}
             className="text-xs px-3 py-2 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
           >
-            <option value="ALL">Semua Kategori Storage</option>
+            <option value="ALL">All Storage Categories</option>
             {categories.map((c) => (
               <option key={c.id} value={c.code}>
                 {c.label}
@@ -258,7 +258,7 @@ export function QcResultsClientView({
             onChange={(e) => setActionFilter(e.target.value)}
             className="text-xs px-3 py-2 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
           >
-            <option value="ALL">Semua Action</option>
+            <option value="ALL">All Actions</option>
             {actions.map((a) => (
               <option key={a.id} value={a.code}>
                 {a.label}
@@ -274,21 +274,21 @@ export function QcResultsClientView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">Kode RMA</th>
-                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4">RMA Code</th>
+                <th className="py-3 px-4">Product Name</th>
                 <th className="py-3 px-4 text-center">Quantity</th>
-                <th className="py-3 px-4">Kategori &amp; Action QC</th>
-                <th className="py-3 px-4">Eksekutor QC</th>
-                <th className="py-3 px-4">Waktu QC</th>
+                <th className="py-3 px-4">QC Category &amp; Action</th>
+                <th className="py-3 px-4">QC Inspector</th>
+                <th className="py-3 px-4">Inspected At</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
+                <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredRecords.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-slate-400">
-                    Belum ada hasil pemeriksaan QC yang cocok dengan filter.
+                    No QC inspection results match the current filter.
                   </td>
                 </tr>
               ) : (
@@ -306,7 +306,7 @@ export function QcResultsClientView({
                         >
                           {order?.rmaNumber || '—'}
                         </Link>
-                        {arrivalLabel !== 'Utama' && (
+                        {arrivalLabel !== 'Main' && (
                           <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
                             {arrivalLabel}
                           </span>
@@ -358,7 +358,7 @@ export function QcResultsClientView({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Lihat</span>
+                          <span>View</span>
                         </button>
                         <button
                           type="button"
@@ -412,19 +412,19 @@ export function QcResultsClientView({
             <div className="p-5 space-y-4 text-xs">
               <dl className="rounded-md bg-slate-50 border border-slate-200 divide-y divide-slate-200/70 text-xs">
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">No. RMA</dt>
+                  <dt className="text-slate-500">RMA No.</dt>
                   <dd className="col-span-2 font-mono font-bold text-slate-900">
                     {selectedRecord.returnItem?.returnOrder?.rmaNumber || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">No. Order</dt>
+                  <dt className="text-slate-500">Order No.</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
                     {selectedRecord.returnItem?.returnOrder?.orderItemId || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">Nama Produk</dt>
+                  <dt className="text-slate-500">Product Name</dt>
                   <dd className="col-span-2 font-semibold text-slate-900">
                     {selectedRecord.returnItem?.productName || '—'}
                   </dd>
@@ -442,7 +442,7 @@ export function QcResultsClientView({
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">Alasan Return</dt>
+                  <dt className="text-slate-500">Return Reason</dt>
                   <dd className="col-span-2 text-slate-700">
                     {selectedRecord.returnItem?.returnOrder?.notes || '—'}
                   </dd>
@@ -452,7 +452,7 @@ export function QcResultsClientView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40">
                   <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                    Kategori Hasil QC (Kelompok Storage)
+                    QC Result Category (Storage Group)
                   </span>
                   <span className="text-sm font-bold text-[#0A66C2]">
                     {selectedRecord.qcCategoryLabel || selectedRecord.grade || '—'}
@@ -460,7 +460,7 @@ export function QcResultsClientView({
                 </div>
                 <div className="p-3 rounded-md border border-slate-200 bg-emerald-50/40">
                   <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                    Action Tindak Lanjut
+                    Follow-up Action
                   </span>
                   <span className="text-sm font-bold text-emerald-700">
                     {selectedRecord.qcActionLabel || '—'}
@@ -471,27 +471,27 @@ export function QcResultsClientView({
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-2.5 rounded border border-slate-200">
                   <span className="text-[10px] uppercase text-slate-500 block">
-                    Kondisi Segel
+                    Seal Condition
                   </span>
                   <span className="font-semibold text-slate-800">
-                    {selectedRecord.sealIntact ? 'Segel Utuh' : 'Segel Terbuka / Rusak'}
+                    {selectedRecord.sealIntact ? 'Seal Intact' : 'Seal Broken / Open'}
                   </span>
                 </div>
                 <div className="p-2.5 rounded border border-slate-200">
                   <span className="text-[10px] uppercase text-slate-500 block">
-                    Kesesuaian Barang
+                    Item Match
                   </span>
                   <span className="font-semibold text-slate-800">
                     {selectedRecord.matchesDescription
-                      ? 'Sesuai Deskripsi'
-                      : 'Tidak Sesuai'}
+                      ? 'Matches Description'
+                      : 'Does Not Match'}
                   </span>
                 </div>
               </div>
 
               <div className="p-3 rounded border border-slate-200 space-y-1">
                 <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                  Deskripsi Hasil Pengecekan Fisik
+                  Physical Inspection Description
                 </span>
                 <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
                   {selectedRecord.physicalCondition || '—'}
@@ -501,7 +501,7 @@ export function QcResultsClientView({
               {selectedRecord.notes && (
                 <div className="p-3 rounded border border-slate-200 space-y-1">
                   <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                    Catatan Tambahan QC
+                    Additional QC Notes
                   </span>
                   <p className="text-slate-700 whitespace-pre-wrap">
                     {selectedRecord.notes}
@@ -513,7 +513,7 @@ export function QcResultsClientView({
                 selectedRecord.photoUrls.length > 0 && (
                   <div className="space-y-2">
                     <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                      Foto Hasil QC ({selectedRecord.photoUrls.length})
+                      QC Photos ({selectedRecord.photoUrls.length})
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {selectedRecord.photoUrls.map((url: string, i: number) => (
@@ -537,9 +537,9 @@ export function QcResultsClientView({
 
               <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>
-                  Diperiksa oleh:{' '}
+                  Inspected by:{' '}
                   <strong className="text-slate-800">
-                    {selectedRecord.inspector?.name || 'Petugas QC'}
+                    {selectedRecord.inspector?.name || 'QC Inspector'}
                   </strong>
                 </span>
                 <span className="font-mono">

@@ -310,7 +310,7 @@ export function QcManifestReceiptPanel({
         <div className="flex flex-col md:flex-row md:items-center gap-4">
           <div className="flex-1">
             <label className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider block mb-1.5">
-              Scan Validasi Masuk QC (No. RMA / Resi / No. Manifest)
+              Scan to Validate QC Receipt (RMA / AWB / Manifest No.)
             </label>
             <div className="relative flex items-center">
               <ScanBarcode className="w-4 h-4 text-[#0A66C2] absolute left-3 pointer-events-none" />
@@ -323,7 +323,7 @@ export function QcManifestReceiptPanel({
                   if (feedback) setFeedback(null);
                 }}
                 onKeyDown={handleScanEnter}
-                placeholder="Scan RMA / Resi untuk langsung validasi masuk ke antrean QC Anda, atau cari QC-MNF-..."
+                placeholder="Scan RMA / AWB to validate directly into your QC queue, or search QC-MNF-..."
                 className="w-full text-sm pl-9 pr-4 py-2 rounded border border-slate-300 focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2] focus:border-[#0A66C2] font-mono bg-slate-50"
               />
             </div>
@@ -340,7 +340,7 @@ export function QcManifestReceiptPanel({
                   : 'text-slate-600 hover:text-slate-900'
               )}
             >
-              Menunggu Validasi ({totalPendingManifests})
+              Pending Validation ({totalPendingManifests})
             </button>
             <button
               type="button"
@@ -352,7 +352,7 @@ export function QcManifestReceiptPanel({
                   : 'text-slate-600 hover:text-slate-900'
               )}
             >
-              Semua Manifest ({enriched.length})
+              All Manifests ({enriched.length})
             </button>
           </div>
         </div>
@@ -383,8 +383,8 @@ export function QcManifestReceiptPanel({
       {visibleManifests.length === 0 ? (
         <div className="bg-white rounded-md border border-slate-200 p-10 text-center text-xs text-slate-400">
           {filterMode === 'PENDING'
-            ? 'Semua manifest serah terima dari Admin Inbound sudah divalidasi masuk ke Antrean QC.'
-            : 'Belum ada manifest serah terima dari Admin Inbound ke QC.'}
+            ? 'All handover manifests from Inbound Admin have been validated into the QC queue.'
+            : 'No handover manifests from Inbound Admin to QC yet.'}
         </div>
       ) : (
         visibleManifests.map(({ manifest, rows, receivedCount, pendingCount }) => {
@@ -416,16 +416,16 @@ export function QcManifestReceiptPanel({
                     )}
                   >
                     {pendingCount === 0
-                      ? `Lengkap (${receivedCount}/${rows.length} diterima)`
-                      : `${receivedCount}/${rows.length} diterima • ${pendingCount} menunggu`}
+                      ? `Completed (${receivedCount}/${rows.length} received)`
+                      : `${receivedCount}/${rows.length} received • ${pendingCount} pending`}
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Diserahkan oleh{' '}
+                    Handed over by{' '}
                     <strong className="text-slate-700">
                       {manifest.handedOverBy.name}
                     </strong>{' '}
                     •{' '}
-                    {new Date(manifest.createdAt).toLocaleString('id-ID', {
+                    {new Date(manifest.createdAt).toLocaleString('en-GB', {
                       day: '2-digit',
                       month: 'long',
                       year: 'numeric',
@@ -458,7 +458,7 @@ export function QcManifestReceiptPanel({
                       <PackageCheck className="w-3.5 h-3.5" />
                     )}
                     <span>
-                      Validasi &amp; Terima Terpilih ({selectedInManifest.length})
+                      Validate &amp; Receive Selected ({selectedInManifest.length})
                     </span>
                   </button>
                 )}
@@ -480,12 +480,12 @@ export function QcManifestReceiptPanel({
                           />
                         )}
                       </th>
-                      <th className="py-2.5 px-4">Kode RMA</th>
-                      <th className="py-2.5 px-4">Nama Produk</th>
+                      <th className="py-2.5 px-4">RMA Code</th>
+                      <th className="py-2.5 px-4">Product Name</th>
                       <th className="py-2.5 px-4 text-center">Quantity</th>
-                      <th className="py-2.5 px-4 text-center">Koli</th>
-                      <th className="py-2.5 px-4">Status Validasi QC</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-4 text-center">Colli</th>
+                      <th className="py-2.5 px-4">QC Validation Status</th>
+                      <th className="py-2.5 px-4 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -530,10 +530,10 @@ export function QcManifestReceiptPanel({
                                   )}
                                 >
                                   {row.shipmentType === 'RETURN_FROM_SC'
-                                    ? `Balikan SC #${row.shipmentSeq}`
+                                    ? `Return from SC #${row.shipmentSeq}`
                                     : row.shipmentType === 'RETURN_FROM_MP'
-                                      ? `Balikan MP #${row.shipmentSeq}`
-                                      : `Susulan #${row.shipmentSeq}`}
+                                      ? `Return from MP #${row.shipmentSeq}`
+                                      : `Follow-up #${row.shipmentSeq}`}
                                 </span>
                               )}
                             </div>
@@ -556,19 +556,19 @@ export function QcManifestReceiptPanel({
                             {isReceived ? (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">
                                 <UserCheck className="w-3.5 h-3.5" />
-                                Diterima oleh {row.qcReceivedByName || 'QC'}
+                                Received by {row.qcReceivedByName || 'QC'}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium">
                                 <Clock className="w-3.5 h-3.5" />
-                                Menunggu Cross-Check QC
+                                Awaiting QC Cross-Check
                               </span>
                             )}
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             {isReceived ? (
                               <span className="text-[11px] text-slate-400">
-                                Sudah di Antrean
+                                In QC Queue
                               </span>
                             ) : (
                               <button
@@ -584,7 +584,7 @@ export function QcManifestReceiptPanel({
                                 ) : (
                                   <PackageCheck className="w-3 h-3" />
                                 )}
-                                <span>Validasi</span>
+                                <span>Validate</span>
                               </button>
                             )}
                           </td>
