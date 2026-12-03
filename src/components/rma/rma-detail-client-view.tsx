@@ -31,7 +31,7 @@ interface RmaDetailClientViewProps {
 
 function formatDateTime(val?: string | Date | null) {
   if (!val) return '—';
-  return new Date(val).toLocaleString('id-ID', {
+  return new Date(val).toLocaleString('en-GB', {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
@@ -41,10 +41,10 @@ function formatDateTime(val?: string | Date | null) {
 }
 
 function getShipmentLabel(shipmentType?: string, seq?: number) {
-  if (!shipmentType || shipmentType === 'MAIN') return 'Utama';
-  if (shipmentType === 'RETURN_FROM_SC') return `Balikan SC #${seq || 2}`;
-  if (shipmentType === 'RETURN_FROM_MP') return `Balikan MP #${seq || 2}`;
-  return `Susulan #${seq || 2}`;
+  if (!shipmentType || shipmentType === 'MAIN') return 'Main';
+  if (shipmentType === 'RETURN_FROM_SC') return `Return from SC #${seq || 2}`;
+  if (shipmentType === 'RETURN_FROM_MP') return `Return from MP #${seq || 2}`;
+  return `Follow-up #${seq || 2}`;
 }
 
 export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
@@ -302,7 +302,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
               <TradeTypeBadge type={order.tradeType} />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ringkasan info RMA &amp; timeline pergerakan barang.
+              RMA summary &amp; item movement timeline.
             </p>
           </div>
         </div>
@@ -313,8 +313,8 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
           <RotateCcw className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div>
-            <span className="font-bold">Memerlukan QC Ulang: </span>
-            <span>{order.reQcReason || 'Ditandai perlu pemeriksaan ulang.'}</span>
+            <span className="font-bold">Re-QC Required: </span>
+            <span>{order.reQcReason || 'Flagged for re-inspection.'}</span>
           </div>
         </div>
       )}
@@ -325,31 +325,31 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
         <div className="lg:col-span-5 bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
           <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Info Utama RMA
+              RMA Summary
             </h2>
           </div>
 
           <dl className="divide-y divide-slate-100 text-xs">
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">No. RMA</dt>
+              <dt className="text-slate-500">RMA No.</dt>
               <dd className="col-span-2 font-mono font-bold text-slate-900">
                 {order.rmaNumber}
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">No. Order</dt>
+              <dt className="text-slate-500">Order No.</dt>
               <dd className="col-span-2 font-mono text-slate-800">
                 {order.orderItemId || '—'}
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">Nama Produk</dt>
+              <dt className="text-slate-500">Product Name</dt>
               <dd className="col-span-2 font-medium text-slate-900">
                 {firstItem?.productName || '—'}
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">Qty</dt>
+              <dt className="text-slate-500">Quantity</dt>
               <dd className="col-span-2 font-mono font-semibold text-slate-800">
                 {firstItem?.quantity ?? '—'} pcs
               </dd>
@@ -361,26 +361,26 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">Tipe</dt>
+              <dt className="text-slate-500">Type</dt>
               <dd className="col-span-2">
                 <TradeTypeBadge type={order.tradeType} />
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">Alasan Return</dt>
+              <dt className="text-slate-500">Return Reason</dt>
               <dd className="col-span-2 text-slate-700">
                 {firstItem?.returnReason || order.notes || '—'}
               </dd>
             </div>
             <div className="px-4 py-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-500 font-medium">Form Hasil QC</dt>
+                <dt className="text-slate-500 font-medium">QC Result Forms</dt>
                 <Link
                   href={`/inspection/${encodeURIComponent(order.rmaNumber)}?newForm=1`}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0A66C2] text-white text-[11px] font-semibold hover:bg-[#084e96] transition-colors"
                 >
                   <Plus className="w-3 h-3" />
-                  <span>Form QC</span>
+                  <span>QC Form</span>
                 </Link>
               </div>
               <dd className="space-y-1.5">
@@ -481,10 +481,10 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
           <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#0A66C2]" />
-              Timeline Pergerakan Barang
+              Item Movement Timeline
             </h2>
             <span className="text-[11px] font-mono text-slate-500">
-              {timelineSteps.length} checkpoint
+              {timelineSteps.length} checkpoints
             </span>
           </div>
 
@@ -548,7 +548,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
               <div className="flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  Hasil Pemeriksaan QC — {selectedQcModal.formTitle} ({selectedQcModal.shipmentLabel})
+                  QC Result — {selectedQcModal.formTitle} ({selectedQcModal.shipmentLabel})
                 </h3>
               </div>
               <button
@@ -564,19 +564,19 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
               {/* Info Produk Ringkas */}
               <dl className="rounded-md bg-slate-50 border border-slate-200 divide-y divide-slate-200/70 text-xs">
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">No. RMA</dt>
+                  <dt className="text-slate-500">RMA No.</dt>
                   <dd className="col-span-2 font-mono font-bold text-slate-900">
                     {order.rmaNumber}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">No. Order</dt>
+                  <dt className="text-slate-500">Order No.</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
                     {order.orderItemId || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">Nama Produk</dt>
+                  <dt className="text-slate-500">Product Name</dt>
                   <dd className="col-span-2 font-semibold text-slate-900">
                     {firstItem?.productName || '—'}
                   </dd>
@@ -594,7 +594,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
-                  <dt className="text-slate-500">Alasan Return</dt>
+                  <dt className="text-slate-500">Return Reason</dt>
                   <dd className="col-span-2 text-slate-700">
                     {firstItem?.returnReason || order.notes || '—'}
                   </dd>
@@ -603,14 +603,14 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
 
               {!selectedQcModal.record ? (
                 <div className="p-6 text-center rounded-md border border-dashed border-slate-300 text-slate-500">
-                  Kedatangan ini belum selesai diperiksa oleh tim QC.
+                  This arrival has not been inspected by QC yet.
                 </div>
               ) : (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40">
                       <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                        Kategori Hasil QC
+                        QC Result Category (Storage Group)
                       </span>
                       <span className="text-sm font-bold text-[#0A66C2]">
                         {selectedQcModal.record.qcCategoryLabel ||
@@ -620,7 +620,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                     </div>
                     <div className="p-3 rounded-md border border-slate-200 bg-emerald-50/40">
                       <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                        Action Tindak Lanjut
+                        Follow-up Action
                       </span>
                       <span className="text-sm font-bold text-emerald-700">
                         {selectedQcModal.record.qcActionLabel || '—'}
@@ -631,27 +631,27 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-2.5 rounded border border-slate-200">
                       <span className="text-[10px] uppercase text-slate-500 block">
-                        Kondisi Segel
+                        Seal Condition
                       </span>
                       <span className="font-semibold text-slate-800">
-                        {selectedQcModal.record.sealIntact ? 'Segel Utuh' : 'Segel Terbuka / Rusak'}
+                        {selectedQcModal.record.sealIntact ? 'Seal Intact' : 'Seal Broken / Open'}
                       </span>
                     </div>
                     <div className="p-2.5 rounded border border-slate-200">
                       <span className="text-[10px] uppercase text-slate-500 block">
-                        Kesesuaian Barang
+                        Item Match
                       </span>
                       <span className="font-semibold text-slate-800">
                         {selectedQcModal.record.matchesDescription
-                          ? 'Sesuai Deskripsi'
-                          : 'Tidak Sesuai'}
+                          ? 'Matches Description'
+                          : 'Does Not Match'}
                       </span>
                     </div>
                   </div>
 
                   <div className="p-3 rounded border border-slate-200 space-y-1">
                     <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                      Deskripsi Hasil Pengecekan Fisik
+                      Physical Inspection Description
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
                       {selectedQcModal.record.physicalCondition || '—'}
@@ -661,7 +661,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                   {selectedQcModal.record.notes && (
                     <div className="p-3 rounded border border-slate-200 space-y-1">
                       <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                        Catatan Tambahan QC
+                        Additional QC Notes
                       </span>
                       <p className="text-slate-700 whitespace-pre-wrap">
                         {selectedQcModal.record.notes}
@@ -673,7 +673,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                     selectedQcModal.record.photoUrls.length > 0 && (
                       <div className="space-y-2">
                         <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                          Foto Hasil QC ({selectedQcModal.record.photoUrls.length})
+                          QC Photos ({selectedQcModal.record.photoUrls.length})
                         </span>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           {selectedQcModal.record.photoUrls.map((url: string, i: number) => (
@@ -697,9 +697,9 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
 
                   <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                     <span>
-                      Diperiksa oleh:{' '}
+                      Inspected by:{' '}
                       <strong className="text-slate-800">
-                        {selectedQcModal.record.inspector?.name || 'Petugas QC'}
+                        {selectedQcModal.record.inspector?.name || 'QC Inspector'}
                       </strong>
                     </span>
                     <span className="font-mono">

@@ -362,10 +362,10 @@ export function DispositionClientView({
           <div className="px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-900 uppercase tracking-wider">
               <PackageCheck className="w-4 h-4 text-amber-700" />
-              <span>Manifest Serah Terima Masuk dari QC ({pendingManifests.length})</span>
+              <span>Incoming QC Handover Manifests ({pendingManifests.length})</span>
             </div>
             <span className="text-[11px] text-amber-800">
-              Konfirmasi terima barang &amp; berat (kg) sebelum input lokasi storage
+              Confirm item receipt &amp; weight (kg) before assigning storage bin
             </span>
           </div>
           <div className="divide-y divide-amber-100">
@@ -381,11 +381,11 @@ export function DispositionClientView({
                     </span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
                       <Scale className="w-3 h-3" />
-                      {mnf.totalPackages} paket • {Number(mnf.totalWeightKg || 0).toFixed(2)} kg
+                      {mnf.totalPackages} pkgs • {Number(mnf.totalWeightKg || 0).toFixed(2)} kg
                     </span>
                   </div>
                   <div className="text-slate-600">
-                    Diserahkan QC: <strong>{mnf.handedOverBy?.name}</strong> → Penerima SC:{' '}
+                    Handed over by QC: <strong>{mnf.handedOverBy?.name}</strong> → SC Receiver:{' '}
                     <strong>{mnf.receivedByScName}</strong>
                   </div>
                 </div>
@@ -397,8 +397,8 @@ export function DispositionClientView({
                   <PackageCheck className="w-3.5 h-3.5 mr-1.5" />
                   <span>
                     {confirmingManifestId === mnf.id
-                      ? 'Mengonfirmasi...'
-                      : 'Konfirmasi Terima Barang'}
+                      ? 'Confirming...'
+                      : 'Confirm Receipt'}
                   </span>
                 </Button>
               </div>
@@ -711,14 +711,14 @@ export function DispositionClientView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">Kode RMA</th>
-                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4">RMA Code</th>
+                <th className="py-3 px-4">Product Name</th>
                 <th className="py-3 px-4 text-center">Quantity</th>
-                <th className="py-3 px-4">Tipe</th>
-                <th className="py-3 px-4">Grade QC</th>
-                <th className="py-3 px-4">Rekomendasi / Hasil</th>
+                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4">QC Grade</th>
+                <th className="py-3 px-4">Recommendation / Result</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
+                <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">

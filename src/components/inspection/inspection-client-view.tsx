@@ -138,7 +138,7 @@ export function InspectionClientView({
         setScannedRma('');
         handleOpenQcForm(target.order.rmaNumber, target.shipment?.id);
       } else {
-        setErrorMessage(`Paket dengan kode "${code}" tidak ditemukan di antrean QC.`);
+        setErrorMessage(`Package with code "${code}" was not found in the QC queue.`);
       }
     }
   };
@@ -172,14 +172,14 @@ export function InspectionClientView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              QC Inspection &amp; Grading Meja Retur
+              QC Inspection &amp; Return Desk
             </h1>
             <span className="text-xs px-2 py-0.5 rounded font-mono bg-blue-50 text-[#0A66C2] font-semibold border border-blue-200">
               Station BAY-QC-01
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Scan atau pilih paket RMA dari antrean untuk membuka form pemeriksaan QC.
+            Validate incoming manifests or scan/select an RMA package from the queue to open the QC inspection form.
           </p>
         </div>
 
@@ -187,26 +187,26 @@ export function InspectionClientView({
         <div className="flex items-center gap-3">
           <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right">
             <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-              Menunggu Validasi Manifest
+              Awaiting Manifest Validation
             </span>
             <span className="text-base font-bold text-[#0A66C2] font-mono">
-              {pendingReceiptCount} <span className="text-xs text-slate-400 font-normal">paket</span>
+              {pendingReceiptCount} <span className="text-xs text-slate-400 font-normal">pkgs</span>
             </span>
           </div>
           <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right">
             <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-              Antrean Menunggu QC
+              Pending QC
             </span>
             <span className="text-base font-bold text-amber-600 font-mono">
-              {pendingCount} <span className="text-xs text-slate-400 font-normal">paket</span>
+              {pendingCount} <span className="text-xs text-slate-400 font-normal">pkgs</span>
             </span>
           </div>
           <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right">
             <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-              Sudah Di-QC
+              QC Completed
             </span>
             <span className="text-base font-bold text-emerald-600 font-mono">
-              {gradedCount} <span className="text-xs text-slate-400 font-normal">paket</span>
+              {gradedCount} <span className="text-xs text-slate-400 font-normal">pkgs</span>
             </span>
           </div>
         </div>
@@ -225,7 +225,7 @@ export function InspectionClientView({
           )}
         >
           <PackageCheck className="w-4 h-4" />
-          <span>Penerimaan Manifest (Cross-Check)</span>
+          <span>Manifest Receipt (Cross-Check)</span>
           {pendingReceiptCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-100 text-amber-800 border border-amber-200">
               {pendingReceiptCount}
@@ -244,7 +244,7 @@ export function InspectionClientView({
           )}
         >
           <ClipboardCheck className="w-4 h-4" />
-          <span>Antrean Barang Retur Meja QC</span>
+          <span>Pending QC Queue</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
             {pendingCount}
           </span>
@@ -260,7 +260,7 @@ export function InspectionClientView({
               : 'border-transparent text-slate-500 hover:text-slate-800'
           )}
         >
-          <span>Sudah di-QC</span>
+          <span>QC Completed</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
             {gradedCount}
           </span>
@@ -276,7 +276,7 @@ export function InspectionClientView({
               : 'border-transparent text-slate-500 hover:text-slate-800'
           )}
         >
-          <span>Semua</span>
+          <span>All</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
             {queueEntries.length}
           </span>
@@ -297,11 +297,11 @@ export function InspectionClientView({
           <div className="flex items-center gap-2">
             <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Tembak Barcode Paket di Meja QC
+              Quick Barcode Scan at QC Station
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
-            <span>Contoh Paket:</span>
+            <span>Quick Pick:</span>
             {queueEntries.slice(0, 3).map((entry) => (
               <button
                 key={entry.entryKey}
@@ -324,7 +324,7 @@ export function InspectionClientView({
             value={scannedRma}
             onChange={(e) => setScannedRma(e.target.value)}
             onKeyDown={handleScanSubmit}
-            placeholder="Scan barcode Kode RMA (misal: RMA100101) atau No. Resi lalu tekan Enter..."
+            placeholder="Scan RMA Code (e.g., RMA100101) or AWB Number and press Enter..."
             className="w-full px-3.5 py-2.5 rounded-md border border-slate-300 font-mono text-sm bg-slate-50/50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2] focus:border-transparent transition-all placeholder:text-slate-400"
           />
           <div className="absolute right-3 top-2.5 pointer-events-none text-slate-400 text-xs flex items-center gap-1">
@@ -348,13 +348,13 @@ export function InspectionClientView({
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
               {activeTab === 'PENDING'
-                ? 'Antrean Barang Retur Meja QC'
+                ? 'Pending QC Queue'
                 : activeTab === 'GRADED'
-                  ? 'Barang Sudah di-QC'
-                  : 'Semua Barang Meja QC'}
+                  ? 'QC Completed Items'
+                  : 'All QC Desk Items'}
             </span>
             <span className="text-xs font-mono text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-              {filteredEntries.length} Paket
+              {filteredEntries.length} Packages
             </span>
           </div>
 
@@ -363,7 +363,7 @@ export function InspectionClientView({
             <div className="relative">
               <input
                 type="text"
-                placeholder="Cari RMA / Nama Produk..."
+                placeholder="Search RMA / Product Name..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="text-xs pl-7 pr-3 py-1.5 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2] w-52"
@@ -378,20 +378,20 @@ export function InspectionClientView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">Kode RMA</th>
-                <th className="py-3 px-4">Nama Produk</th>
+                <th className="py-3 px-4">RMA Code</th>
+                <th className="py-3 px-4">Product Name</th>
                 <th className="py-3 px-4 text-center">Quantity</th>
-                <th className="py-3 px-4 text-center">Koli</th>
+                <th className="py-3 px-4 text-center">Colli</th>
                 {(activeTab === 'PENDING' || activeTab === 'ALL') && (
-                  <th className="py-3 px-4">Admin Penyerah (ke QC)</th>
+                  <th className="py-3 px-4">Handed Over By</th>
                 )}
-                <th className="py-3 px-4">Validator QC</th>
+                <th className="py-3 px-4">QC Validator</th>
                 {(activeTab === 'GRADED' || activeTab === 'ALL') && (
-                  <th className="py-3 px-4">Eksekutor QC</th>
+                  <th className="py-3 px-4">QC Inspector</th>
                 )}
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Hasil QC</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
+                <th className="py-3 px-4">QC Result</th>
+                <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -401,7 +401,7 @@ export function InspectionClientView({
                     colSpan={activeTab === 'ALL' ? 10 : 9}
                     className="py-8 text-center text-slate-400"
                   >
-                    Tidak ada paket retur yang cocok dengan filter.
+                    No return packages match the current filter.
                   </td>
                 </tr>
               ) : (
@@ -421,10 +421,10 @@ export function InspectionClientView({
                     shipment?.shipmentType && shipment.shipmentType !== 'MAIN';
                   const repeatLabel =
                     shipment?.shipmentType === 'RETURN_FROM_SC'
-                      ? `Balikan SC #${shipment?.shipmentSeq}`
+                      ? `Return from SC #${shipment?.shipmentSeq}`
                       : shipment?.shipmentType === 'RETURN_FROM_MP'
-                        ? `Balikan MP #${shipment?.shipmentSeq}`
-                        : `Susulan #${shipment?.shipmentSeq}`;
+                        ? `Return from MP #${shipment?.shipmentSeq}`
+                        : `Follow-up #${shipment?.shipmentSeq}`;
                   const targetHref = shipment
                     ? `/inspection/${encodeURIComponent(order.rmaNumber)}?shipmentId=${encodeURIComponent(shipment.id)}`
                     : `/inspection/${encodeURIComponent(order.rmaNumber)}`;
@@ -455,7 +455,7 @@ export function InspectionClientView({
                           )}
                           {order.needsReQc && (
                             <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200">
-                              QC Ulang
+                              Re-QC
                             </span>
                           )}
                         </div>
@@ -517,7 +517,7 @@ export function InspectionClientView({
                           href={targetHref}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
                         >
-                          <span>{entry.isPending ? 'Periksa QC' : 'Lihat / Edit QC'}</span>
+                          <span>{entry.isPending ? 'Inspect QC' : 'View / Edit QC'}</span>
                           <ArrowRight className="w-3 h-3" />
                         </Link>
                       </td>

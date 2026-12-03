@@ -62,11 +62,11 @@ function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
     const hasUnhandedShipments =
       shipments.length > 0
         ? shipments.some(
-            (sh) =>
-              !sh.warehouseHandoverAt &&
-              ((sh.inspectionRecords && sh.inspectionRecords.length > 0) ||
-                (firstItem?.inspectionRecords && firstItem.inspectionRecords.length > 0))
-          )
+          (sh) =>
+            !sh.warehouseHandoverAt &&
+            ((sh.inspectionRecords && sh.inspectionRecords.length > 0) ||
+              (firstItem?.inspectionRecords && firstItem.inspectionRecords.length > 0))
+        )
         : !order.warehouseHandoverAt;
 
     if (!hasUnhandedShipments) return [];
@@ -155,6 +155,20 @@ export function QcHandoverClientView({
         if (typeof parsed.manifestNotes === 'string') {
           setManifestNotes(parsed.manifestNotes);
         }
+        if (typeof parsed.scanCode === 'string') {
+          setScanCode(parsed.scanCode);
+        }
+        if (typeof parsed.weightInput === 'string') {
+          setWeightInput(parsed.weightInput);
+        }
+        if (parsed.matchedEntry?.entryKey) {
+          const validEntry = readyEntries.find(
+            (e) => e.entryKey === parsed.matchedEntry.entryKey
+          );
+          if (validEntry) {
+            setMatchedEntry(validEntry);
+          }
+        }
         if (Array.isArray(parsed.sessionItems) && parsed.sessionItems.length > 0) {
           const validKeys = new Set(readyEntries.map((e) => e.entryKey));
           const restored = parsed.sessionItems.filter((it: SessionHandoverItem) =>
@@ -182,13 +196,16 @@ export function QcHandoverClientView({
         JSON.stringify({
           selectedScId,
           manifestNotes,
+          scanCode,
+          weightInput,
+          matchedEntry,
           sessionItems,
         })
       );
     } catch {
       // Abaikan quota error
     }
-  }, [selectedScId, manifestNotes, sessionItems]);
+  }, [selectedScId, manifestNotes, scanCode, weightInput, matchedEntry, sessionItems]);
 
   useEffect(() => {
     if (activeTab === 'WEIGH') {
@@ -362,34 +379,34 @@ export function QcHandoverClientView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              Serah Terima QC → Stock Control
+              QC → Stock Control Handover
             </h1>
             <span className="text-xs px-2 py-0.5 rounded font-mono bg-blue-50 text-[#0A66C2] font-semibold border border-blue-200">
-              Timbang &amp; Manifest (kg)
+              Weigh &amp; Manifest (kg)
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Scan barang selesai QC, timbang berat produk (kg) bersama tim Stock Control, lalu terbitkan manifest serah terima.
+            Scan QC-completed items, weigh each product (kg) with Stock Control, and issue a handover manifest.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right">
             <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-              Siap Diserahkan
+              Ready for Handover
             </span>
             <span className="text-base font-bold text-[#0A66C2] font-mono">
               {readyEntries.length}{' '}
-              <span className="text-xs text-slate-400 font-normal">paket</span>
+              <span className="text-xs text-slate-400 font-normal">pkgs</span>
             </span>
           </div>
           <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right">
             <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-              Total Manifest
+              Total Manifests
             </span>
             <span className="text-base font-bold text-emerald-600 font-mono">
               {manifests.length}{' '}
-              <span className="text-xs text-slate-400 font-normal">dokumen</span>
+              <span className="text-xs text-slate-400 font-normal">docs</span>
             </span>
           </div>
         </div>
@@ -408,7 +425,7 @@ export function QcHandoverClientView({
           )}
         >
           <PackageCheck className="w-4 h-4" />
-          <span>Barang Selesai QC (Siap Diserahkan)</span>
+          <span>QC Completed (Ready for SC)</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-blue-50 text-[#0A66C2] border border-blue-200">
             {availableReadyEntries.length}
           </span>
@@ -425,7 +442,7 @@ export function QcHandoverClientView({
           )}
         >
           <Scale className="w-4 h-4" />
-          <span>Meja Timbang &amp; Serah Terima</span>
+          <span>Weighing &amp; Handover Desk</span>
           {sessionItems.length > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
               {sessionItems.length}
@@ -444,7 +461,7 @@ export function QcHandoverClientView({
           )}
         >
           <FileText className="w-4 h-4" />
-          <span>Riwayat Manifest QC → SC ({manifests.length})</span>
+          <span>QC → SC Manifest History ({manifests.length})</span>
         </button>
       </div>
 
@@ -471,10 +488,10 @@ export function QcHandoverClientView({
         <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
           <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Barang Selesai QC (Siap Diserahkan ke Stock Control)
+              QC Completed Items (Ready for Stock Control)
             </h2>
             <span className="text-xs font-mono text-slate-500">
-              {availableReadyEntries.length} RMA menunggu
+              {availableReadyEntries.length} RMAs waiting
             </span>
           </div>
 
@@ -482,20 +499,20 @@ export function QcHandoverClientView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                  <th className="py-2.5 px-4">Kode RMA</th>
-                  <th className="py-2.5 px-4">Nama Produk</th>
+                  <th className="py-2.5 px-4">RMA Code</th>
+                  <th className="py-2.5 px-4">Product Name</th>
                   <th className="py-2.5 px-4 text-center">Quantity</th>
-                  <th className="py-2.5 px-4">Hasil QC (Storage &amp; Action)</th>
-                  <th className="py-2.5 px-4">Catatan QC</th>
-                  <th className="py-2.5 px-4">Eksekutor QC</th>
-                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                  <th className="py-2.5 px-4">QC Result (Storage &amp; Action)</th>
+                  <th className="py-2.5 px-4">QC Notes</th>
+                  <th className="py-2.5 px-4">QC Inspector</th>
+                  <th className="py-2.5 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {availableReadyEntries.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-slate-400">
-                      Tidak ada barang selesai QC yang menunggu serah terima ke Stock Control.
+                      No QC-completed items awaiting handover to Stock Control.
                     </td>
                   </tr>
                 ) : (
@@ -565,213 +582,210 @@ export function QcHandoverClientView({
         <div className="space-y-5">
           {/* Panel Atas: Form Scan & Timbang */}
           <div className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
-                <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Scan &amp; Input Berat Produk (kg)
-                </h2>
-              </div>
+            <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+              <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Scan &amp; Input Product Weight (kg)
+              </h2>
+            </div>
 
-              {/* Baris 1: Petugas Stock Control & Catatan Manifest (sejajar 1 baris) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    Petugas Stock Control (Penerima)
-                  </label>
-                  <select
-                    value={selectedScId}
-                    onChange={(e) => setSelectedScId(e.target.value)}
-                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                  >
-                    {staff.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    Catatan Manifest (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={manifestNotes}
-                    onChange={(e) => setManifestNotes(e.target.value)}
-                    placeholder="Contoh: Serah terima shift pagi"
-                    className="w-full px-3 py-2 rounded border border-slate-300 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                  />
-                </div>
-              </div>
-
-              <hr className="border-slate-200" />
-
-              {/* Baris 2: Scan RMA & Input Berat (sejajar 1 baris) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    1. Scan Kode RMA / No. Resi
-                  </label>
-                  <input
-                    ref={scanInputRef}
-                    type="text"
-                    value={scanCode}
-                    onChange={(e) => setScanCode(e.target.value)}
-                    onKeyDown={handleScanEnter}
-                    placeholder="Scan RMA / Resi lalu tekan Enter..."
-                    className="w-full px-3 py-2 rounded border border-slate-300 font-mono text-xs bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                    2. Berat Timbangan Aktual (kg)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        ref={weightInputRef}
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={weightInput}
-                        onChange={(e) => setWeightInput(e.target.value)}
-                        onKeyDown={handleWeightKeyDown}
-                        placeholder="Contoh: 1.25"
-                        className="w-full px-3 py-2 pr-10 rounded border border-slate-300 font-mono text-sm focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-                      />
-                      <span className="absolute right-3 top-2.5 text-xs font-mono text-slate-400">
-                        kg
-                      </span>
-                    </div>
-                    <Button type="button" onClick={() => handleAddWeighedItem()}>
-                      <Plus className="w-4 h-4 mr-1" />
-                      Tambah
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {matchedEntry && (
-                <div className="p-3 rounded bg-blue-50/50 border border-blue-200 text-xs flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-mono font-bold text-[#0A66C2] mr-2">
-                      {matchedEntry.rmaNumber}
-                    </span>
-                    <span className="font-medium text-slate-900">
-                      {matchedEntry.productName}
-                    </span>
-                    <span className="text-[11px] text-slate-500 font-mono ml-2">
-                      ({matchedEntry.sku} • {matchedEntry.quantity} pcs)
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
-                    {matchedEntry.qcCategoryLabel}
-                  </span>
-                </div>
-              )}
-
-              <div className="pt-1 flex justify-end">
-                <Button
-                  type="button"
-                  onClick={handleSubmitManifest}
-                  disabled={isSubmitting || sessionItems.length === 0}
+            {/* Baris 1: Petugas Stock Control & Catatan Manifest (sejajar 1 baris) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                  Stock Control Officer (Receiver)
+                </label>
+                <select
+                  value={selectedScId}
+                  onChange={(e) => setSelectedScId(e.target.value)}
+                  className="w-full px-3 py-2 rounded border border-slate-300 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
                 >
-                  {isSubmitting ? (
-                    <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4 mr-1.5" />
-                  )}
-                  <span>
-                    Submit Manifest &amp; Serahkan ke SC ({sessionItems.length} Paket •{' '}
-                    {totalSessionWeight.toFixed(2)} kg)
-                  </span>
-                </Button>
+                  {staff.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                  Manifest Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={manifestNotes}
+                  onChange={(e) => setManifestNotes(e.target.value)}
+                  placeholder="e.g., Morning shift handover"
+                  className="w-full px-3 py-2 rounded border border-slate-300 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                />
               </div>
             </div>
 
-            {/* Panel Bawah: Daftar Sesi Serah Terima */}
-            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Daftar Sesi Serah Terima Saat Ini
-                </h2>
-                <span className="text-xs font-mono text-slate-600">
-                  {sessionItems.length} paket •{' '}
-                  <strong>{totalSessionWeight.toFixed(2)} kg</strong>
+            <hr className="border-slate-200" />
+
+            {/* Baris 2: Scan RMA & Input Berat (sejajar 1 baris) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                  1. Scan RMA Code / AWB No.
+                </label>
+                <input
+                  ref={scanInputRef}
+                  type="text"
+                  value={scanCode}
+                  onChange={(e) => setScanCode(e.target.value)}
+                  onKeyDown={handleScanEnter}
+                  placeholder="Scan RMA / AWB and press Enter..."
+                  className="w-full px-3 py-2 rounded border border-slate-300 font-mono text-xs bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                  2. Actual Scale Weight (kg)
+                </label>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      ref={weightInputRef}
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={weightInput}
+                      onChange={(e) => setWeightInput(e.target.value)}
+                      onKeyDown={handleWeightKeyDown}
+                      placeholder="e.g., 1.25"
+                      className="w-full px-3 py-2 pr-10 rounded border border-slate-300 font-mono text-sm focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                    />
+                    <span className="absolute right-3 top-2.5 text-xs font-mono text-slate-400">
+                      kg
+                    </span>
+                  </div>
+                  <Button type="button" onClick={() => handleAddWeighedItem()}>
+                    <Plus className="w-4 h-4 mr-1" />
+                    Add
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {matchedEntry && (
+              <div className="p-3 rounded bg-blue-50/50 border border-blue-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-bold text-[#0A66C2] mr-2">
+                    {matchedEntry.rmaNumber}
+                  </span>
+                  <span className="font-medium text-slate-900">
+                    {matchedEntry.productName}
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-mono ml-2">
+                    ({matchedEntry.sku} • {matchedEntry.quantity} pcs)
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-semibold text-[#0A66C2]">
+                  {matchedEntry.qcCategoryLabel}
                 </span>
               </div>
+            )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                      <th className="py-2.5 px-4">No. RMA</th>
-                      <th className="py-2.5 px-4">No. Order ID-Item</th>
-                      <th className="py-2.5 px-4">Nama Produk</th>
-                      <th className="py-2.5 px-4 text-center">Qty</th>
-                      <th className="py-2.5 px-4">Kategori Hasil QC (Kelompok Storage)</th>
-                      <th className="py-2.5 px-4 text-right">Berat (kg)</th>
-                      <th className="py-2.5 px-4 text-right">Hapus</th>
+            <div className="pt-1 flex justify-end">
+              <Button
+                type="button"
+                onClick={handleSubmitManifest}
+                disabled={isSubmitting || sessionItems.length === 0}
+              >
+                {isSubmitting ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4 mr-1.5" />
+                )}
+                <span>
+                  Submit Manifest &amp; Handover to SC ({sessionItems.length} Pkgs •{' '}
+                  {totalSessionWeight.toFixed(2)} kg)
+                </span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Panel Bawah: Daftar Sesi Serah Terima */}
+          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Current Handover Session List
+              </h2>
+              <span className="text-xs font-mono text-slate-600">
+                {sessionItems.length} pkgs •{' '}
+                <strong>{totalSessionWeight.toFixed(2)} kg</strong>
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
+                    <th className="py-2.5 px-4">RMA No.</th>
+                    <th className="py-2.5 px-4">Order ID-Item</th>
+                    <th className="py-2.5 px-4">Product Name</th>
+                    <th className="py-2.5 px-4 text-center">Qty</th>
+                    <th className="py-2.5 px-4">QC Category (Storage Group)</th>
+                    <th className="py-2.5 px-4 text-right">Weight (kg)</th>
+                    <th className="py-2.5 px-4 text-right">Remove</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sessionItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        No items in this session yet. Scan an RMA on the left or pick from QC Completed tab.
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {sessionItems.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-10 text-center text-slate-400">
-                          Belum ada barang di sesi ini. Scan RMA di kiri atau pilih dari tab Barang Selesai QC.
+                  ) : (
+                    sessionItems.map((it) => (
+                      <tr key={it.entryKey} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-bold text-[#0A66C2] whitespace-nowrap">
+                          {it.rmaNumber}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                          {it.orderItemId}
+                        </td>
+                        <td className="py-2.5 px-4 max-w-xs">
+                          <div className="font-medium text-slate-900 truncate" title={it.productName}>
+                            {it.productName}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                          {it.quantity}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
+                            {it.qcCategoryLabel}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {it.weightKg.toFixed(2)} kg
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSessionItems((prev) =>
+                                prev.filter((p) => p.entryKey !== it.entryKey)
+                              )
+                            }
+                            className="p-1 text-rose-500 hover:text-rose-700"
+                            title="Hapus dari sesi"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </td>
                       </tr>
-                    ) : (
-                      sessionItems.map((it) => (
-                        <tr key={it.entryKey} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-4 font-mono font-bold text-[#0A66C2] whitespace-nowrap">
-                            {it.rmaNumber}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
-                            {it.orderItemId}
-                          </td>
-                          <td className="py-2.5 px-4 max-w-xs">
-                            <div className="font-medium text-slate-900 truncate" title={it.productName}>
-                              {it.productName}
-                            </div>
-                            <div className="text-[10px] font-mono text-slate-500">
-                              {it.sku}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                            {it.quantity}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
-                              {it.qcCategoryLabel}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {it.weightKg.toFixed(2)} kg
-                          </td>
-                          <td className="py-2.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSessionItems((prev) =>
-                                  prev.filter((p) => p.entryKey !== it.entryKey)
-                                )
-                              }
-                              className="p-1 text-rose-500 hover:text-rose-700"
-                              title="Hapus dari sesi"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
+          </div>
         </div>
       ) : (
         /* TAB RIWAYAT MANIFEST QC -> SC */
@@ -785,23 +799,23 @@ export function QcHandoverClientView({
               const items =
                 mnf.returnShipments?.length > 0
                   ? mnf.returnShipments.map((sh: any) => ({
-                      key: sh.id,
-                      rmaNumber: sh.returnOrder?.rmaNumber,
-                      productName: sh.returnOrder?.returnItems?.[0]?.productName || '—',
-                      sku: sh.returnOrder?.returnItems?.[0]?.sku || '—',
-                      weightKg: sh.weightKg,
-                      qcLabel: sh.inspectionRecords?.[0]?.qcCategoryLabel || '—',
-                      receivedAt: sh.warehouseReceivedAt,
-                    }))
+                    key: sh.id,
+                    rmaNumber: sh.returnOrder?.rmaNumber,
+                    productName: sh.returnOrder?.returnItems?.[0]?.productName || '—',
+                    sku: sh.returnOrder?.returnItems?.[0]?.sku || '—',
+                    weightKg: sh.weightKg,
+                    qcLabel: sh.inspectionRecords?.[0]?.qcCategoryLabel || '—',
+                    receivedAt: sh.warehouseReceivedAt,
+                  }))
                   : (mnf.returnOrders || []).map((ord: any) => ({
-                      key: ord.id,
-                      rmaNumber: ord.rmaNumber,
-                      productName: ord.returnItems?.[0]?.productName || '—',
-                      sku: ord.returnItems?.[0]?.sku || '—',
-                      weightKg: ord.weightKg,
-                      qcLabel: ord.returnItems?.[0]?.inspectionRecords?.[0]?.qcCategoryLabel || '—',
-                      receivedAt: ord.warehouseReceivedAt,
-                    }));
+                    key: ord.id,
+                    rmaNumber: ord.rmaNumber,
+                    productName: ord.returnItems?.[0]?.productName || '—',
+                    sku: ord.returnItems?.[0]?.sku || '—',
+                    weightKg: ord.weightKg,
+                    qcLabel: ord.returnItems?.[0]?.inspectionRecords?.[0]?.qcCategoryLabel || '—',
+                    receivedAt: ord.warehouseReceivedAt,
+                  }));
 
               return (
                 <div
