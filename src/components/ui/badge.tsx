@@ -198,6 +198,7 @@ export function DispositionBadge({ action }: { action: DispositionType }) {
     RESTOCK: { bg: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: 'Restock Gudang' },
     CLEARANCE_SALE: { bg: 'bg-blue-50 text-blue-800 border-blue-200', label: 'Bazaar / Clearance' },
     RETURN_TO_MERCHANT: { bg: 'bg-slate-100 text-slate-800 border-slate-200', label: 'Return to Merchant' },
+    RETURN_TO_CUSTOMER: { bg: 'bg-cyan-50 text-cyan-800 border-cyan-200', label: 'Return to Customer' },
     QUARANTINE: { bg: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Karantina / Dispute' },
     SCRAP: { bg: 'bg-rose-50 text-rose-800 border-rose-200', label: 'Pemusnahan (Scrap)' },
   };

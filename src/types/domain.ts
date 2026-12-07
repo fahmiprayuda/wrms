@@ -72,6 +72,7 @@ export const DispositionType = {
   RESTOCK: 'RESTOCK',
   CLEARANCE_SALE: 'CLEARANCE_SALE',
   RETURN_TO_MERCHANT: 'RETURN_TO_MERCHANT',
+  RETURN_TO_CUSTOMER: 'RETURN_TO_CUSTOMER',
   QUARANTINE: 'QUARANTINE',
   SCRAP: 'SCRAP',
 } as const;
@@ -85,8 +86,18 @@ export const BinType = {
   QUARANTINE: 'QUARANTINE',
   SCRAP: 'SCRAP',
   MERCHANT_RETURN: 'MERCHANT_RETURN',
+  OUTBOUND_STAGING: 'OUTBOUND_STAGING',
 } as const;
 export type BinType = (typeof BinType)[keyof typeof BinType];
+
+export const PackingStatus = {
+  NOT_APPLICABLE: 'NOT_APPLICABLE',
+  PENDING_PACKING: 'PENDING_PACKING',
+  READY_TO_PACK: 'READY_TO_PACK',
+  PACKED: 'PACKED',
+  HANDED_TO_OUTBOUND: 'HANDED_TO_OUTBOUND',
+} as const;
+export type PackingStatus = (typeof PackingStatus)[keyof typeof PackingStatus];
 
 // ─── State Machine: Valid RMA Status Transitions ───
 

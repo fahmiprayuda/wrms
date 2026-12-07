@@ -143,6 +143,7 @@ const dispositionTypeEnum = z.enum([
   'RESTOCK',
   'CLEARANCE_SALE',
   'RETURN_TO_MERCHANT',
+  'RETURN_TO_CUSTOMER',
   'QUARANTINE',
   'SCRAP',
 ]);
