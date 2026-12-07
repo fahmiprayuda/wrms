@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
+import { ScValidationTab, DiscrepancyTab } from '@/components/warehouse-handover/sc-validation-tab';
 
 interface StaffOption {
   id: string;
@@ -52,6 +53,8 @@ interface QcHandoverClientViewProps {
   initialReadyOrders: any[];
   initialManifests: any[];
   staff: StaffOption[];
+  bins?: any[];
+  initialDiscrepancies?: any[];
 }
 
 function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
@@ -113,12 +116,14 @@ export function QcHandoverClientView({
   initialReadyOrders,
   initialManifests,
   staff,
+  bins = [],
+  initialDiscrepancies = [],
 }: QcHandoverClientViewProps) {
   const router = useRouter();
   const readyEntries = flattenReadyOrders(initialReadyOrders);
   const manifests = initialManifests;
 
-  const [activeTab, setActiveTab] = useState<'READY' | 'WEIGH' | 'HISTORY'>('READY');
+  const [activeTab, setActiveTab] = useState<'READY' | 'WEIGH' | 'VALIDATE' | 'DISCREPANCY' | 'HISTORY'>('READY');
   const [selectedScId, setSelectedScId] = useState<string>(() => {
     const op = staff.find((u) => u.role === 'OPERATOR' || u.role === 'WAREHOUSE_LEAD');
     return op?.id || staff[0]?.id || '';
@@ -446,6 +451,39 @@ export function QcHandoverClientView({
           {sessionItems.length > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
               {sessionItems.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('VALIDATE')}
+          className={clsx(
+            'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
+            activeTab === 'VALIDATE'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          )}
+        >
+          <CheckCircle2 className="w-4 h-4" />
+          <span>Validasi &amp; Putaway</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('DISCREPANCY')}
+          className={clsx(
+            'inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors -mb-px',
+            activeTab === 'DISCREPANCY'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          )}
+        >
+          <AlertCircle className="w-4 h-4" />
+          <span>Discrepancy</span>
+          {initialDiscrepancies.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-rose-50 text-rose-700 border border-rose-200">
+              {initialDiscrepancies.length}
             </span>
           )}
         </button>
@@ -787,6 +825,15 @@ export function QcHandoverClientView({
             </div>
           </div>
         </div>
+      ) : activeTab === 'VALIDATE' ? (
+        <ScValidationTab manifests={manifests} bins={bins} scStaff={staff} onDone={() => router.refresh()} />
+      ) : activeTab === 'DISCREPANCY' ? (
+        <DiscrepancyTab
+          discrepancies={initialDiscrepancies}
+          bins={bins}
+          scStaff={staff}
+          onDone={() => router.refresh()}
+        />
       ) : (
         /* TAB RIWAYAT MANIFEST QC -> SC */
         <div className="space-y-4">

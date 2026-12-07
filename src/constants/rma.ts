@@ -57,3 +57,11 @@ export function generateHandoverManifestNumber(prefix: string, countToday: numbe
   const seqStr = String(countToday + 1).padStart(4, '0');
   return `${prefix}-MNF-${dateStr}-${seqStr}`;
 }
+
+/**
+ * Toleransi selisih berat validasi fisik SC vs deklarasi QC (ADR-008, Issue #21).
+ * Qty HARUS cocok 100% (tidak ada toleransi). Berat boleh selisih maksimal yang
+ * LEBIH BESAR di antara nilai absolut ini ATAU persentase dari berat deklarasi.
+ */
+export const WEIGHT_DISCREPANCY_ABSOLUTE_KG = 0.1;
+export const WEIGHT_DISCREPANCY_PERCENT = 0.03;

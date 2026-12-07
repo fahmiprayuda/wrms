@@ -15,19 +15,16 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const result = await WarehouseHandoverService.confirmScReceipt(
-      String(body?.manifestId || ''),
-      userId
-    );
+    const result = await WarehouseHandoverService.recordScValidationAndPutaway(body, userId);
 
     return NextResponse.json({
-      message: 'Manifest berhasil diterima oleh Stock Control. Barang siap di-putaway ke Storage.',
+      message: `Validasi selesai: ${result.matchedCount} RMA cocok & langsung di-putaway, ${result.discrepancyCount} RMA discrepancy (ditahan).`,
       data: result,
     });
   } catch (error: any) {
     console.error('Error in /api/warehouse-handover/receive POST:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal mengonfirmasi penerimaan manifest Stock Control.' },
+      { error: error?.message || 'Gagal memvalidasi & memproses putaway manifest Stock Control.' },
       { status: 400 }
     );
   }
