@@ -98,7 +98,8 @@ interface DispositionClientViewProps {
 const ACTION_OPTIONS: Array<{ value: DispositionType; label: string; binType: string }> = [
   { value: 'RESTOCK', label: 'Restock ke Rak Utama', binType: 'RESTOCK' },
   { value: 'CLEARANCE_SALE', label: 'Clearance / Bazaar', binType: 'CLEARANCE' },
-  { value: 'RETURN_TO_MERCHANT', label: 'Return to Merchant (RTM)', binType: 'MERCHANT_RETURN' },
+  { value: 'RETURN_TO_MERCHANT', label: 'Return to Merchant (RTM)', binType: 'OUTBOUND_STAGING' },
+  { value: 'RETURN_TO_CUSTOMER', label: 'Kirim Balik ke Customer', binType: 'OUTBOUND_STAGING' },
   { value: 'QUARANTINE', label: 'Karantina / Dispute', binType: 'QUARANTINE' },
   { value: 'SCRAP', label: 'Pemusnahan (Scrap)', binType: 'SCRAP' },
 ];
@@ -199,7 +200,9 @@ export function DispositionClientView({
           actionType,
           destinationBinId,
           merchantDispatchTrackingNumber:
-            actionType === 'RETURN_TO_MERCHANT' ? merchantTracking.trim() || null : null,
+            actionType === 'RETURN_TO_MERCHANT' || actionType === 'RETURN_TO_CUSTOMER'
+              ? merchantTracking.trim() || null
+              : null,
           notes: notes.trim(),
         }),
       });
@@ -234,11 +237,11 @@ export function DispositionClientView({
             returnItems: ord.returnItems.map((it) =>
               it.id === selectedItem.id
                 ? {
-                    ...it,
-                    currentBinId: destinationBinId,
-                    currentBin: destBin,
-                    dispositionActions: [json.data.dispositionAction],
-                  }
+                  ...it,
+                  currentBinId: destinationBinId,
+                  currentBin: destBin,
+                  dispositionActions: [json.data.dispositionAction],
+                }
                 : it
             ),
           };
@@ -249,11 +252,11 @@ export function DispositionClientView({
       setSelectedItem((prev) =>
         prev
           ? {
-              ...prev,
-              currentBinId: destinationBinId,
-              currentBin: destBin,
-              dispositionActions: [json.data.dispositionAction],
-            }
+            ...prev,
+            currentBinId: destinationBinId,
+            currentBin: destBin,
+            dispositionActions: [json.data.dispositionAction],
+          }
           : null
       );
 
@@ -586,11 +589,11 @@ export function DispositionClientView({
                   </div>
                 </div>
 
-                {actionType === 'RETURN_TO_MERCHANT' && (
+                {(actionType === 'RETURN_TO_MERCHANT' || actionType === 'RETURN_TO_CUSTOMER') && (
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                       <Truck className="w-3.5 h-3.5 text-[#0A66C2]" />
-                      Nomor Resi Pengembalian ke Seller (Opsional)
+                      Nomor Resi Pengiriman ke Seller/Customer (Opsional)
                     </label>
                     <input
                       type="text"

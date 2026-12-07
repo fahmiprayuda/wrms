@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Scale,
   FileCheck2,
+  PackageCheck,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -35,6 +36,7 @@ const navItems: NavItem[] = [
   { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
   { name: 'QC → SC Handover', href: '/qc-handover', icon: Scale },
   { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
+  { name: 'Packer & Outbound', href: '/packer', icon: PackageCheck },
   { name: 'Manifest History', href: '/manifests', icon: FileText },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
   { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },

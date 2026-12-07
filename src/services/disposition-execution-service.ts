@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { RmaStatus, DispositionType } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
+import { isShipOutDisposition } from '@/constants/rma';
 import {
   createDispositionSchema,
   type CreateDispositionInput,
@@ -63,7 +64,15 @@ export class DispositionExecutionService {
       if (destBin.currentOccupancy + item.quantity > destBin.capacity) {
         throw new Error(
           `Kapasitas bin "${destBin.code}" penuh (${destBin.currentOccupancy}/${destBin.capacity}). ` +
-            `Tidak cukup untuk menampung ${item.quantity} unit.`
+          `Tidak cukup untuk menampung ${item.quantity} unit.`
+        );
+      }
+
+      // 3b. Validasi: disposisi ship-out WAJIB ke bin OUTBOUND_STAGING
+      const shipOut = isShipOutDisposition(validated.actionType);
+      if (shipOut && destBin.binType !== 'OUTBOUND_STAGING') {
+        throw new Error(
+          `Disposisi "${validated.actionType}" wajib dialokasikan ke bin bertipe OUTBOUND_STAGING, bukan "${destBin.binType}".`
         );
       }
 
@@ -109,6 +118,7 @@ export class DispositionExecutionService {
         where: { id: item.id },
         data: {
           currentBinId: destBin.id,
+          packingStatus: shipOut ? 'PENDING_PACKING' : undefined,
         },
       });
 
@@ -137,6 +147,7 @@ export class DispositionExecutionService {
             binId: destBin.id,
             binCode: destBin.code,
             merchantDispatchTrackingNumber: validated.merchantDispatchTrackingNumber || null,
+            packingStatus: shipOut ? 'PENDING_PACKING' : null,
           },
           performedById,
         },

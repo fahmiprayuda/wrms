@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { generateRmaNumber, BIN_TYPE_PREFIXES } from '@/constants/rma';
+import {
+  generateRmaNumber,
+  BIN_TYPE_PREFIXES,
+  SHIP_OUT_DISPOSITION_TYPES,
+  isShipOutDisposition,
+  generatePackageCode,
+  generateHandoverManifestNumber,
+} from '@/constants/rma';
 
 describe('RMA Constants & Utilities', () => {
   describe('generateRmaNumber()', () => {
@@ -41,11 +48,53 @@ describe('RMA Constants & Utilities', () => {
         'QUARANTINE',
         'SCRAP',
         'MERCHANT_RETURN',
+        'OUTBOUND_STAGING',
       ];
       expectedTypes.forEach((type) => {
         expect(BIN_TYPE_PREFIXES[type]).toBeDefined();
         expect(BIN_TYPE_PREFIXES[type].length).toBe(2); // all prefixes 2 chars
       });
+    });
+  });
+
+  describe('isShipOutDisposition()', () => {
+    it('harus true untuk RETURN_TO_MERCHANT dan RETURN_TO_CUSTOMER', () => {
+      expect(isShipOutDisposition('RETURN_TO_MERCHANT')).toBe(true);
+      expect(isShipOutDisposition('RETURN_TO_CUSTOMER')).toBe(true);
+    });
+
+    it('harus false untuk disposisi storage (RESTOCK/CLEARANCE_SALE/QUARANTINE/SCRAP)', () => {
+      expect(isShipOutDisposition('RESTOCK')).toBe(false);
+      expect(isShipOutDisposition('CLEARANCE_SALE')).toBe(false);
+      expect(isShipOutDisposition('QUARANTINE')).toBe(false);
+      expect(isShipOutDisposition('SCRAP')).toBe(false);
+    });
+
+    it('SHIP_OUT_DISPOSITION_TYPES harus berisi persis 2 tipe', () => {
+      expect(SHIP_OUT_DISPOSITION_TYPES).toHaveLength(2);
+    });
+  });
+
+  describe('generatePackageCode()', () => {
+    it('harus menghasilkan format PKG-XXXXXXXX (8 karakter alfanumerik uppercase)', () => {
+      const code = generatePackageCode();
+      expect(code).toMatch(/^PKG-[A-Z0-9]{8}$/);
+    });
+
+    it('harus menghasilkan kode yang berbeda setiap kali dipanggil', () => {
+      const codes = new Set(Array.from({ length: 20 }, () => generatePackageCode()));
+      expect(codes.size).toBeGreaterThan(1);
+    });
+  });
+
+  describe('generateHandoverManifestNumber()', () => {
+    it('harus menghasilkan format {PREFIX}-MNF-YYYYMMDD-XXXX', () => {
+      const num = generateHandoverManifestNumber('PCK', 0);
+      expect(num).toMatch(/^PCK-MNF-\d{8}-0001$/);
+    });
+
+    it('harus increment sequence dari countToday', () => {
+      expect(generateHandoverManifestNumber('OTB', 4)).toContain('-0005');
     });
   });
 });

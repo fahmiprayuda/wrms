@@ -8,90 +8,90 @@ export const DEFAULT_QC_OPTIONS: Array<{
   defaultBinType: BinType | null;
   sortOrder: number;
 }> = [
-  // ─── Kategori Hasil QC ───
-  {
-    optionType: QcOptionType.CATEGORY,
-    code: 'NOT_MATCH',
-    label: 'Notmatch',
-    description: 'Barang aktual tidak sesuai dengan yang dipesan',
-    defaultBinType: BinType.QUARANTINE,
-    sortOrder: 1,
-  },
-  {
-    optionType: QcOptionType.CATEGORY,
-    code: 'KEEP_LOG',
-    label: 'Keep Log',
-    description: 'Barang damage — arah keputusan klaim logistik / destroy',
-    defaultBinType: BinType.QUARANTINE,
-    sortOrder: 2,
-  },
-  {
-    optionType: QcOptionType.CATEGORY,
-    code: 'KEEP_WH',
-    label: 'Keep WH',
-    description: 'Barang milik gudang & akan dikembalikan ke WH',
-    defaultBinType: BinType.RESTOCK,
-    sortOrder: 3,
-  },
-  {
-    optionType: QcOptionType.CATEGORY,
-    code: 'KEEP_PO',
-    label: 'Keep PO',
-    description: 'Produk merchant / PO seller',
-    defaultBinType: BinType.MERCHANT_RETURN,
-    sortOrder: 4,
-  },
+    // ─── Kategori Hasil QC ───
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'NOT_MATCH',
+      label: 'Notmatch',
+      description: 'Barang aktual tidak sesuai dengan yang dipesan',
+      defaultBinType: BinType.QUARANTINE,
+      sortOrder: 1,
+    },
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'KEEP_LOG',
+      label: 'Keep Log',
+      description: 'Barang damage — arah keputusan klaim logistik / destroy',
+      defaultBinType: BinType.QUARANTINE,
+      sortOrder: 2,
+    },
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'KEEP_WH',
+      label: 'Keep WH',
+      description: 'Barang milik gudang & akan dikembalikan ke WH',
+      defaultBinType: BinType.RESTOCK,
+      sortOrder: 3,
+    },
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'KEEP_PO',
+      label: 'Keep PO',
+      description: 'Produk merchant / PO seller',
+      defaultBinType: BinType.OUTBOUND_STAGING,
+      sortOrder: 4,
+    },
 
-  // ─── Action Tindak Lanjut Barang ───
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'RETURN_TO_WH',
-    label: 'Kembali ke Gudang',
-    description: 'Dikembalikan ke stok gudang utama (WH)',
-    defaultBinType: BinType.RESTOCK,
-    sortOrder: 1,
-  },
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'RETURN_TO_MP',
-    label: 'Kembali ke MP',
-    description: 'Dikembalikan ke Merchant / Marketplace (MP)',
-    defaultBinType: BinType.MERCHANT_RETURN,
-    sortOrder: 2,
-  },
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'RETURN_TO_CUSTOMER',
-    label: 'Kembali ke Customer',
-    description: 'Dikirim kembali ke customer',
-    defaultBinType: BinType.QC_AREA,
-    sortOrder: 3,
-  },
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'SEND_TO_SC',
-    label: 'Ke Service Center',
-    description: 'Dijadwalkan perbaikan ke Service Center',
-    defaultBinType: BinType.QUARANTINE,
-    sortOrder: 4,
-  },
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'CLAIM_LOGISTICS',
-    label: 'Klaim (Logistik / Insurance)',
-    description: 'Proses klaim kerusakan ke pihak logistik atau asuransi',
-    defaultBinType: BinType.QUARANTINE,
-    sortOrder: 5,
-  },
-  {
-    optionType: QcOptionType.ACTION,
-    code: 'DESTROY_SCRAP',
-    label: 'Destroy / Scrap',
-    description: 'Dimusnahkan (umumnya untuk consumer goods rusak / expired)',
-    defaultBinType: BinType.SCRAP,
-    sortOrder: 6,
-  },
-];
+    // ─── Action Tindak Lanjut Barang ───
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'RETURN_TO_WH',
+      label: 'Kembali ke Gudang',
+      description: 'Dikembalikan ke stok gudang utama (WH)',
+      defaultBinType: BinType.RESTOCK,
+      sortOrder: 1,
+    },
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'RETURN_TO_MP',
+      label: 'Kembali ke MP',
+      description: 'Dikembalikan ke Merchant / Marketplace (MP)',
+      defaultBinType: BinType.OUTBOUND_STAGING,
+      sortOrder: 2,
+    },
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'RETURN_TO_CUSTOMER',
+      label: 'Kembali ke Customer',
+      description: 'Dikirim kembali ke customer',
+      defaultBinType: BinType.OUTBOUND_STAGING,
+      sortOrder: 3,
+    },
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'SEND_TO_SC',
+      label: 'Ke Service Center',
+      description: 'Dijadwalkan perbaikan ke Service Center',
+      defaultBinType: BinType.QUARANTINE,
+      sortOrder: 4,
+    },
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'CLAIM_LOGISTICS',
+      label: 'Klaim (Logistik / Insurance)',
+      description: 'Proses klaim kerusakan ke pihak logistik atau asuransi',
+      defaultBinType: BinType.QUARANTINE,
+      sortOrder: 5,
+    },
+    {
+      optionType: QcOptionType.ACTION,
+      code: 'DESTROY_SCRAP',
+      label: 'Destroy / Scrap',
+      description: 'Dimusnahkan (umumnya untuk consumer goods rusak / expired)',
+      defaultBinType: BinType.SCRAP,
+      sortOrder: 6,
+    },
+  ];
 
 export async function seedQcOptions(prisma: PrismaClient) {
   for (const opt of DEFAULT_QC_OPTIONS) {
