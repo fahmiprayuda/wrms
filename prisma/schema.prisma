@@ -81,6 +81,13 @@ enum PackingStatus {
   HANDED_TO_OUTBOUND
 }
 
+enum ScValidationStatus {
+  PENDING
+  MATCHED
+  DISCREPANCY
+  RESOLVED
+}
+
 enum ShipmentType {
   MAIN /// Kedatangan paket utama (pertama kali)
   SUPPLEMENTARY /// Kedatangan susulan (kelengkapan / koli tertinggal di hub)
@@ -131,6 +138,11 @@ model User {
   itemsPacked                   ReturnItem[]               @relation("ItemPackedByUser")
   outboundHandoverManifestsSent OutboundHandoverManifest[] @relation("OutboundManifestHandedOverByUser")
   outboundHandoverManifestsRecv OutboundHandoverManifest[] @relation("OutboundManifestReceivedByUser")
+
+  scOrderValidationsPerformed     ReturnOrder[]    @relation("OrderScValidatedByUser")
+  scOrderDiscrepanciesResolved    ReturnOrder[]    @relation("OrderScResolvedByUser")
+  scShipmentValidationsPerformed  ReturnShipment[] @relation("ShipmentScValidatedByUser")
+  scShipmentDiscrepanciesResolved ReturnShipment[] @relation("ShipmentScResolvedByUser")
 
   @@map("users")
 }
@@ -242,6 +254,16 @@ model ReturnOrder {
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
 
+  // Validasi Fisik SC (Issue #21 - Fix Alur Stock Control)
+  scValidationStatus ScValidationStatus @default(PENDING)
+  scActualWeightKg   Float?
+  scActualQty        Int?
+  scDiscrepancyNotes String?
+  scValidatedAt      DateTime?
+  scValidatedById    String?
+  scResolvedAt       DateTime?
+  scResolvedById     String?
+
   // Relations
   receivedBy                User                       @relation("ReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
   qcReceivedBy              User?                      @relation("OrderQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
@@ -250,6 +272,8 @@ model ReturnOrder {
   warehouseHandoverManifest WarehouseHandoverManifest? @relation(fields: [warehouseHandoverManifestId], references: [id], onDelete: SetNull)
   warehouseHandoverBy       User?                      @relation("OrderWhHandedOverByUser", fields: [warehouseHandoverById], references: [id], onDelete: SetNull)
   warehouseReceivedBy       User?                      @relation("OrderWhReceivedByUser", fields: [warehouseReceivedById], references: [id], onDelete: SetNull)
+  scValidatedBy             User?                      @relation("OrderScValidatedByUser", fields: [scValidatedById], references: [id], onDelete: SetNull)
+  scResolvedBy              User?                      @relation("OrderScResolvedByUser", fields: [scResolvedById], references: [id], onDelete: SetNull)
   returnItems               ReturnItem[]
   shipments                 ReturnShipment[]
 
@@ -259,6 +283,7 @@ model ReturnOrder {
   @@index([tradeType])
   @@index([handoverManifestId])
   @@index([qcHandoverManifestId])
+  @@index([scValidationStatus])
   @@map("return_orders")
 }
 
@@ -289,6 +314,16 @@ model ReturnShipment {
   createdAt                   DateTime     @default(now())
   updatedAt                   DateTime     @updatedAt
 
+  // Validasi Fisik SC (Issue #21 - Fix Alur Stock Control)
+  scValidationStatus ScValidationStatus @default(PENDING)
+  scActualWeightKg   Float?
+  scActualQty        Int?
+  scDiscrepancyNotes String?
+  scValidatedAt      DateTime?
+  scValidatedById    String?
+  scResolvedAt       DateTime?
+  scResolvedById     String?
+
   // Relations
   returnOrder               ReturnOrder                @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
   handoverManifest          HandoverManifest?          @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
@@ -298,11 +333,14 @@ model ReturnShipment {
   qcReceivedBy              User?                      @relation("ShipmentQcReceivedByUser", fields: [qcReceivedById], references: [id], onDelete: Restrict)
   warehouseHandoverBy       User?                      @relation("ShipmentWhHandedOverByUser", fields: [warehouseHandoverById], references: [id], onDelete: SetNull)
   warehouseReceivedBy       User?                      @relation("ShipmentWhReceivedByUser", fields: [warehouseReceivedById], references: [id], onDelete: SetNull)
+  scValidatedBy             User?                      @relation("ShipmentScValidatedByUser", fields: [scValidatedById], references: [id], onDelete: SetNull)
+  scResolvedBy              User?                      @relation("ShipmentScResolvedByUser", fields: [scResolvedById], references: [id], onDelete: SetNull)
   inspectionRecords         InspectionRecord[]
 
   @@unique([returnOrderId, shipmentSeq])
   @@index([returnOrderId])
   @@index([trackingNumber])
+  @@index([scValidationStatus])
   @@map("return_shipments")
 }
 

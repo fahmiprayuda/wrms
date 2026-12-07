@@ -139,7 +139,7 @@ export type CreateInspectionInput = z.infer<typeof createInspectionSchema>;
 
 // ─── Disposition Execution Validators ───
 
-const dispositionTypeEnum = z.enum([
+export const dispositionTypeEnum = z.enum([
   'RESTOCK',
   'CLEARANCE_SALE',
   'RETURN_TO_MERCHANT',
