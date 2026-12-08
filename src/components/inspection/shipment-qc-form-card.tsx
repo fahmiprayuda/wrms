@@ -192,11 +192,11 @@ export function ShipmentQcFormCard({
   );
   const [physicalCondition, setPhysicalCondition] = useState<string>(
     existingRec?.physicalCondition ??
-      (!shipment && item.conditionNotes
-        ? item.conditionNotes
-        : shipment?.shipmentType === 'SUPPLEMENTARY'
-          ? 'Kelengkapan susulan lengkap, kondisi baik.'
-          : 'Utuh 100%, segel aman, layak restock.')
+    (!shipment && item.conditionNotes
+      ? item.conditionNotes
+      : shipment?.shipmentType === 'SUPPLEMENTARY'
+        ? 'Kelengkapan susulan lengkap, kondisi baik.'
+        : 'Utuh 100%, segel aman, layak restock.')
   );
   const [selectedCategoryCode, setSelectedCategoryCode] = useState<string>(
     existingRec?.qcCategoryCode || qcCategories[0]?.code || 'KEEP_WH'
@@ -270,24 +270,23 @@ export function ShipmentQcFormCard({
         .replace(/"/g, '&quot;');
 
     const arrivalLabel = shipment
-      ? `Kedatangan #${shipment.shipmentSeq} (${
-          shipment.shipmentType === 'SUPPLEMENTARY'
-            ? 'Paket Susulan'
-            : shipment.shipmentType === 'RETURN_FROM_SC'
-              ? 'Kembali dari SC'
-              : 'Kedatangan Utama'
-        })`
+      ? `Kedatangan #${shipment.shipmentSeq} (${shipment.shipmentType === 'SUPPLEMENTARY'
+        ? 'Paket Susulan'
+        : shipment.shipmentType === 'RETURN_FROM_SC'
+          ? 'Kembali dari SC'
+          : 'Kedatangan Utama'
+      })`
       : 'Pemeriksaan QC';
 
     const inspectedAtText = existingRec?.inspectedAt
       ? new Date(existingRec.inspectedAt).toLocaleString('id-ID', {
-          dateStyle: 'medium',
-          timeStyle: 'short',
-        })
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
       : new Date().toLocaleString('id-ID', {
-          dateStyle: 'medium',
-          timeStyle: 'short',
-        });
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -404,11 +403,10 @@ export function ShipmentQcFormCard({
               ${escapeHtml(physicalCondition)}
             </div>
           </div>
-          ${
-            qcNotes.trim()
-              ? `<div style="margin-top:8px;"><span class="label">Catatan Tambahan</span><div>${escapeHtml(qcNotes)}</div></div>`
-              : ''
-          }
+          ${qcNotes.trim()
+        ? `<div style="margin-top:8px;"><span class="label">Catatan Tambahan</span><div>${escapeHtml(qcNotes)}</div></div>`
+        : ''
+      }
         </div>
 
         <div class="signatures">
@@ -516,13 +514,12 @@ export function ShipmentQcFormCard({
             <ShieldCheck className="w-4 h-4 text-[#0A66C2]" />
             <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
               {shipment
-                ? `Form QC #${shipment.shipmentSeq} — ${
-                    shipment.shipmentType === 'SUPPLEMENTARY'
-                      ? 'Paket Susulan'
-                      : shipment.shipmentType === 'RETURN_FROM_SC'
-                        ? 'Kembali dari SC'
-                        : 'Kedatangan Utama'
-                  }`
+                ? `Form QC #${shipment.shipmentSeq} — ${shipment.shipmentType === 'SUPPLEMENTARY'
+                  ? 'Paket Susulan'
+                  : shipment.shipmentType === 'RETURN_FROM_SC'
+                    ? 'Kembali dari SC'
+                    : 'Kedatangan Utama'
+                }`
                 : 'Form Pemeriksaan QC & Penetapan Grade'}
             </span>
             {existingRec ? (
@@ -823,6 +820,12 @@ export function ShipmentQcFormCard({
             <span className="text-[11px] text-emerald-700">
               Kategori: <strong>{categoryLabel}</strong> • Action: <strong>{actionLabel}</strong>
             </span>
+            {submitSuccess?.autoExecutedToPacker && (
+              <span className="text-[11px] text-blue-700 block mt-1">
+                📦 Barang otomatis diteruskan ke antrean Packer (Return to Merchant/Customer) — tidak perlu
+                serah terima ke SC.
+              </span>
+            )}
           </div>
         </div>
       )}

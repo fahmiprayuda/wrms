@@ -3,6 +3,8 @@ import { RmaStatus, InspectionGrade, type ItemOwnership } from '@/types/domain';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import { createInspectionSchema, type CreateInspectionInput } from '@/lib/validators/schemas';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
+import { isShipOutDisposition } from '@/constants/rma';
+import { executeDispositionWithinTx, findAvailableBinByType } from '@/services/disposition-execution-service';
 
 export interface InspectionSubmissionResult {
   inspectionRecord: {
@@ -21,6 +23,7 @@ export interface InspectionSubmissionResult {
   rmaNumber: string;
   itemSku: string;
   productName: string;
+  autoExecutedToPacker: boolean;
 }
 
 export class InspectionService {
@@ -115,8 +118,8 @@ export class InspectionService {
       // 6. Update status order induk menjadi GRADED (kecuali sudah DISPOSITION_PENDING/SETTLED non-ReQC) & reset flag needsReQc
       const nextOrderStatus =
         isReQc ||
-        currentStatus === RmaStatus.UNDER_INSPECTION ||
-        currentStatus === RmaStatus.GRADED
+          currentStatus === RmaStatus.UNDER_INSPECTION ||
+          currentStatus === RmaStatus.GRADED
           ? RmaStatus.GRADED
           : currentStatus;
 
@@ -128,6 +131,33 @@ export class InspectionService {
           reQcReason: null,
         },
       });
+
+      // 6b. Auto-execute disposisi untuk ship-out (ADR-013/014/015, Issue #23)
+      let autoExecutedToPacker = false;
+
+      if (isShipOutDisposition(disposition.actionType) && item.packingStatus === 'NOT_APPLICABLE') {
+        const availableBin = await findAvailableBinByType(tx, 'OUTBOUND_STAGING');
+
+        if (!availableBin) {
+          throw new Error(
+            `Semua bin staging outbound (OUTBOUND_STAGING) penuh. Hubungi admin gudang untuk menambah kapasitas sebelum melanjutkan QC barang ini.`
+          );
+        }
+
+        await executeDispositionWithinTx(
+          tx,
+          {
+            returnItemId: item.id,
+            actionType: disposition.actionType,
+            destinationBinId: availableBin.id,
+            merchantDispatchTrackingNumber: null,
+            notes: 'Auto-dieksekusi otomatis saat QC selesai (ship-out — ADR-013, Issue #23).',
+          },
+          inspectorId
+        );
+
+        autoExecutedToPacker = true;
+      }
 
       // 7. Catat Audit Log (Immutable Audit Trail)
       await tx.auditLog.create({
@@ -163,6 +193,7 @@ export class InspectionService {
         rmaNumber: order.rmaNumber,
         itemSku: item.sku,
         productName: item.productName,
+        autoExecutedToPacker,
       };
     });
   }

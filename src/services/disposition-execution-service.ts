@@ -161,6 +161,21 @@ export async function executeDispositionWithinTx(
   };
 }
 
+/**
+ * Cari 1 bin yang masih available (currentOccupancy < capacity) untuk binType tertentu.
+ * Dipakai untuk auto-pick bin OUTBOUND_STAGING saat QC selesai (Issue #23, ADR-014).
+ *
+ * Prisma tidak bisa compare 2 kolom (currentOccupancy < capacity) langsung di `where`,
+ * jadi dipakai pola fetch-then-filter-in-JS (konsisten dengan gaya service lain di project ini).
+ */
+export async function findAvailableBinByType(tx: Prisma.TransactionClient, binType: string) {
+  const bins = await tx.inventoryBin.findMany({
+    where: { binType },
+    orderBy: { code: 'asc' },
+  });
+  return bins.find((b) => b.currentOccupancy < b.capacity) || null;
+}
+
 export class DispositionExecutionService {
   /**
    * Eksekusi Disposisi Akhir & Pemindahan Bin Gudang dengan ACID Transaction (ADR-003)

@@ -69,6 +69,10 @@ export class WarehouseHandoverService {
         status: {
           in: [RmaStatus.GRADED, RmaStatus.DISPOSITION_PENDING, RmaStatus.SETTLED],
         },
+        // Issue #23 (ADR-015): exclude order yang SEMUA item-nya sudah ship-out
+        // (packingStatus != NOT_APPLICABLE, berarti sudah auto-dieksekusi ke Packer).
+        // Known limitation: order campuran (sebagian ship-out, sebagian storage) tetap muncul.
+        returnItems: { some: { packingStatus: 'NOT_APPLICABLE' } },
         OR: [
           {
             shipments: {

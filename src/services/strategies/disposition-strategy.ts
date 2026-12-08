@@ -69,19 +69,19 @@ export class MerchantDispositionStrategy implements DispositionStrategy {
     const mapping: Record<InspectionGrade, DispositionResult> = {
       GRADE_A: {
         actionType: 'RETURN_TO_MERCHANT',
-        targetBinType: 'MERCHANT_RETURN',
+        targetBinType: 'OUTBOUND_STAGING',
         requiresMerchantNotification: true,
         notes: 'Barang 3P Grade A — return ke merchant via kurir mitra.',
       },
       GRADE_B: {
         actionType: 'RETURN_TO_MERCHANT',
-        targetBinType: 'MERCHANT_RETURN',
+        targetBinType: 'OUTBOUND_STAGING',
         requiresMerchantNotification: true,
         notes: 'Barang 3P Grade B — return ke merchant, merchant handle refurbish.',
       },
       GRADE_C: {
         actionType: 'RETURN_TO_MERCHANT',
-        targetBinType: 'MERCHANT_RETURN',
+        targetBinType: 'OUTBOUND_STAGING',
         requiresMerchantNotification: true,
         notes: 'Barang 3P Grade C — return ke merchant dengan catatan kerusakan.',
       },
