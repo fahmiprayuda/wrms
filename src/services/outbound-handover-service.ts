@@ -68,7 +68,56 @@ async function checkReconciliation(
             outboundReleasedById: outboundUserId,
         },
     });
+
+    await settleShipOutOrderIfComplete(tx, item.id, outboundUserId);
     return { returnItemId: item.id, outcome: successStatus, reason: null as string | null };
+}
+
+/**
+ * Order ship-out baru dianggap SETTLED setelah SEMUA barangnya benar-benar dilepas Outbound
+ * (rekonsiliasi MATCHED/RELEASED), bukan saat keputusan di QC. Order campuran yang masih punya
+ * barang jalur Stock Control (packingStatus NOT_APPLICABLE) diselesaikan oleh jalur SC.
+ */
+async function settleShipOutOrderIfComplete(
+    tx: Prisma.TransactionClient,
+    returnItemId: string,
+    userId: string
+) {
+    const item = await tx.returnItem.findUnique({
+        where: { id: returnItemId },
+        select: { returnOrderId: true },
+    });
+    if (!item) return;
+
+    const order = await tx.returnOrder.findUnique({
+        where: { id: item.returnOrderId },
+        select: {
+            id: true,
+            status: true,
+            returnItems: { select: { packingStatus: true, outboundReconciliationStatus: true } },
+        },
+    });
+    if (!order) return;
+    if (order.status !== 'GRADED' && order.status !== 'DISPOSITION_PENDING') return;
+
+    const allReleased = order.returnItems.every(
+        (i) =>
+            i.packingStatus !== 'NOT_APPLICABLE' &&
+            (i.outboundReconciliationStatus === 'MATCHED' || i.outboundReconciliationStatus === 'RELEASED')
+    );
+    if (!allReleased) return;
+
+    await tx.returnOrder.update({ where: { id: order.id }, data: { status: 'SETTLED' } });
+    await tx.auditLog.create({
+        data: {
+            entityType: 'ReturnOrder',
+            entityId: order.id,
+            action: 'STATUS_CHANGE',
+            previousState: { rmaStatus: order.status },
+            newState: { rmaStatus: 'SETTLED', reason: 'Semua barang ship-out dilepas Outbound' },
+            performedById: userId,
+        },
+    });
 }
 
 export const createOutboundHandoverSchema = z.object({

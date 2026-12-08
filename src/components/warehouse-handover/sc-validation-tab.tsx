@@ -10,8 +10,6 @@ import { getDispositionStrategy } from '@/services/strategies/disposition-strate
 const ACTION_TYPE_OPTIONS = [
     { value: 'RESTOCK', label: 'Restock' },
     { value: 'CLEARANCE_SALE', label: 'Clearance Sale' },
-    { value: 'RETURN_TO_MERCHANT', label: 'Return to Merchant' },
-    { value: 'RETURN_TO_CUSTOMER', label: 'Kirim Balik ke Customer' },
     { value: 'QUARANTINE', label: 'Karantina / Dispute' },
     { value: 'SCRAP', label: 'Scrap' },
 ];
@@ -30,6 +28,11 @@ function computeMatch(declaredWeightKg: number, actualWeightKg: number, expected
     return { weightDelta, tolerance, isMatch };
 }
 
+/** Barang ship-out (packingStatus != NOT_APPLICABLE) diputuskan di QC & lewat Packer, bukan SC. */
+function scRouteItems(items: any[] | undefined | null) {
+    return (items || []).filter((i) => !i.packingStatus || i.packingStatus === 'NOT_APPLICABLE');
+}
+
 function buildEntriesFromManifests(manifests: any[]) {
     const entries: Array<{
         key: string;
@@ -46,7 +49,8 @@ function buildEntriesFromManifests(manifests: any[]) {
 
         for (const sh of mnf.returnShipments || []) {
             if (sh.scValidationStatus !== 'PENDING') continue;
-            const items = sh.returnOrder?.returnItems || [];
+            const items = scRouteItems(sh.returnOrder?.returnItems);
+            if (items.length === 0) continue;
             entries.push({
                 key: `sh-${sh.id}`,
                 orderId: sh.returnOrderId,
@@ -60,7 +64,8 @@ function buildEntriesFromManifests(manifests: any[]) {
 
         for (const ord of mnf.returnOrders || []) {
             if (ord.scValidationStatus !== 'PENDING') continue;
-            const items = ord.returnItems || [];
+            const items = scRouteItems(ord.returnItems);
+            if (items.length === 0) continue;
             entries.push({
                 key: `ord-${ord.id}`,
                 orderId: ord.id,
@@ -414,13 +419,14 @@ export function DiscrepancyTab({
                 </div>
             ) : (
                 discrepancies.map((order: any) => {
-                    const expectedQty = order.returnItems?.length || 0;
+                    const scItems = scRouteItems(order.returnItems);
+                    const expectedQty = scItems.length;
                     const entry = {
                         orderId: order.id,
                         shipmentId: order.shipments?.[0]?.id || null,
                         expectedQty,
                         declaredWeightKg: order.weightKg || 0,
-                        items: order.returnItems || [],
+                        items: scItems,
                     };
                     return (
                         <div key={order.id} className="bg-white rounded-lg border border-rose-200 p-4 space-y-3">
