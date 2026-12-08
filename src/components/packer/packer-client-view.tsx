@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import {
     PackageCheck,
+    ClipboardCheck,
     Truck,
     Boxes,
     Search,
@@ -31,15 +33,28 @@ interface ReturnItemRow {
     dispositionActions?: Array<{ actionType: string }>;
 }
 
+interface IncomingManifest {
+    id: string;
+    manifestNumber: string;
+    receivedByPackerId: string | null;
+    receivedByPackerName: string | null;
+    handedOverBy?: { id: string; name: string } | null;
+    createdAt: string | Date;
+    returnItems: ReturnItemRow[];
+}
+
 interface PackerClientViewProps {
     initialPendingHandover: ReturnItemRow[];
+    initialIncomingManifests: IncomingManifest[];
+    currentUserId: string | null;
+    canConfirmAny: boolean;
     initialReadyToPack: ReturnItemRow[];
     initialPacked: ReturnItemRow[];
     packerStaff: StaffOption[];
     outboundStaff: StaffOption[];
 }
 
-type TabKey = 'pending-handover' | 'ready-to-pack' | 'packed';
+type TabKey = 'pending-handover' | 'incoming' | 'ready-to-pack' | 'packed';
 
 function matchesSearch(item: ReturnItemRow, q: string) {
     if (!q.trim()) return true;
@@ -53,14 +68,21 @@ function matchesSearch(item: ReturnItemRow, q: string) {
 
 export function PackerClientView({
     initialPendingHandover,
+    initialIncomingManifests,
+    currentUserId,
+    canConfirmAny,
     initialReadyToPack,
     initialPacked,
     packerStaff,
     outboundStaff,
 }: PackerClientViewProps) {
+    const router = useRouter();
     const [tab, setTab] = useState<TabKey>('pending-handover');
 
     const [pendingHandover, setPendingHandover] = useState(initialPendingHandover);
+    const [incomingManifests, setIncomingManifests] = useState(initialIncomingManifests);
+    // Per manifest: ID barang yang dicentang "diterima fisik". Default: semua tercentang.
+    const [receivedChecks, setReceivedChecks] = useState<Record<string, Set<string>>>({});
     const [readyToPack, setReadyToPack] = useState(initialReadyToPack);
     const [packed, setPacked] = useState(initialPacked);
 
@@ -70,11 +92,36 @@ export function PackerClientView({
     const [selectedOutboundId, setSelectedOutboundId] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-    const [lastManifestId, setLastManifestId] = useState<string | null>(null);
     const [lastOutboundManifestId, setLastOutboundManifestId] = useState<string | null>(null);
     const [reconciliationResults, setReconciliationResults] = useState<
         Array<{ returnItemId: string; outcome: string; reason?: string | null }>
     >([]);
+
+    // Sinkronkan state lokal dengan data server setelah router.refresh() (props berubah).
+    const [syncedProps, setSyncedProps] = useState({
+        pending: initialPendingHandover,
+        incoming: initialIncomingManifests,
+        ready: initialReadyToPack,
+        packed: initialPacked,
+    });
+    if (
+        syncedProps.pending !== initialPendingHandover ||
+        syncedProps.incoming !== initialIncomingManifests ||
+        syncedProps.ready !== initialReadyToPack ||
+        syncedProps.packed !== initialPacked
+    ) {
+        setSyncedProps({
+            pending: initialPendingHandover,
+            incoming: initialIncomingManifests,
+            ready: initialReadyToPack,
+            packed: initialPacked,
+        });
+        setPendingHandover(initialPendingHandover);
+        setIncomingManifests(initialIncomingManifests);
+        setReadyToPack(initialReadyToPack);
+        setPacked(initialPacked);
+        setReceivedChecks({});
+    }
 
     const currentList = tab === 'pending-handover' ? pendingHandover : tab === 'ready-to-pack' ? readyToPack : packed;
     const filtered = useMemo(
@@ -127,10 +174,13 @@ export function PackerClientView({
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal menyerahkan ke Packer');
 
-            setLastManifestId(json.data.id);
             setPendingHandover((prev) => prev.filter((item) => !selected.has(item.id)));
             setSelected(new Set());
-            setMessage({ type: 'success', text: `${json.message} Klik "Konfirmasi Diterima Packer" untuk melanjutkan.` });
+            setMessage({
+                type: 'success',
+                text: `${json.message} Barang baru masuk Meja Kerja Packing setelah petugas Packer yang ditunjuk memvalidasi penerimaan fisik di tab "Manifest Masuk".`,
+            });
+            router.refresh();
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
@@ -138,21 +188,43 @@ export function PackerClientView({
         }
     }
 
-    async function handleConfirmPackerReceipt() {
-        if (!lastManifestId) return;
+    function getChecked(m: IncomingManifest): Set<string> {
+        return receivedChecks[m.id] ?? new Set(m.returnItems.map((i) => i.id));
+    }
+
+    function toggleReceived(m: IncomingManifest, itemId: string) {
+        const next = new Set(getChecked(m));
+        if (next.has(itemId)) next.delete(itemId);
+        else next.add(itemId);
+        setReceivedChecks((prev) => ({ ...prev, [m.id]: next }));
+    }
+
+    async function handleValidateManifest(m: IncomingManifest) {
+        const checked = getChecked(m);
+        const shortage = m.returnItems.length - checked.size;
+        if (
+            shortage > 0 &&
+            !window.confirm(
+                `${shortage} barang tidak dicentang (tidak diterima fisik). Barang tersebut akan dikembalikan ke antrean serah terima QC. Lanjutkan?`
+            )
+        ) {
+            return;
+        }
+
         setIsSubmitting(true);
         setMessage(null);
         try {
             const res = await fetch('/api/packer/handover', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ manifestId: lastManifestId }),
+                body: JSON.stringify({ manifestId: m.id, receivedItemIds: Array.from(checked) }),
             });
             const json = await res.json();
-            if (!res.ok) throw new Error(json.error || 'Gagal konfirmasi penerimaan');
+            if (!res.ok) throw new Error(json.error || 'Gagal memvalidasi penerimaan');
 
-            setMessage({ type: 'success', text: 'Barang resmi diterima Packer dan siap dikemas (lihat tab Meja Kerja Packing).' });
-            setLastManifestId(null);
+            setMessage({ type: 'success', text: json.message });
+            setIncomingManifests((prev) => prev.filter((x) => x.id !== m.id));
+            router.refresh();
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
@@ -241,6 +313,7 @@ export function PackerClientView({
 
     const tabs: Array<{ key: TabKey; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'pending-handover', label: 'Menunggu Serah Terima', count: pendingHandover.length, icon: PackageCheck },
+        { key: 'incoming', label: 'Manifest Masuk (Validasi Packer)', count: incomingManifests.length, icon: ClipboardCheck },
         { key: 'ready-to-pack', label: 'Meja Kerja Packing', count: readyToPack.length, icon: Boxes },
         { key: 'packed', label: 'Siap ke Outbound', count: packed.length, icon: Truck },
     ];
@@ -251,7 +324,7 @@ export function PackerClientView({
                 <div>
                     <h1 className="text-lg font-bold text-slate-900">Packer & Outbound</h1>
                     <p className="text-xs text-slate-500 mt-0.5">
-                        Disposisi ship-out (Return to Merchant / Customer) → Packer → Outbound
+                        Keputusan ship-out di QC (Return to MP / Customer) → serah terima QC → Packer → Outbound
                     </p>
                 </div>
             </div>
@@ -333,12 +406,60 @@ export function PackerClientView({
                         <Button onClick={handleCreatePackerHandover} disabled={isSubmitting} size="sm">
                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Serahkan ke Packer'}
                         </Button>
-                        {lastManifestId && (
-                            <Button onClick={handleConfirmPackerReceipt} disabled={isSubmitting} variant="outline" size="sm">
-                                Konfirmasi Diterima Packer
-                            </Button>
-                        )}
                     </div>
+                </div>
+            )}
+
+            {tab === 'incoming' && (
+                <div className="space-y-4">
+                    {incomingManifests.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-6 text-center">
+                            Tidak ada manifest yang menunggu validasi Packer.
+                        </p>
+                    ) : (
+                        incomingManifests.map((m) => {
+                            const checked = getChecked(m);
+                            const canConfirm = canConfirmAny || m.receivedByPackerId === currentUserId;
+                            return (
+                                <div key={m.id} className="border border-slate-200 rounded-md overflow-hidden bg-white">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                                        <div className="text-xs">
+                                            <span className="font-mono font-bold text-slate-800">{m.manifestNumber}</span>
+                                            <span className="text-slate-500">
+                                                {' '}· diserahkan oleh {m.handedOverBy?.name || '—'} · penerima:{' '}
+                                                <strong>{m.receivedByPackerName || '—'}</strong>
+                                            </span>
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            disabled={isSubmitting || !canConfirm}
+                                            onClick={() => handleValidateManifest(m)}
+                                        >
+                                            {isSubmitting ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                `Validasi Penerimaan (${checked.size}/${m.returnItems.length})`
+                                            )}
+                                        </Button>
+                                    </div>
+                                    {!canConfirm && (
+                                        <p className="px-3 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">
+                                            Hanya {m.receivedByPackerName || 'petugas Packer yang ditunjuk'} yang dapat memvalidasi manifest ini.
+                                        </p>
+                                    )}
+                                    <ItemTable
+                                        items={m.returnItems}
+                                        selected={checked}
+                                        onToggle={(id) => toggleReceived(m, id)}
+                                    />
+                                    <p className="px-3 py-2 text-[11px] text-slate-500 border-t border-slate-100">
+                                        Centang hanya barang yang fisiknya benar-benar ada di tangan Packer. Yang tidak dicentang
+                                        dikembalikan ke antrean serah terima QC.
+                                    </p>
+                                </div>
+                            );
+                        })
+                    )}
                 </div>
             )}
 

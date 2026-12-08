@@ -31,6 +31,7 @@ import {
   TradeType,
 } from '@/types/domain';
 import { DispositionService } from '@/services/rma-service';
+import { isShipOutDisposition } from '@/constants/rma';
 
 interface BinOption {
   id: string;
@@ -97,8 +98,6 @@ interface DispositionClientViewProps {
 const ACTION_OPTIONS: Array<{ value: DispositionType; label: string; binType: string }> = [
   { value: 'RESTOCK', label: 'Restock ke Rak Utama', binType: 'RESTOCK' },
   { value: 'CLEARANCE_SALE', label: 'Clearance / Bazaar', binType: 'CLEARANCE' },
-  { value: 'RETURN_TO_MERCHANT', label: 'Return to Merchant (RTM)', binType: 'OUTBOUND_STAGING' },
-  { value: 'RETURN_TO_CUSTOMER', label: 'Kirim Balik ke Customer', binType: 'OUTBOUND_STAGING' },
   { value: 'QUARANTINE', label: 'Karantina / Dispute', binType: 'QUARANTINE' },
   { value: 'SCRAP', label: 'Pemusnahan (Scrap)', binType: 'SCRAP' },
 ];
@@ -148,9 +147,12 @@ export function DispositionClientView({
       setSelectedItem(item);
       if (item.currentGrade) {
         const rec = DispositionService.determine(item.ownershipType, item.currentGrade);
-        setActionType(rec.actionType);
-        setDestinationBinId(pickBestBin(rec.targetBinType, bins));
-        setNotes(rec.notes);
+        // Ship-out diputuskan di QC (Action QC), bukan di SC. Kalau strategy menyarankan ship-out
+        // untuk barang yang jalurnya lewat SC, default ke Karantina supaya operator memilih sendiri.
+        const shipOutRec = isShipOutDisposition(rec.actionType);
+        setActionType(shipOutRec ? 'QUARANTINE' : rec.actionType);
+        setDestinationBinId(pickBestBin(shipOutRec ? 'QUARANTINE' : rec.targetBinType, bins));
+        setNotes(shipOutRec ? '' : rec.notes);
       } else {
         setDestinationBinId('');
         setNotes('');

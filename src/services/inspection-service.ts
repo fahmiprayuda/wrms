@@ -3,8 +3,7 @@ import { RmaStatus, InspectionGrade, type ItemOwnership } from '@/types/domain';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import { createInspectionSchema, type CreateInspectionInput } from '@/lib/validators/schemas';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
-import { isShipOutDisposition } from '@/constants/rma';
-import { executeDispositionWithinTx, findAvailableBinByType } from '@/services/disposition-execution-service';
+import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
 
 export interface InspectionSubmissionResult {
   inspectionRecord: {
@@ -81,11 +80,24 @@ export class InspectionService {
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       }
 
-      // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001)
-      const disposition = DispositionService.determine(
+      // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001).
+      // Strategy hanya REKOMENDASI (grade + kepemilikan). Penentu jalur ship-out adalah
+      // Action hasil QC (qcActionCode) yang dipilih inspector.
+      const strategyRecommendation = DispositionService.determine(
         item.ownershipType as ItemOwnership,
         validated.grade as InspectionGrade
       );
+      const shipOutAction = resolveShipOutDispositionFromQcAction(validated.qcActionCode);
+      let disposition: DispositionResult = strategyRecommendation;
+
+      // Barang yang sudah masuk manifest serah terima QC -> Packer tidak boleh di-QC ulang,
+      // supaya data keputusan tidak berubah saat fisiknya sudah/sedang berpindah tangan.
+      if (item.packingStatus !== 'NOT_APPLICABLE' && item.packerHandoverManifestId) {
+        throw new Error(
+          `Barang "${item.sku}" sudah masuk manifest serah terima ke Packer ` +
+          `(status packing "${item.packingStatus}"). Hasil QC tidak bisa diubah lagi.`
+        );
+      }
 
       // 4. Buat record inspeksi baru (terkait dengan shipmentId & snapshot kategori/action)
       const inspectionRecord = await tx.inspectionRecord.create({
@@ -132,31 +144,70 @@ export class InspectionService {
         },
       });
 
-      // 6b. Auto-execute disposisi untuk ship-out (ADR-013/014/015, Issue #23)
+      // 6b. Keputusan SHIP-OUT diambil di QC (Return to MP / Return to Customer).
+      // Di titik ini kita HANYA mencatat keputusan & menandai barang menunggu serah terima
+      // QC -> Packer (PENDING_PACKING). Barang TIDAK dianggap sudah ada di Packer sampai ada
+      // manifest serah terima DAN Packer memvalidasi penerimaan fisiknya. Alokasi bin staging
+      // outbound juga baru terjadi saat Packer menerima fisik (lihat PackerService).
       let autoExecutedToPacker = false;
 
-      if (isShipOutDisposition(disposition.actionType) && item.packingStatus === 'NOT_APPLICABLE') {
-        const availableBin = await findAvailableBinByType(tx, 'OUTBOUND_STAGING');
+      if (shipOutAction) {
+        const lastAction = await tx.dispositionAction.findFirst({
+          where: { returnItemId: item.id },
+          orderBy: { executedAt: 'desc' },
+        });
 
-        if (!availableBin) {
-          throw new Error(
-            `Semua bin staging outbound (OUTBOUND_STAGING) penuh. Hubungi admin gudang untuk menambah kapasitas sebelum melanjutkan QC barang ini.`
-          );
+        if (item.packingStatus === 'NOT_APPLICABLE' || lastAction?.actionType !== shipOutAction) {
+          await tx.dispositionAction.create({
+            data: {
+              returnItemId: item.id,
+              actionType: shipOutAction,
+              performedById: inspectorId,
+              destinationBinId: null,
+              merchantDispatchTrackingNumber: null,
+              notes:
+                `Keputusan QC (${validated.qcActionLabel || validated.qcActionCode}): ship-out. ` +
+                'Menunggu serah terima fisik QC → Packer.',
+            },
+          });
         }
 
-        await executeDispositionWithinTx(
-          tx,
-          {
-            returnItemId: item.id,
-            actionType: disposition.actionType,
-            destinationBinId: availableBin.id,
-            merchantDispatchTrackingNumber: null,
-            notes: 'Auto-dieksekusi otomatis saat QC selesai (ship-out — ADR-013, Issue #23).',
-          },
-          inspectorId
-        );
+        if (item.packingStatus === 'NOT_APPLICABLE') {
+          await tx.returnItem.update({
+            where: { id: item.id },
+            data: { packingStatus: 'PENDING_PACKING' },
+          });
+        }
 
+        disposition = {
+          actionType: shipOutAction,
+          targetBinType: 'OUTBOUND_STAGING',
+          requiresMerchantNotification: item.ownershipType !== 'FIRST_PARTY',
+          notes:
+            `Keputusan QC: ${validated.qcActionLabel || validated.qcActionCode}. ` +
+            'Masuk antrean serah terima QC → Packer (tidak melalui Stock Control).',
+        };
         autoExecutedToPacker = true;
+      } else if (item.packingStatus !== 'NOT_APPLICABLE') {
+        // Keputusan berubah dari ship-out ke non-ship-out SEBELUM diserahkan ke Packer
+        // (guard di atas sudah memblok kalau sudah masuk manifest). Kembalikan ke jalur SC.
+        await tx.returnItem.update({
+          where: { id: item.id },
+          data: { packingStatus: 'NOT_APPLICABLE' },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'ReturnItem',
+            entityId: item.id,
+            action: 'SHIP_OUT_DECISION_REVOKED',
+            previousState: { packingStatus: item.packingStatus },
+            newState: {
+              packingStatus: 'NOT_APPLICABLE',
+              qcActionCode: validated.qcActionCode || null,
+            },
+            performedById: inspectorId,
+          },
+        });
       }
 
       // 7. Catat Audit Log (Immutable Audit Trail)
@@ -175,7 +226,8 @@ export class InspectionService {
             qcCategoryLabel: validated.qcCategoryLabel || null,
             qcActionCode: validated.qcActionCode || null,
             qcActionLabel: validated.qcActionLabel || null,
-            rmaStatus: RmaStatus.GRADED,
+            rmaStatus: nextOrderStatus,
+            shipOut: autoExecutedToPacker,
             dispositionRecommendation: {
               actionType: disposition.actionType,
               targetBinType: disposition.targetBinType,

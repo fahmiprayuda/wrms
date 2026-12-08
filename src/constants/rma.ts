@@ -35,6 +35,35 @@ export function isShipOutDisposition(actionType: string): boolean {
 }
 
 /**
+ * Action hasil QC yang berarti SHIP-OUT (barang keluar gudang, jalur QC -> Packer -> Outbound).
+ * Keputusan ini diambil di QC, BUKAN di Stock Control. Action QC lain (Kembali ke Gudang,
+ * Service Center, Claim Logistik, Destroy, dst.) tetap lewat jalur QC -> SC.
+ *
+ * Kunci = `qcActionCode` (QcConfigOption.code, optionType ACTION).
+ */
+export const SHIP_OUT_QC_ACTION_TO_DISPOSITION = {
+  RETURN_TO_MP: 'RETURN_TO_MERCHANT',
+  RETURN_TO_CUSTOMER: 'RETURN_TO_CUSTOMER',
+} as const;
+
+export type ShipOutDispositionType =
+  (typeof SHIP_OUT_QC_ACTION_TO_DISPOSITION)[keyof typeof SHIP_OUT_QC_ACTION_TO_DISPOSITION];
+
+/**
+ * Terjemahkan Action QC menjadi DispositionType ship-out.
+ * Return null kalau Action tersebut BUKAN ship-out (berarti lanjut ke jalur SC).
+ */
+export function resolveShipOutDispositionFromQcAction(
+  qcActionCode: string | null | undefined
+): ShipOutDispositionType | null {
+  if (!qcActionCode) return null;
+  const key = qcActionCode.trim().toUpperCase();
+  return (
+    (SHIP_OUT_QC_ACTION_TO_DISPOSITION as Record<string, ShipOutDispositionType>)[key] ?? null
+  );
+}
+
+/**
  * Package Code Generator (hasil packing)
  * Format: PKG-XXXXXXXX (8 digit random alfanumerik, uppercase)
  */

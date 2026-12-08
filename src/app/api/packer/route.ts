@@ -18,6 +18,10 @@ export async function GET(req: NextRequest) {
                 const data = await PackerService.getPendingPackingQueue();
                 return NextResponse.json({ data });
             }
+            case 'incoming-manifests': {
+                const data = await PackerService.getIncomingPackerManifests();
+                return NextResponse.json({ data });
+            }
             case 'ready-to-pack': {
                 const data = await PackerService.getReadyToPackQueue();
                 return NextResponse.json({ data });
@@ -28,7 +32,7 @@ export async function GET(req: NextRequest) {
             }
             default:
                 return NextResponse.json(
-                    { error: 'Parameter queue wajib diisi (pending-handover | ready-to-pack | packed).' },
+                    { error: 'Parameter queue wajib diisi (pending-handover | incoming-manifests | ready-to-pack | packed).' },
                     { status: 400 }
                 );
         }

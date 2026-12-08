@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import type { Prisma, BinType } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
@@ -40,6 +40,22 @@ export async function executeDispositionWithinTx(
     );
   }
 
+  // Disposisi ship-out (Return to Merchant / Customer) diputuskan di QC lewat Action hasil QC,
+  // lalu diproses lewat jalur QC -> Packer. Stock Control TIDAK mengeksekusi disposisi ship-out.
+  if (isShipOutDisposition(validated.actionType)) {
+    throw new Error(
+      `Disposisi "${validated.actionType}" adalah ship-out dan diputuskan di QC (Action hasil QC), ` +
+      `bukan di Stock Control. Barang diproses lewat jalur QC → Packer.`
+    );
+  }
+
+  if (item.packingStatus !== 'NOT_APPLICABLE') {
+    throw new Error(
+      `Barang "${item.sku}" sudah diputuskan ship-out di QC (status packing "${item.packingStatus}"). ` +
+      `Tidak bisa diproses lewat Stock Control.`
+    );
+  }
+
   const order = item.returnOrder;
 
   // 2. Validasi transisi State Machine: GRADED -> DISPOSITION_PENDING -> SETTLED
@@ -65,14 +81,6 @@ export async function executeDispositionWithinTx(
     throw new Error(
       `Kapasitas bin "${destBin.code}" penuh (${destBin.currentOccupancy}/${destBin.capacity}). ` +
       `Tidak cukup untuk menampung ${item.quantity} unit.`
-    );
-  }
-
-  // 3b. Validasi: disposisi ship-out WAJIB ke bin OUTBOUND_STAGING
-  const shipOut = isShipOutDisposition(validated.actionType);
-  if (shipOut && destBin.binType !== 'OUTBOUND_STAGING') {
-    throw new Error(
-      `Disposisi "${validated.actionType}" wajib dialokasikan ke bin bertipe OUTBOUND_STAGING, bukan "${destBin.binType}".`
     );
   }
 
@@ -118,7 +126,6 @@ export async function executeDispositionWithinTx(
     where: { id: item.id },
     data: {
       currentBinId: destBin.id,
-      packingStatus: shipOut ? 'PENDING_PACKING' : undefined,
     },
   });
 
@@ -147,7 +154,6 @@ export async function executeDispositionWithinTx(
         binId: destBin.id,
         binCode: destBin.code,
         merchantDispatchTrackingNumber: validated.merchantDispatchTrackingNumber || null,
-        packingStatus: shipOut ? 'PENDING_PACKING' : null,
       },
       performedById,
     },
@@ -162,18 +168,54 @@ export async function executeDispositionWithinTx(
 }
 
 /**
- * Cari 1 bin yang masih available (currentOccupancy < capacity) untuk binType tertentu.
- * Dipakai untuk auto-pick bin OUTBOUND_STAGING saat QC selesai (Issue #23, ADR-014).
+ * Reservasi kapasitas 1 bin bertipe `binType` untuk `quantity` unit secara ATOMIK.
  *
- * Prisma tidak bisa compare 2 kolom (currentOccupancy < capacity) langsung di `where`,
- * jadi dipakai pola fetch-then-filter-in-JS (konsisten dengan gaya service lain di project ini).
+ * Cek kapasitas dilakukan di dalam klausa WHERE pada UPDATE (bukan baca-lalu-tulis di JS),
+ * jadi dua request bersamaan tidak bisa sama-sama lolos dan melebihi kapasitas.
+ * Return bin yang berhasil direservasi, atau null kalau tidak ada bin yang cukup.
  */
-export async function findAvailableBinByType(tx: Prisma.TransactionClient, binType: BinType) {
-  const bins = await tx.inventoryBin.findMany({
-    where: { binType },
+export async function reserveBinCapacityWithinTx(
+  tx: Prisma.TransactionClient,
+  binType: string,
+  quantity: number
+) {
+  const candidates = await tx.inventoryBin.findMany({
+    where: { binType: binType as never },
     orderBy: { code: 'asc' },
   });
-  return bins.find((b) => b.currentOccupancy < b.capacity) || null;
+
+  for (const bin of candidates) {
+    if (bin.currentOccupancy + quantity > bin.capacity) continue;
+
+    const reserved = await tx.inventoryBin.updateMany({
+      where: { id: bin.id, currentOccupancy: { lte: bin.capacity - quantity } },
+      data: { currentOccupancy: { increment: quantity } },
+    });
+    if (reserved.count === 1) return bin;
+  }
+
+  return null;
+}
+
+/**
+ * Lepaskan `quantity` unit dari occupancy sebuah bin (barang keluar dari bin).
+ * Tidak pernah membuat occupancy negatif.
+ */
+export async function releaseBinCapacityWithinTx(
+  tx: Prisma.TransactionClient,
+  binId: string,
+  quantity: number
+) {
+  const released = await tx.inventoryBin.updateMany({
+    where: { id: binId, currentOccupancy: { gte: quantity } },
+    data: { currentOccupancy: { decrement: quantity } },
+  });
+  if (released.count === 0) {
+    await tx.inventoryBin.updateMany({
+      where: { id: binId },
+      data: { currentOccupancy: 0 },
+    });
+  }
 }
 
 export class DispositionExecutionService {

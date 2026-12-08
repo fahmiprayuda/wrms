@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
-import { PackerService } from '@/services/packer-service';
+import { PackerService, confirmPackerReceiptSchema } from '@/services/packer-service';
 
 export async function GET() {
     const session = await auth();
@@ -59,16 +59,24 @@ export async function PATCH(req: NextRequest) {
 
     try {
         const body = await req.json();
-        if (!body.manifestId) {
-            return NextResponse.json({ error: 'manifestId wajib diisi.' }, { status: 400 });
+        const parsed = confirmPackerReceiptSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json(
+                { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+                { status: 400 }
+            );
         }
 
-        const result = await PackerService.confirmPackerReceipt(body.manifestId, userId);
-
-        return NextResponse.json({
-            message: 'Penerimaan barang oleh Packer berhasil dikonfirmasi.',
-            data: result,
+        const result = await PackerService.confirmPackerReceipt(parsed.data, userId, {
+            allowAnyReceiver: session?.user?.role === 'SUPER_ADMIN',
         });
+
+        const message =
+            result.shortageCount > 0
+                ? `Validasi selesai: ${result.receivedCount} barang diterima, ${result.shortageCount} barang tidak diterima dan dikembalikan ke antrean serah terima QC.`
+                : `Penerimaan ${result.receivedCount} barang oleh Packer berhasil divalidasi.`;
+
+        return NextResponse.json({ message, data: result });
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : 'Gagal mengkonfirmasi penerimaan Packer.';
         console.error('Error in /api/packer/handover PATCH:', error);

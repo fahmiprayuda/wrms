@@ -1,9 +1,58 @@
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
 import { createDispositionSchema } from '@/lib/validators/schemas';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
 import { WEIGHT_DISCREPANCY_ABSOLUTE_KG, WEIGHT_DISCREPANCY_PERCENT } from '@/constants/rma';
+
+/**
+ * Barang ship-out (packingStatus != NOT_APPLICABLE) diputuskan di QC dan jalurnya QC -> Packer.
+ * Barang tersebut TIDAK ikut serah terima QC -> SC, tidak dihitung di validasi SC, dan tidak
+ * menerima disposisi di SC. Helper ini mengambil hanya barang yang memang jalurnya lewat SC.
+ */
+async function getScRouteItems(
+  tx: Prisma.TransactionClient,
+  orderId: string
+) {
+  return await tx.returnItem.findMany({
+    where: { returnOrderId: orderId, packingStatus: 'NOT_APPLICABLE' },
+    select: { id: true },
+  });
+}
+
+/**
+ * Pastikan semua barang di `inputItems` milik order tsb dan memang jalurnya lewat SC
+ * (bukan ship-out). Kalau `requireAll`, semua barang jalur-SC order itu juga wajib ada.
+ */
+function assertScItemsValid(
+  rmaNumber: string,
+  scItems: Array<{ id: string }>,
+  inputItems: Array<{ returnItemId: string }>,
+  requireAll: boolean
+) {
+  const allowed = new Set(scItems.map((i) => i.id));
+  const seen = new Set<string>();
+
+  for (const it of inputItems) {
+    if (!allowed.has(it.returnItemId)) {
+      throw new Error(
+        `Barang (${it.returnItemId}) bukan bagian dari RMA ${rmaNumber} atau sudah diputuskan ship-out di QC. ` +
+        'Barang ship-out diproses lewat jalur QC → Packer, bukan Stock Control.'
+      );
+    }
+    if (seen.has(it.returnItemId)) {
+      throw new Error(`Barang (${it.returnItemId}) terduplikasi pada RMA ${rmaNumber}.`);
+    }
+    seen.add(it.returnItemId);
+  }
+
+  if (requireAll && seen.size !== allowed.size) {
+    throw new Error(
+      `RMA ${rmaNumber}: ${allowed.size - seen.size} barang jalur Stock Control belum diberi keputusan disposisi.`
+    );
+  }
+}
 
 export const scHandoverItemSchema = z.object({
   shipmentId: z.string().optional().nullable(),
@@ -69,9 +118,9 @@ export class WarehouseHandoverService {
         status: {
           in: [RmaStatus.GRADED, RmaStatus.DISPOSITION_PENDING, RmaStatus.SETTLED],
         },
-        // Issue #23 (ADR-015): exclude order yang SEMUA item-nya sudah ship-out
-        // (packingStatus != NOT_APPLICABLE, berarti sudah auto-dieksekusi ke Packer).
-        // Known limitation: order campuran (sebagian ship-out, sebagian storage) tetap muncul.
+        // Order yang SEMUA item-nya ship-out (packingStatus != NOT_APPLICABLE, diputuskan di QC)
+        // jalurnya QC -> Packer, jadi tidak muncul di sini. Order campuran tetap muncul, tetapi
+        // hanya barang jalur-SC yang dihitung/divalidasi (lihat getScRouteItems).
         returnItems: { some: { packingStatus: 'NOT_APPLICABLE' } },
         OR: [
           {
@@ -229,6 +278,11 @@ export class WarehouseHandoverService {
               `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah pernah diserahkan ke Stock Control.`
             );
           }
+          if ((await getScRouteItems(tx, sh.returnOrderId)).length === 0) {
+            throw new Error(
+              `Semua barang RMA ${sh.returnOrder.rmaNumber} adalah ship-out. Jalurnya QC → Packer, bukan Stock Control.`
+            );
+          }
 
           await tx.returnShipment.update({
             where: { id: sh.id },
@@ -278,6 +332,11 @@ export class WarehouseHandoverService {
           if (ord.warehouseHandoverAt && unhandedShipmentCount === 0) {
             throw new Error(
               `RMA ${ord.rmaNumber} sudah pernah diserahkan ke Stock Control.`
+            );
+          }
+          if ((await getScRouteItems(tx, ord.id)).length === 0) {
+            throw new Error(
+              `Semua barang RMA ${ord.rmaNumber} adalah ship-out. Jalurnya QC → Packer, bukan Stock Control.`
             );
           }
 
@@ -382,7 +441,9 @@ export class WarehouseHandoverService {
           );
         }
 
-        const expectedQty = await tx.returnItem.count({ where: { returnOrderId: entry.orderId } });
+        // Hanya barang jalur-SC (bukan ship-out) yang dihitung & divalidasi di SC.
+        const scItems = await getScRouteItems(tx, entry.orderId);
+        const expectedQty = scItems.length;
         const weightDelta = Math.abs(entry.actualWeightKg - declaredWeightKg);
         const tolerance = Math.max(
           WEIGHT_DISCREPANCY_ABSOLUTE_KG,
@@ -406,6 +467,7 @@ export class WarehouseHandoverService {
           }
           await tx.returnOrder.update({ where: { id: order.id }, data: matchedData });
 
+          assertScItemsValid(order.rmaNumber, scItems, entry.items, true);
           for (const itemInput of entry.items) {
             const validatedItem = createDispositionSchema.parse(itemInput);
             await executeDispositionWithinTx(tx, validatedItem, scUserId);
@@ -501,7 +563,8 @@ export class WarehouseHandoverService {
         throw new Error(`Data berat deklarasi QC untuk RMA ${order.rmaNumber} tidak ditemukan.`);
       }
 
-      const expectedQty = await tx.returnItem.count({ where: { returnOrderId: validated.orderId } });
+      const scItems = await getScRouteItems(tx, validated.orderId);
+      const expectedQty = scItems.length;
       const weightDelta = Math.abs(validated.actualWeightKg - declaredWeightKg);
       const tolerance = Math.max(
         WEIGHT_DISCREPANCY_ABSOLUTE_KG,
@@ -533,6 +596,7 @@ export class WarehouseHandoverService {
       }
       await tx.returnOrder.update({ where: { id: order.id }, data: resolvedData });
 
+      assertScItemsValid(order.rmaNumber, scItems, validated.items, true);
       for (const itemInput of validated.items) {
         const validatedItem = createDispositionSchema.parse(itemInput);
         await executeDispositionWithinTx(tx, validatedItem, scUserId);

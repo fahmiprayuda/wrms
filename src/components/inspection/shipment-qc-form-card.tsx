@@ -1,5 +1,6 @@
 'use client';
 
+import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -822,11 +823,18 @@ export function ShipmentQcFormCard({
             </span>
             {submitSuccess?.autoExecutedToPacker && (
               <span className="text-[11px] text-blue-700 block mt-1">
-                📦 Barang otomatis diteruskan ke antrean Packer (Return to Merchant/Customer) — tidak perlu
-                serah terima ke SC.
+                📦 Keputusan ship-out tersimpan. Barang masuk antrean serah terima QC → Packer; baru dianggap
+                diterima Packer setelah serah terima fisik divalidasi di halaman Packer. Tidak lewat Stock Control.
               </span>
             )}
           </div>
+        </div>
+      )}
+
+      {resolveShipOutDispositionFromQcAction(selectedActionCode) && (
+        <div className="p-2.5 rounded bg-blue-50 border border-blue-200 text-[11px] text-blue-800">
+          Action ini <strong>ship-out</strong>: setelah disimpan, barang masuk antrean serah terima{' '}
+          <strong>QC → Packer</strong> (tidak lewat Stock Control). Fisik harus diserahkan lewat manifest Packer.
         </div>
       )}
 

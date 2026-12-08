@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { createPackerHandoverSchema, recordPackingSchema } from '@/services/packer-service';
+import {
+    createPackerHandoverSchema,
+    recordPackingSchema,
+    confirmPackerReceiptSchema,
+} from '@/services/packer-service';
 
 describe('Packer Service Module Unit Tests', () => {
     describe('createPackerHandoverSchema (Zod Validation)', () => {
@@ -45,6 +49,27 @@ describe('Packer Service Module Unit Tests', () => {
         it('harus menolak jika returnItemIds kosong', () => {
             const res = recordPackingSchema.safeParse({ returnItemIds: [] });
             expect(res.success).toBe(false);
+        });
+    });
+    describe('confirmPackerReceiptSchema (Zod Validation)', () => {
+        it('menerima manifestId + daftar barang yang diterima fisik', () => {
+            const r = confirmPackerReceiptSchema.safeParse({ manifestId: 'm1', receivedItemIds: ['a', 'b'] });
+            expect(r.success).toBe(true);
+        });
+
+        it('menerima receivedItemIds kosong (semua barang shortage)', () => {
+            const r = confirmPackerReceiptSchema.safeParse({ manifestId: 'm1', receivedItemIds: [] });
+            expect(r.success).toBe(true);
+        });
+
+        it('menolak payload lama tanpa receivedItemIds (konfirmasi buta tanpa cek fisik)', () => {
+            const r = confirmPackerReceiptSchema.safeParse({ manifestId: 'm1' });
+            expect(r.success).toBe(false);
+        });
+
+        it('menolak manifestId kosong', () => {
+            const r = confirmPackerReceiptSchema.safeParse({ manifestId: '', receivedItemIds: [] });
+            expect(r.success).toBe(false);
         });
     });
 });
