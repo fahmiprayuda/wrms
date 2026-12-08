@@ -1,6 +1,75 @@
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { generateHandoverManifestNumber } from '@/constants/rma';
+
+/**
+ * Cek reconciliation 1 ReturnItem terhadap jadwal RL (OutboundSchedule), dan
+ * tulis hasilnya (MATCHED/RELEASED atau HOLD_UNSCHEDULED/HOLD_MISMATCH) ke DB.
+ * Diekstrak jadi function bersama (Issue #22 ADR-010) supaya dipakai ulang oleh
+ * confirmOutboundReceipt (pertama kali) dan resolveOutboundHold (setelah RL susul jadwal).
+ *
+ * `released` menandakan apakah ini pelepasan pertama kali (confirmOutboundReceipt)
+ * atau resolusi dari HOLD (resolveOutboundHold) — keduanya pakai status MATCHED/RELEASED
+ * yang sama sesuai ADR-011, hanya actor & titik panggilnya beda.
+ */
+async function checkReconciliation(
+    tx: Prisma.TransactionClient,
+    item: { id: string; sku: string },
+    outboundUserId: string,
+    successStatus: 'MATCHED' | 'RELEASED',
+    manifestNumberForContext?: string
+) {
+    const now = new Date();
+
+    const schedule = await tx.outboundSchedule.findUnique({
+        where: { returnItemId: item.id },
+    });
+
+    const lastAction = await tx.dispositionAction.findFirst({
+        where: { returnItemId: item.id },
+        orderBy: { performedAt: 'desc' },
+    });
+    const expectedDestType = lastAction?.actionType === 'RETURN_TO_CUSTOMER' ? 'CUSTOMER' : 'MERCHANT';
+
+    if (!schedule) {
+        const reason = `Barang fisik diterima Outbound tapi TIDAK ADA jadwal dari RL${manifestNumberForContext ? ` (manifest ${manifestNumberForContext})` : ''
+            }.`;
+        await tx.returnItem.update({
+            where: { id: item.id },
+            data: {
+                outboundReconciliationStatus: 'HOLD_UNSCHEDULED',
+                outboundHoldReason: reason,
+                outboundHoldAt: now,
+            },
+        });
+        return { returnItemId: item.id, outcome: 'HOLD_UNSCHEDULED' as const, reason };
+    }
+
+    if (schedule.destinationType !== expectedDestType) {
+        const reason = `Jadwal RL: ${schedule.destinationType} (${schedule.destinationName}), tapi disposisi sistem: ${expectedDestType}.`;
+        await tx.returnItem.update({
+            where: { id: item.id },
+            data: {
+                outboundReconciliationStatus: 'HOLD_MISMATCH',
+                outboundHoldReason: reason,
+                outboundHoldAt: now,
+            },
+        });
+        return { returnItemId: item.id, outcome: 'HOLD_MISMATCH' as const, reason };
+    }
+
+    await tx.returnItem.update({
+        where: { id: item.id },
+        data: {
+            outboundReconciliationStatus: successStatus,
+            outboundHoldReason: null,
+            outboundReleasedAt: now,
+            outboundReleasedById: outboundUserId,
+        },
+    });
+    return { returnItemId: item.id, outcome: successStatus, reason: null as string | null };
+}
 
 export const createOutboundHandoverSchema = z.object({
     receivedByOutboundId: z.string().min(1, 'Petugas Outbound wajib dipilih.'),
@@ -90,6 +159,7 @@ export class OutboundHandoverService {
                     outboundHandoverManifestId: manifest.id,
                     outboundHandoverAt: now,
                     packingStatus: 'HANDED_TO_OUTBOUND',
+                    outboundReconciliationStatus: 'PENDING_SCHEDULE_CHECK',
                 },
             });
 
@@ -111,25 +181,95 @@ export class OutboundHandoverService {
     }
 
     /**
-     * Konfirmasi fisik diterima tim Outbound. TIDAK ADA logic cross-check RL/HOLD
-     * di method ini — itu scope fitur terpisah, jangan diantisipasi di sini.
+     * Konfirmasi fisik diterima tim Outbound SEKALIGUS reconciliation penuh terhadap
+     * jadwal RL (Issue #22, ADR-010). Item tanpa jadwal -> HOLD_UNSCHEDULED. Item dengan
+     * jadwal tapi destinationType tidak cocok disposisi -> HOLD_MISMATCH. Item yang cocok -> MATCHED.
      */
     static async confirmOutboundReceipt(manifestId: string, outboundUserId: string) {
         const now = new Date();
 
-        const manifest = await prisma.outboundHandoverManifest.findUnique({
-            where: { id: manifestId },
+        return await prisma.$transaction(async (tx) => {
+            const manifest = await tx.outboundHandoverManifest.findUnique({
+                where: { id: manifestId },
+                include: { returnItems: true },
+            });
+            if (!manifest) throw new Error('Manifest Outbound tidak ditemukan.');
+
+            await tx.outboundHandoverManifest.update({
+                where: { id: manifest.id },
+                data: { outboundConfirmedAt: now },
+            });
+
+            const results = [];
+            for (const item of manifest.returnItems) {
+                const result = await checkReconciliation(tx, item, outboundUserId, 'MATCHED', manifest.manifestNumber);
+                results.push(result);
+            }
+
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'OutboundHandoverManifest',
+                    entityId: manifest.id,
+                    action: 'OUTBOUND_RECONCILIATION_COMPLETED',
+                    newState: { results },
+                    performedById: outboundUserId,
+                },
+            });
+
+            return { manifestId: manifest.id, confirmedAt: now.toISOString(), results };
         });
+    }
 
-        if (!manifest) {
-            throw new Error('Manifest Outbound tidak ditemukan.');
-        }
+    /**
+     * Resolusi item yang tadinya HOLD_UNSCHEDULED/HOLD_MISMATCH (misal setelah RL
+     * menyusulkan jadwal yang kelupaan). Kalau sekarang cocok -> RELEASED.
+     * Kalau MASIH tidak cocok -> throw Error, TETAP HOLD.
+     */
+    static async resolveOutboundHold(returnItemId: string, outboundUserId: string) {
+        return await prisma.$transaction(async (tx) => {
+            const item = await tx.returnItem.findUnique({ where: { id: returnItemId } });
+            if (!item) {
+                throw new Error(`Barang retur dengan ID "${returnItemId}" tidak ditemukan.`);
+            }
 
-        await prisma.outboundHandoverManifest.update({
-            where: { id: manifest.id },
-            data: { outboundConfirmedAt: now },
+            if (!['HOLD_UNSCHEDULED', 'HOLD_MISMATCH'].includes(item.outboundReconciliationStatus)) {
+                throw new Error(
+                    `Barang "${item.sku}" berstatus "${item.outboundReconciliationStatus}", bukan HOLD. Tidak ada yang perlu diresolusi.`
+                );
+            }
+
+            const result = await checkReconciliation(tx, item, outboundUserId, 'RELEASED');
+
+            if (result.outcome !== 'RELEASED') {
+                throw new Error(
+                    `Barang "${item.sku}" masih "${result.outcome}" — data jadwal RL masih belum sesuai. Tidak bisa dirilis.`
+                );
+            }
+
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'ReturnItem',
+                    entityId: item.id,
+                    action: 'OUTBOUND_HOLD_RESOLVED',
+                    newState: { outcome: result.outcome },
+                    performedById: outboundUserId,
+                },
+            });
+
+            return result;
         });
+    }
 
-        return { manifestId: manifest.id, confirmedAt: now.toISOString() };
+    /**
+     * Ambil semua barang yang sedang di-HOLD (HOLD_UNSCHEDULED / HOLD_MISMATCH)
+     */
+    static async getOutboundHolds() {
+        return await prisma.returnItem.findMany({
+            where: { outboundReconciliationStatus: { in: ['HOLD_UNSCHEDULED', 'HOLD_MISMATCH'] } },
+            orderBy: { outboundHoldAt: 'asc' },
+            include: {
+                returnOrder: { select: { id: true, rmaNumber: true, trackingNumber: true } },
+            },
+        });
     }
 }
