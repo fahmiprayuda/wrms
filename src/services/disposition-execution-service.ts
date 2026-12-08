@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, BinType } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
@@ -168,7 +168,7 @@ export async function executeDispositionWithinTx(
  * Prisma tidak bisa compare 2 kolom (currentOccupancy < capacity) langsung di `where`,
  * jadi dipakai pola fetch-then-filter-in-JS (konsisten dengan gaya service lain di project ini).
  */
-export async function findAvailableBinByType(tx: Prisma.TransactionClient, binType: string) {
+export async function findAvailableBinByType(tx: Prisma.TransactionClient, binType: BinType) {
   const bins = await tx.inventoryBin.findMany({
     where: { binType },
     orderBy: { code: 'asc' },

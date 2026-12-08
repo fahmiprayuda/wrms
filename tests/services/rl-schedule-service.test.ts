@@ -97,7 +97,7 @@ describe('Outbound Reconciliation Decision Logic (ADR-010/011/012)', () => {
     });
 
     it('RETURN_TO_MERCHANT disposition harus expect destinationType MERCHANT', () => {
-        const actionType = 'RETURN_TO_MERCHANT';
+        const actionType: string = 'RETURN_TO_MERCHANT';
         const expectedDestType = actionType === 'RETURN_TO_CUSTOMER' ? 'CUSTOMER' : 'MERCHANT';
         expect(expectedDestType).toBe('MERCHANT');
     });

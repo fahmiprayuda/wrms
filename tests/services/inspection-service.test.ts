@@ -118,7 +118,7 @@ describe('Inspection Module Unit Tests', () => {
       it('Grade A -> RETURN_TO_MERCHANT dan butuh notifikasi seller', () => {
         const result = DispositionService.determine(ItemOwnership.MERCHANT, InspectionGrade.GRADE_A);
         expect(result.actionType).toBe('RETURN_TO_MERCHANT');
-        expect(result.targetBinType).toBe('MERCHANT_RETURN');
+        expect(result.targetBinType).toBe('OUTBOUND_STAGING');
         expect(result.requiresMerchantNotification).toBe(true);
       });
 

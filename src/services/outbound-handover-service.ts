@@ -28,7 +28,7 @@ async function checkReconciliation(
 
     const lastAction = await tx.dispositionAction.findFirst({
         where: { returnItemId: item.id },
-        orderBy: { performedAt: 'desc' },
+        orderBy: { executedAt: 'desc' },
     });
     const expectedDestType = lastAction?.actionType === 'RETURN_TO_CUSTOMER' ? 'CUSTOMER' : 'MERCHANT';
 
