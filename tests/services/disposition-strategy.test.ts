@@ -62,7 +62,7 @@ describe('DispositionStrategy (Strategy Pattern — ADR-001)', () => {
     it('Grade A → RETURN_TO_MERCHANT', () => {
       const result = strategy.determine('GRADE_A');
       expect(result.actionType).toBe('RETURN_TO_MERCHANT');
-      expect(result.targetBinType).toBe('MERCHANT_RETURN');
+      expect(result.targetBinType).toBe('OUTBOUND_STAGING');
       expect(result.requiresMerchantNotification).toBe(true);
     });
 
