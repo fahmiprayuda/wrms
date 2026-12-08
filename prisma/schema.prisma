@@ -88,6 +88,22 @@ enum ScValidationStatus {
   RESOLVED
 }
 
+enum OutboundDestinationType {
+  MERCHANT
+  CUSTOMER
+  SUPPLIER
+  SERVICE_CENTER
+}
+
+enum OutboundReconciliationStatus {
+  NOT_APPLICABLE
+  PENDING_SCHEDULE_CHECK
+  MATCHED
+  HOLD_UNSCHEDULED
+  HOLD_MISMATCH
+  RELEASED
+}
+
 enum ShipmentType {
   MAIN /// Kedatangan paket utama (pertama kali)
   SUPPLEMENTARY /// Kedatangan susulan (kelengkapan / koli tertinggal di hub)
@@ -143,6 +159,9 @@ model User {
   scOrderDiscrepanciesResolved    ReturnOrder[]    @relation("OrderScResolvedByUser")
   scShipmentValidationsPerformed  ReturnShipment[] @relation("ShipmentScValidatedByUser")
   scShipmentDiscrepanciesResolved ReturnShipment[] @relation("ShipmentScResolvedByUser")
+
+  outboundSchedulesCreated OutboundSchedule[] @relation("OutboundScheduleCreatedByUser")
+  itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
 
   @@map("users")
 }
@@ -372,6 +391,13 @@ model ReturnItem {
   outboundHandoverManifestId String?
   outboundHandoverAt         DateTime?
 
+  // RL Scheduling & Outbound Reconciliation (Issue #22, ADR-009/010/011)
+  outboundReconciliationStatus OutboundReconciliationStatus @default(NOT_APPLICABLE)
+  outboundHoldReason           String?
+  outboundHoldAt               DateTime?
+  outboundReleasedAt           DateTime?
+  outboundReleasedById         String?
+
   // Relations
   returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
   currentBin         InventoryBin?       @relation(fields: [currentBinId], references: [id], onDelete: SetNull)
@@ -382,6 +408,8 @@ model ReturnItem {
   packerReceivedBy         User?                     @relation("ItemPackerReceivedByUser", fields: [packerReceivedById], references: [id], onDelete: SetNull)
   packedBy                 User?                     @relation("ItemPackedByUser", fields: [packedById], references: [id], onDelete: SetNull)
   outboundHandoverManifest OutboundHandoverManifest? @relation(fields: [outboundHandoverManifestId], references: [id], onDelete: SetNull)
+  outboundSchedule         OutboundSchedule?
+  outboundReleasedBy       User?                     @relation("ItemOutboundReleasedByUser", fields: [outboundReleasedById], references: [id], onDelete: SetNull)
 
   @@index([returnOrderId])
   @@index([sku])
@@ -389,7 +417,28 @@ model ReturnItem {
   @@index([packingStatus])
   @@index([packerHandoverManifestId])
   @@index([outboundHandoverManifestId])
+  @@index([outboundReconciliationStatus])
   @@map("return_items")
+}
+
+/// OutboundSchedule - Jadwal pengeluaran barang harian yang dibuat tim RL (Issue #22, ADR-009)
+model OutboundSchedule {
+  id              String                  @id @default(cuid())
+  returnItemId    String                  @unique
+  scheduledDate   DateTime
+  destinationType OutboundDestinationType
+  destinationName String
+  createdById     String
+  notes           String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  returnItem ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  createdBy  User       @relation("OutboundScheduleCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([scheduledDate])
+  @@index([destinationType])
+  @@map("outbound_schedules")
 }
 
 /// PackerHandoverManifest - Surat Jalan Serah Terima barang Ship-Out (Petugas Disposisi -> Tim Packer)

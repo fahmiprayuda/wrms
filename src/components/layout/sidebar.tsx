@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -18,6 +18,8 @@ import {
   Scale,
   FileCheck2,
   PackageCheck,
+  CalendarClock,
+  AlertTriangle,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -37,6 +39,8 @@ const navItems: NavItem[] = [
   { name: 'QC → SC Handover', href: '/qc-handover', icon: Scale },
   { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
   { name: 'Packer & Outbound', href: '/packer', icon: PackageCheck },
+  { name: 'Jadwal RL', href: '/rl-schedule', icon: CalendarClock },
+  { name: 'Outbound Holds', href: '/outbound-holds', icon: AlertTriangle },
   { name: 'Manifest History', href: '/manifests', icon: FileText },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
   { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
@@ -46,10 +50,30 @@ const navItems: NavItem[] = [
 
 export function Sidebar({ userRole }: { userRole?: UserRole }) {
   const pathname = usePathname();
+  const [holdCount, setHoldCount] = useState<number | null>(null);
 
-  const visibleNavItems = navItems.filter(
-    (item) => !item.roles || (userRole && item.roles.includes(userRole))
-  );
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/outbound-handover/holds')
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled) setHoldCount(Array.isArray(json?.data) ? json.data.length : 0);
+      })
+      .catch(() => {
+        if (!cancelled) setHoldCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
+
+  const visibleNavItems = navItems
+    .filter((item) => !item.roles || (userRole && item.roles.includes(userRole)))
+    .map((item) =>
+      item.href === '/outbound-holds' && holdCount && holdCount > 0
+        ? { ...item, badge: String(holdCount) }
+        : item
+    );
 
   return (
     <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 select-none shadow-xs">
@@ -115,7 +139,14 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
                   <span>{item.name}</span>
                 </div>
                 {item.badge && (
-                  <span className="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-100 text-[#0A66C2]">
+                  <span
+                    className={clsx(
+                      'text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded',
+                      item.href === '/outbound-holds'
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-blue-100 text-[#0A66C2]'
+                    )}
+                  >
                     {item.badge}
                   </span>
                 )}

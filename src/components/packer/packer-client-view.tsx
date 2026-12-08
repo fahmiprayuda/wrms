@@ -72,6 +72,9 @@ export function PackerClientView({
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     const [lastManifestId, setLastManifestId] = useState<string | null>(null);
     const [lastOutboundManifestId, setLastOutboundManifestId] = useState<string | null>(null);
+    const [reconciliationResults, setReconciliationResults] = useState<
+        Array<{ returnItemId: string; outcome: string; reason?: string | null }>
+    >([]);
 
     const currentList = tab === 'pending-handover' ? pendingHandover : tab === 'ready-to-pack' ? readyToPack : packed;
     const filtered = useMemo(
@@ -226,7 +229,8 @@ export function PackerClientView({
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal konfirmasi penerimaan');
 
-            setMessage({ type: 'success', text: 'Barang resmi diterima tim Outbound.' });
+            setReconciliationResults(json.data?.results || []);
+            setMessage({ type: 'success', text: 'Barang resmi diterima tim Outbound. Hasil reconciliation di bawah.' });
             setLastOutboundManifestId(null);
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
@@ -388,6 +392,30 @@ export function PackerClientView({
                             </Button>
                         )}
                     </div>
+
+                    {reconciliationResults.length > 0 && (
+                        <div className="space-y-1.5 pt-3 border-t border-slate-200">
+                            <p className="text-[11px] font-semibold text-slate-600 uppercase">
+                                Hasil Reconciliation vs Jadwal RL
+                            </p>
+                            {reconciliationResults.map((r) => (
+                                <div
+                                    key={r.returnItemId}
+                                    className={clsx(
+                                        'flex items-start gap-2 px-2.5 py-1.5 rounded text-[11px]',
+                                        r.outcome === 'MATCHED' || r.outcome === 'RELEASED'
+                                            ? 'bg-emerald-50 text-emerald-800'
+                                            : 'bg-rose-50 text-rose-800'
+                                    )}
+                                >
+                                    <span className="font-mono font-semibold shrink-0">
+                                        {r.outcome === 'MATCHED' || r.outcome === 'RELEASED' ? 'Released' : `HOLD`}
+                                    </span>
+                                    {r.reason && <span className="truncate">{r.reason}</span>}
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
         </div>
