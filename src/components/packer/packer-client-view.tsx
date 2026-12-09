@@ -28,6 +28,8 @@ interface ReturnItemRow {
     productName: string;
     quantity: number;
     packageCode?: string | null;
+    packingStatus?: string;
+    packerReceivedAt?: string | Date | null;
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
     dispositionActions?: Array<{ actionType: string }>;
 }
@@ -75,8 +77,10 @@ export function PackerClientView({
     const [tab, setTab] = useState<TabKey>('incoming');
 
     const [incomingManifests, setIncomingManifests] = useState(initialIncomingManifests);
-    // Per manifest: ID barang yang dicentang "diterima fisik". Default: semua tercentang.
-    const [receivedChecks, setReceivedChecks] = useState<Record<string, Set<string>>>({});
+    // Per manifest: barang pending yang dipilih untuk diproses (default: tidak ada yang terpilih).
+    const [pickedByManifest, setPickedByManifest] = useState<Record<string, Set<string>>>({});
+    // Per manifest: catatan opsional untuk aksi "fisik tidak diterima, kembalikan ke QC".
+    const [returnNotes, setReturnNotes] = useState<Record<string, string>>({});
     const [readyToPack, setReadyToPack] = useState(initialReadyToPack);
     const [packed, setPacked] = useState(initialPacked);
 
@@ -109,7 +113,7 @@ export function PackerClientView({
         setIncomingManifests(initialIncomingManifests);
         setReadyToPack(initialReadyToPack);
         setPacked(initialPacked);
-        setReceivedChecks({});
+        setPickedByManifest({});
     }
 
     const currentList = tab === 'ready-to-pack' ? readyToPack : packed;
@@ -144,24 +148,42 @@ export function PackerClientView({
         setSearch('');
     }
 
-    function getChecked(m: IncomingManifest): Set<string> {
-        return receivedChecks[m.id] ?? new Set(m.returnItems.map((i) => i.id));
+    function isPendingItem(item: ReturnItemRow) {
+        return item.packingStatus === 'PENDING_PACKING' && !item.packerReceivedAt;
     }
 
-    function toggleReceived(m: IncomingManifest, itemId: string) {
-        const next = new Set(getChecked(m));
+    function getPicked(m: IncomingManifest): Set<string> {
+        const pendingIds = new Set(m.returnItems.filter(isPendingItem).map((i) => i.id));
+        return new Set([...(pickedByManifest[m.id] ?? [])].filter((id) => pendingIds.has(id)));
+    }
+
+    function togglePicked(m: IncomingManifest, itemId: string) {
+        const next = new Set(getPicked(m));
         if (next.has(itemId)) next.delete(itemId);
         else next.add(itemId);
-        setReceivedChecks((prev) => ({ ...prev, [m.id]: next }));
+        setPickedByManifest((prev) => ({ ...prev, [m.id]: next }));
     }
 
-    async function handleValidateManifest(m: IncomingManifest) {
-        const checked = getChecked(m);
-        const shortage = m.returnItems.length - checked.size;
+    function toggleAllPending(m: IncomingManifest) {
+        const pendingIds = m.returnItems.filter(isPendingItem).map((i) => i.id);
+        const current = getPicked(m);
+        setPickedByManifest((prev) => ({
+            ...prev,
+            [m.id]: current.size === pendingIds.length ? new Set() : new Set(pendingIds),
+        }));
+    }
+
+    async function handleProcessManifest(m: IncomingManifest, action: 'receive' | 'return') {
+        const ids = Array.from(getPicked(m));
+        if (ids.length === 0) {
+            setMessage({ type: 'error', text: 'Pilih minimal 1 barang yang masih menunggu diproses.' });
+            return;
+        }
+
         if (
-            shortage > 0 &&
+            action === 'return' &&
             !window.confirm(
-                `${shortage} barang tidak dicentang (tidak diterima fisik). Barang tersebut akan dikembalikan ke antrean serah terima QC. Lanjutkan?`
+                `${ids.length} barang akan dikembalikan ke QC karena fisiknya tidak diterima, dan keluar dari manifest ini. Lanjutkan?`
             )
         ) {
             return;
@@ -173,13 +195,22 @@ export function PackerClientView({
             const res = await fetch('/api/packer/handover', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ manifestId: m.id, receivedItemIds: Array.from(checked) }),
+                body: JSON.stringify(
+                    action === 'receive'
+                        ? { manifestId: m.id, receiveItemIds: ids }
+                        : {
+                            manifestId: m.id,
+                            returnToQcItemIds: ids,
+                            returnNotes: returnNotes[m.id]?.trim() || undefined,
+                        }
+                ),
             });
             const json = await res.json();
-            if (!res.ok) throw new Error(json.error || 'Gagal memvalidasi penerimaan');
+            if (!res.ok) throw new Error(json.error || 'Gagal memproses penerimaan');
 
             setMessage({ type: 'success', text: json.message });
-            setIncomingManifests((prev) => prev.filter((x) => x.id !== m.id));
+            setPickedByManifest((prev) => ({ ...prev, [m.id]: new Set() }));
+            if (action === 'return') setReturnNotes((prev) => ({ ...prev, [m.id]: '' }));
             router.refresh();
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
@@ -346,12 +377,14 @@ export function PackerClientView({
                 <div className="space-y-4">
                     {incomingManifests.length === 0 ? (
                         <p className="text-xs text-slate-500 py-6 text-center">
-                            Tidak ada manifest yang menunggu validasi Packer.
+                            Tidak ada manifest yang menunggu diproses Packer.
                         </p>
                     ) : (
                         incomingManifests.map((m) => {
-                            const checked = getChecked(m);
-                            const canConfirm = canConfirmAny || m.receivedByPackerId === currentUserId;
+                            const picked = getPicked(m);
+                            const pendingItems = m.returnItems.filter(isPendingItem);
+                            const receivedCount = m.returnItems.filter((i) => !!i.packerReceivedAt).length;
+                            const canProcess = canConfirmAny || m.receivedByPackerId === currentUserId;
                             return (
                                 <div key={m.id} className="border border-slate-200 rounded-md overflow-hidden bg-white">
                                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -362,31 +395,52 @@ export function PackerClientView({
                                                 <strong>{m.receivedByPackerName || '—'}</strong>
                                             </span>
                                         </div>
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                            {pendingItems.length} menunggu · {receivedCount} diterima
+                                        </span>
+                                    </div>
+                                    {!canProcess && (
+                                        <p className="px-3 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">
+                                            Hanya {m.receivedByPackerName || 'petugas Packer yang ditunjuk'} yang dapat memproses manifest ini.
+                                        </p>
+                                    )}
+                                    <IncomingItemTable
+                                        items={m.returnItems}
+                                        picked={picked}
+                                        isPending={isPendingItem}
+                                        onToggle={(id) => togglePicked(m, id)}
+                                        onToggleAll={() => toggleAllPending(m)}
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-t border-slate-100 bg-slate-50/60">
                                         <Button
                                             size="sm"
-                                            disabled={isSubmitting || !canConfirm}
-                                            onClick={() => handleValidateManifest(m)}
+                                            disabled={isSubmitting || !canProcess || picked.size === 0}
+                                            onClick={() => handleProcessManifest(m, 'receive')}
                                         >
                                             {isSubmitting ? (
                                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                             ) : (
-                                                `Validasi Penerimaan (${checked.size}/${m.returnItems.length})`
+                                                `Terima Fisik (${picked.size})`
                                             )}
                                         </Button>
+                                        <input
+                                            value={returnNotes[m.id] ?? ''}
+                                            onChange={(e) => setReturnNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                                            placeholder="Catatan (opsional) untuk pengembalian ke QC"
+                                            className="px-3 py-1.5 rounded-md border border-slate-300 text-xs w-72"
+                                        />
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={isSubmitting || !canProcess || picked.size === 0}
+                                            onClick={() => handleProcessManifest(m, 'return')}
+                                        >
+                                            Actual fisik tidak diterima, kembalikan ke QC ({picked.size})
+                                        </Button>
                                     </div>
-                                    {!canConfirm && (
-                                        <p className="px-3 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">
-                                            Hanya {m.receivedByPackerName || 'petugas Packer yang ditunjuk'} yang dapat memvalidasi manifest ini.
-                                        </p>
-                                    )}
-                                    <ItemTable
-                                        items={m.returnItems}
-                                        selected={checked}
-                                        onToggle={(id) => toggleReceived(m, id)}
-                                    />
                                     <p className="px-3 py-2 text-[11px] text-slate-500 border-t border-slate-100">
-                                        Centang hanya barang yang fisiknya benar-benar ada di tangan Packer. Yang tidak dicentang
-                                        dikembalikan ke antrean serah terima QC.
+                                        Penerimaan boleh sebagian. Barang yang tidak dipilih tetap menunggu di manifest ini sampai
+                                        diterima atau dikembalikan ke QC. Manifest selesai otomatis saat tidak ada lagi barang menunggu.
                                     </p>
                                 </div>
                             );
@@ -471,6 +525,92 @@ export function PackerClientView({
                     )}
                 </div>
             )}
+        </div>
+    );
+}
+
+function IncomingItemTable({
+    items,
+    picked,
+    isPending,
+    onToggle,
+    onToggleAll,
+}: {
+    items: ReturnItemRow[];
+    picked: Set<string>;
+    isPending: (item: ReturnItemRow) => boolean;
+    onToggle: (id: string) => void;
+    onToggleAll: () => void;
+}) {
+    const pendingCount = items.filter(isPending).length;
+
+    if (items.length === 0) {
+        return <p className="text-xs text-slate-500 py-6 text-center">Tidak ada barang pada manifest ini.</p>;
+    }
+
+    return (
+        <div className="overflow-hidden">
+            <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-slate-500 text-left">
+                    <tr>
+                        <th className="py-2 px-3 w-8">
+                            <input
+                                type="checkbox"
+                                aria-label="Pilih semua barang yang menunggu"
+                                disabled={pendingCount === 0}
+                                checked={pendingCount > 0 && picked.size === pendingCount}
+                                onChange={onToggleAll}
+                            />
+                        </th>
+                        <th className="py-2 px-3">RMA</th>
+                        <th className="py-2 px-3">SKU / Produk</th>
+                        <th className="py-2 px-3">Qty</th>
+                        <th className="py-2 px-3">Disposisi</th>
+                        <th className="py-2 px-3">Status</th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                    {items.map((item) => {
+                        const pending = isPending(item);
+                        return (
+                            <tr key={item.id} className={pending ? 'hover:bg-slate-50' : 'bg-slate-50/60 text-slate-500'}>
+                                <td className="py-2 px-3">
+                                    <input
+                                        type="checkbox"
+                                        disabled={!pending}
+                                        checked={picked.has(item.id)}
+                                        onChange={() => onToggle(item.id)}
+                                    />
+                                </td>
+                                <td className="py-2 px-3 font-mono text-[11px]">{item.returnOrder.rmaNumber}</td>
+                                <td className="py-2 px-3">
+                                    <div className="font-medium text-slate-800">{item.productName}</div>
+                                    <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
+                                </td>
+                                <td className="py-2 px-3">{item.quantity}</td>
+                                <td className="py-2 px-3">
+                                    {item.dispositionActions?.[0] ? (
+                                        <DispositionBadge action={item.dispositionActions[0].actionType as any} />
+                                    ) : (
+                                        <span className="text-slate-400">—</span>
+                                    )}
+                                </td>
+                                <td className="py-2 px-3">
+                                    {pending ? (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                            Menunggu
+                                        </span>
+                                    ) : (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            Diterima
+                                        </span>
+                                    )}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
         </div>
     );
 }

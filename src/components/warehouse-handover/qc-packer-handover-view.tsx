@@ -31,6 +31,7 @@ interface PackerItemRow {
     productName: string;
     quantity: number;
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
+    packerReceivedAt?: string | Date | null;
     dispositionActions?: Array<{ actionType: string }>;
 }
 
@@ -169,7 +170,7 @@ export function QcPackerHandoverView({
 
     const tabs: Array<{ key: SubTab; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'READY', label: 'Siap Diserahkan', count: items.length, icon: PackageCheck },
-        { key: 'WAITING', label: 'Menunggu Validasi Packer', count: waiting.length, icon: Clock },
+        { key: 'WAITING', label: 'Menunggu Packer', count: waiting.length, icon: Clock },
         { key: 'HISTORY', label: 'Riwayat', count: history.length, icon: FileText },
     ];
 
@@ -184,7 +185,8 @@ export function QcPackerHandoverView({
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                     Barang yang diputuskan ship-out di QC diserahkan ke Packer lewat manifest. Barang baru tampil di halaman
-                    Packer setelah manifest dibuat, dan baru masuk Meja Kerja Packing setelah Packer memvalidasi fisiknya.
+                    Packer setelah manifest dibuat, dan baru masuk Meja Kerja Packing setelah Packer menerima fisiknya
+                    (boleh sebagian). Barang yang fisiknya tidak diterima Packer kembali ke tab Siap Diserahkan.
                 </p>
             </div>
 
@@ -291,7 +293,7 @@ export function QcPackerHandoverView({
                 <div className="space-y-4">
                     {waiting.length === 0 ? (
                         <p className="text-xs text-slate-500 py-6 text-center">
-                            Tidak ada manifest yang menunggu validasi Packer.
+                            Tidak ada manifest yang sedang diproses Packer.
                         </p>
                     ) : (
                         waiting.map((m) => (
@@ -304,14 +306,21 @@ export function QcPackerHandoverView({
                                             <strong>{m.receivedByPackerName || '—'}</strong>
                                         </span>
                                     </div>
-                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
-                                        Menunggu validasi · {m.returnItems.length} item
-                                    </span>
+                                    {m.summary.status === 'PARTIAL' ? (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                            Diterima sebagian · {m.summary.receivedCount} diterima · {m.summary.pendingCount} menunggu
+                                            {m.summary.returnedCount > 0 ? ` · ${m.summary.returnedCount} dikembalikan ke QC` : ''}
+                                        </span>
+                                    ) : (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                            Menunggu Packer · {m.summary.pendingCount} item
+                                        </span>
+                                    )}
                                 </div>
                                 <ItemTable items={m.returnItems} readOnly />
                                 <div className="flex items-center justify-between px-3 py-2 border-t border-slate-100 text-[11px] text-slate-500">
                                     <span>
-                                        Validasi fisik dilakukan oleh {m.receivedByPackerName || 'petugas Packer'} di halaman Packer.
+                                        Penerimaan fisik diproses oleh {m.receivedByPackerName || 'petugas Packer'} di halaman Packer.
                                     </span>
                                     <Link href="/packer" className="inline-flex items-center gap-1 text-[#0A66C2] font-semibold hover:underline">
                                         Buka halaman Packer <ArrowRight className="w-3 h-3" />
@@ -326,7 +335,7 @@ export function QcPackerHandoverView({
             {subTab === 'HISTORY' && (
                 <div className="space-y-3">
                     {history.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-6 text-center">Belum ada manifest yang divalidasi Packer.</p>
+                        <p className="text-xs text-slate-500 py-6 text-center">Belum ada manifest yang selesai diproses Packer.</p>
                     ) : (
                         history.map((m) => (
                             <div key={m.id} className="border border-slate-200 rounded-md bg-white px-3 py-2.5">
@@ -338,9 +347,9 @@ export function QcPackerHandoverView({
                                             {formatDateTime(m.packerConfirmedAt)}
                                         </span>
                                     </div>
-                                    {m.summary.status === 'CONFIRMED_SHORTAGE' ? (
+                                    {m.summary.status === 'CONFIRMED_WITH_RETURNS' ? (
                                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                                            Shortage · {m.summary.shortageCount} dari {m.summary.totalItems} item tidak diterima
+                                            {m.summary.returnedCount} dari {m.summary.totalItems} item dikembalikan ke QC · {m.summary.receivedCount} diterima
                                         </span>
                                     ) : (
                                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -348,9 +357,10 @@ export function QcPackerHandoverView({
                                         </span>
                                     )}
                                 </div>
-                                {m.summary.status === 'CONFIRMED_SHORTAGE' && (
+                                {m.summary.status === 'CONFIRMED_WITH_RETURNS' && (
                                     <p className="text-[11px] text-slate-500 mt-1.5">
-                                        Barang yang tidak diterima kembali ke tab <strong>Siap Diserahkan</strong> untuk diserahkan ulang.
+                                        Barang yang fisiknya tidak diterima Packer sudah kembali ke tab <strong>Siap Diserahkan</strong> untuk
+                                        diserahkan ulang.
                                     </p>
                                 )}
                                 {m.notes && <p className="text-[11px] text-slate-500 mt-1">Catatan: {m.notes}</p>}
@@ -401,6 +411,7 @@ function ItemTable({
                         <th className="py-2 px-3">SKU / Produk</th>
                         <th className="py-2 px-3">Qty</th>
                         <th className="py-2 px-3">Keputusan QC</th>
+                        {readOnly && <th className="py-2 px-3">Status Packer</th>}
                     </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -428,6 +439,19 @@ function ItemTable({
                                     <span className="text-slate-400">—</span>
                                 )}
                             </td>
+                            {readOnly && (
+                                <td className="py-2 px-3">
+                                    {item.packerReceivedAt ? (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            Diterima
+                                        </span>
+                                    ) : (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                            Menunggu
+                                        </span>
+                                    )}
+                                </td>
+                            )}
                         </tr>
                     ))}
                 </tbody>

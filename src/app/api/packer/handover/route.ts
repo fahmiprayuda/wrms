@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
-import { PackerService, confirmPackerReceiptSchema } from '@/services/packer-service';
+import { PackerService, processPackerReceiptSchema } from '@/services/packer-service';
 
 export async function GET() {
     const session = await auth();
@@ -59,7 +59,7 @@ export async function PATCH(req: NextRequest) {
 
     try {
         const body = await req.json();
-        const parsed = confirmPackerReceiptSchema.safeParse(body);
+        const parsed = processPackerReceiptSchema.safeParse(body);
         if (!parsed.success) {
             return NextResponse.json(
                 { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
@@ -67,18 +67,22 @@ export async function PATCH(req: NextRequest) {
             );
         }
 
-        const result = await PackerService.confirmPackerReceipt(parsed.data, userId, {
+        const result = await PackerService.processPackerReceipt(parsed.data, userId, {
             allowAnyReceiver: session?.user?.role === 'SUPER_ADMIN',
         });
 
-        const message =
-            result.shortageCount > 0
-                ? `Validasi selesai: ${result.receivedCount} barang diterima, ${result.shortageCount} barang tidak diterima dan dikembalikan ke antrean serah terima QC.`
-                : `Penerimaan ${result.receivedCount} barang oleh Packer berhasil divalidasi.`;
+        const parts: string[] = [];
+        if (result.receivedCount > 0) parts.push(`${result.receivedCount} barang diterima`);
+        if (result.returnedCount > 0) {
+            parts.push(`${result.returnedCount} barang dikembalikan ke QC (fisik tidak diterima)`);
+        }
+        const status = result.manifestClosed
+            ? `Manifest ${result.manifestNumber} selesai diproses.`
+            : `Manifest ${result.manifestNumber} masih terbuka, ${result.pendingCount} barang menunggu diproses.`;
 
-        return NextResponse.json({ message, data: result });
+        return NextResponse.json({ message: `${parts.join(', ')}. ${status}`, data: result });
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal mengkonfirmasi penerimaan Packer.';
+        const message = error instanceof Error ? error.message : 'Gagal memproses penerimaan Packer.';
         console.error('Error in /api/packer/handover PATCH:', error);
         return NextResponse.json({ error: message }, { status: 400 });
     }
