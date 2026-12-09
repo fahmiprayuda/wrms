@@ -4,7 +4,6 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import {
-    PackageCheck,
     ClipboardCheck,
     Truck,
     Boxes,
@@ -44,17 +43,15 @@ interface IncomingManifest {
 }
 
 interface PackerClientViewProps {
-    initialPendingHandover: ReturnItemRow[];
     initialIncomingManifests: IncomingManifest[];
     currentUserId: string | null;
     canConfirmAny: boolean;
     initialReadyToPack: ReturnItemRow[];
     initialPacked: ReturnItemRow[];
-    packerStaff: StaffOption[];
     outboundStaff: StaffOption[];
 }
 
-type TabKey = 'pending-handover' | 'incoming' | 'ready-to-pack' | 'packed';
+type TabKey = 'incoming' | 'ready-to-pack' | 'packed';
 
 function matchesSearch(item: ReturnItemRow, q: string) {
     if (!q.trim()) return true;
@@ -67,19 +64,16 @@ function matchesSearch(item: ReturnItemRow, q: string) {
 }
 
 export function PackerClientView({
-    initialPendingHandover,
     initialIncomingManifests,
     currentUserId,
     canConfirmAny,
     initialReadyToPack,
     initialPacked,
-    packerStaff,
     outboundStaff,
 }: PackerClientViewProps) {
     const router = useRouter();
-    const [tab, setTab] = useState<TabKey>('pending-handover');
+    const [tab, setTab] = useState<TabKey>('incoming');
 
-    const [pendingHandover, setPendingHandover] = useState(initialPendingHandover);
     const [incomingManifests, setIncomingManifests] = useState(initialIncomingManifests);
     // Per manifest: ID barang yang dicentang "diterima fisik". Default: semua tercentang.
     const [receivedChecks, setReceivedChecks] = useState<Record<string, Set<string>>>({});
@@ -88,7 +82,6 @@ export function PackerClientView({
 
     const [search, setSearch] = useState('');
     const [selected, setSelected] = useState<Set<string>>(new Set());
-    const [selectedPackerId, setSelectedPackerId] = useState('');
     const [selectedOutboundId, setSelectedOutboundId] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -99,31 +92,27 @@ export function PackerClientView({
 
     // Sinkronkan state lokal dengan data server setelah router.refresh() (props berubah).
     const [syncedProps, setSyncedProps] = useState({
-        pending: initialPendingHandover,
         incoming: initialIncomingManifests,
         ready: initialReadyToPack,
         packed: initialPacked,
     });
     if (
-        syncedProps.pending !== initialPendingHandover ||
         syncedProps.incoming !== initialIncomingManifests ||
         syncedProps.ready !== initialReadyToPack ||
         syncedProps.packed !== initialPacked
     ) {
         setSyncedProps({
-            pending: initialPendingHandover,
             incoming: initialIncomingManifests,
             ready: initialReadyToPack,
             packed: initialPacked,
         });
-        setPendingHandover(initialPendingHandover);
         setIncomingManifests(initialIncomingManifests);
         setReadyToPack(initialReadyToPack);
         setPacked(initialPacked);
         setReceivedChecks({});
     }
 
-    const currentList = tab === 'pending-handover' ? pendingHandover : tab === 'ready-to-pack' ? readyToPack : packed;
+    const currentList = tab === 'ready-to-pack' ? readyToPack : packed;
     const filtered = useMemo(
         () => currentList.filter((item) => matchesSearch(item, search)),
         [currentList, search]
@@ -153,39 +142,6 @@ export function PackerClientView({
         setSelected(new Set());
         setMessage(null);
         setSearch('');
-    }
-
-    async function handleCreatePackerHandover() {
-        if (selected.size === 0 || !selectedPackerId) {
-            setMessage({ type: 'error', text: 'Pilih minimal 1 barang dan petugas Packer penerima.' });
-            return;
-        }
-        setIsSubmitting(true);
-        setMessage(null);
-        try {
-            const res = await fetch('/api/packer/handover', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    receivedByPackerId: selectedPackerId,
-                    returnItemIds: Array.from(selected),
-                }),
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || 'Gagal menyerahkan ke Packer');
-
-            setPendingHandover((prev) => prev.filter((item) => !selected.has(item.id)));
-            setSelected(new Set());
-            setMessage({
-                type: 'success',
-                text: `${json.message} Barang baru masuk Meja Kerja Packing setelah petugas Packer yang ditunjuk memvalidasi penerimaan fisik di tab "Manifest Masuk".`,
-            });
-            router.refresh();
-        } catch (error: unknown) {
-            setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
-        } finally {
-            setIsSubmitting(false);
-        }
     }
 
     function getChecked(m: IncomingManifest): Set<string> {
@@ -312,7 +268,6 @@ export function PackerClientView({
     }
 
     const tabs: Array<{ key: TabKey; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
-        { key: 'pending-handover', label: 'Menunggu Serah Terima', count: pendingHandover.length, icon: PackageCheck },
         { key: 'incoming', label: 'Manifest Masuk (Validasi Packer)', count: incomingManifests.length, icon: ClipboardCheck },
         { key: 'ready-to-pack', label: 'Meja Kerja Packing', count: readyToPack.length, icon: Boxes },
         { key: 'packed', label: 'Siap ke Outbound', count: packed.length, icon: Truck },
@@ -324,7 +279,7 @@ export function PackerClientView({
                 <div>
                     <h1 className="text-lg font-bold text-slate-900">Packer & Outbound</h1>
                     <p className="text-xs text-slate-500 mt-0.5">
-                        Keputusan ship-out di QC (Return to MP / Customer) → serah terima QC → Packer → Outbound
+                        Validasi penerimaan dari QC → packing → serah terima ke Outbound. Serah terima dari QC dibuat di halaman QC Handover.
                     </p>
                 </div>
             </div>
@@ -386,29 +341,6 @@ export function PackerClientView({
                     className="w-full pl-8 pr-3 py-2 rounded-md border border-slate-300 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
                 />
             </div>
-
-            {tab === 'pending-handover' && (
-                <div className="space-y-3">
-                    <ItemTable items={filtered} selected={selected} onToggle={toggleSelect} />
-                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
-                        <select
-                            value={selectedPackerId}
-                            onChange={(e) => setSelectedPackerId(e.target.value)}
-                            className="px-3 py-2 rounded-md border border-slate-300 text-xs"
-                        >
-                            <option value="">Pilih Petugas Packer...</option>
-                            {packerStaff.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                    {s.name}
-                                </option>
-                            ))}
-                        </select>
-                        <Button onClick={handleCreatePackerHandover} disabled={isSubmitting} size="sm">
-                            {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Serahkan ke Packer'}
-                        </Button>
-                    </div>
-                </div>
-            )}
 
             {tab === 'incoming' && (
                 <div className="space-y-4">

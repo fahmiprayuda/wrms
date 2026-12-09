@@ -36,7 +36,7 @@ const navItems: NavItem[] = [
   { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
   { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
-  { name: 'QC → SC Handover', href: '/qc-handover', icon: Scale },
+  { name: 'QC Handover', href: '/qc-handover', icon: Scale },
   { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
   { name: 'Packer & Outbound', href: '/packer', icon: PackageCheck },
   { name: 'Jadwal RL', href: '/rl-schedule', icon: CalendarClock },

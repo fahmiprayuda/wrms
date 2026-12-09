@@ -49,7 +49,7 @@ interface SessionHandoverItem extends ReadyQueueEntry {
   weightKg: number;
 }
 
-interface QcHandoverClientViewProps {
+interface QcScHandoverViewProps {
   initialReadyOrders: any[];
   initialManifests: any[];
   staff: StaffOption[];
@@ -112,13 +112,13 @@ function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
   });
 }
 
-export function QcHandoverClientView({
+export function QcScHandoverView({
   initialReadyOrders,
   initialManifests,
   staff,
   bins = [],
   initialDiscrepancies = [],
-}: QcHandoverClientViewProps) {
+}: QcScHandoverViewProps) {
   const router = useRouter();
   const readyEntries = flattenReadyOrders(initialReadyOrders);
   const manifests = initialManifests;
