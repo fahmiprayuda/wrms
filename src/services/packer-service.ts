@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
 import { isShipOutDisposition } from '@/constants/rma';
+import { summarizePackerManifest } from '@/lib/packer-manifest';
 import {
     reserveBinCapacityWithinTx,
     releaseBinCapacityWithinTx,
@@ -91,6 +92,57 @@ export class PackerService {
                 },
             },
         });
+    }
+
+    /**
+     * Manifest QC -> Packer untuk dipantau dari sisi QC (halaman /qc-handover).
+     * - waiting : sudah dibuat, belum divalidasi Packer.
+     * - history : sudah divalidasi (lengkap atau ada shortage).
+     * Read-only: validasi tetap dilakukan Packer di /packer > Manifest Masuk.
+     */
+    static async getPackerManifestsForQc() {
+        const include = {
+            handedOverBy: { select: { id: true, name: true } },
+            returnItems: {
+                include: {
+                    returnOrder: {
+                        select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
+                    },
+                    dispositionActions: { orderBy: { executedAt: 'desc' as const }, take: 1 },
+                },
+            },
+        };
+
+        const [waiting, history] = await Promise.all([
+            prisma.packerHandoverManifest.findMany({
+                where: { packerConfirmedAt: null },
+                orderBy: { createdAt: 'asc' },
+                take: 50,
+                include,
+            }),
+            prisma.packerHandoverManifest.findMany({
+                where: { packerConfirmedAt: { not: null } },
+                orderBy: { packerConfirmedAt: 'desc' },
+                take: 50,
+                include,
+            }),
+        ]);
+
+        const withSummary = <T extends { totalItems: number; packerConfirmedAt: Date | null; returnItems: unknown[] }>(
+            m: T
+        ) => ({
+            ...m,
+            summary: summarizePackerManifest({
+                totalItems: m.totalItems,
+                packerConfirmedAt: m.packerConfirmedAt,
+                attachedItemCount: m.returnItems.length,
+            }),
+        });
+
+        return {
+            waiting: waiting.map(withSummary),
+            history: history.map(withSummary),
+        };
     }
 
     /**

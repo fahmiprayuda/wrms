@@ -17,24 +17,20 @@ export default async function PackerPage() {
     const currentUserId = await resolveAuthenticatedUserId(session);
     const canConfirmAny = session?.user?.role === 'SUPER_ADMIN';
 
-    const [pendingHandover, incomingManifests, readyToPack, packed, packerStaff, outboundStaff] = await Promise.all([
-        PackerService.getPendingPackingQueue(),
+    const [incomingManifests, readyToPack, packed, outboundStaff] = await Promise.all([
         PackerService.getIncomingPackerManifests(),
         PackerService.getReadyToPackQueue(),
         PackerService.getPackedQueue(),
-        PackerService.getPackerStaff(),
         OutboundHandoverService.getOutboundStaff(),
     ]);
 
     return (
         <PackerClientView
-            initialPendingHandover={pendingHandover as any}
             initialIncomingManifests={incomingManifests as any}
             currentUserId={currentUserId}
             canConfirmAny={canConfirmAny}
             initialReadyToPack={readyToPack as any}
             initialPacked={packed as any}
-            packerStaff={packerStaff as any}
             outboundStaff={outboundStaff as any}
         />
     );
