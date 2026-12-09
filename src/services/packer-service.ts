@@ -15,12 +15,24 @@ export const createPackerHandoverSchema = z.object({
 });
 export type CreatePackerHandoverInput = z.infer<typeof createPackerHandoverSchema>;
 
-export const confirmPackerReceiptSchema = z.object({
-    manifestId: z.string().min(1, 'manifestId wajib diisi.'),
-    /** ID barang yang BENAR-BENAR diterima fisik oleh Packer. Sisanya dianggap shortage. */
-    receivedItemIds: z.array(z.string().min(1)),
-});
-export type ConfirmPackerReceiptInput = z.infer<typeof confirmPackerReceiptSchema>;
+export const processPackerReceiptSchema = z
+    .object({
+        manifestId: z.string().min(1, 'manifestId wajib diisi.'),
+        /** Barang yang fisiknya BENAR-BENAR diterima Packer (boleh sebagian / parsial). */
+        receiveItemIds: z.array(z.string().min(1)).default([]),
+        /** Barang "Actual fisik tidak diterima" -> dikembalikan ke antrean serah terima QC. */
+        returnToQcItemIds: z.array(z.string().min(1)).default([]),
+        returnNotes: z.string().trim().max(500, 'Catatan maksimal 500 karakter.').optional(),
+    })
+    .refine((v) => v.receiveItemIds.length + v.returnToQcItemIds.length > 0, {
+        message: 'Pilih minimal 1 barang untuk diterima atau dikembalikan ke QC.',
+        path: ['receiveItemIds'],
+    })
+    .refine((v) => !v.receiveItemIds.some((id) => v.returnToQcItemIds.includes(id)), {
+        message: 'Satu barang tidak boleh sekaligus diterima dan dikembalikan ke QC.',
+        path: ['returnToQcItemIds'],
+    });
+export type ProcessPackerReceiptInput = z.input<typeof processPackerReceiptSchema>;
 
 export const recordPackingSchema = z.object({
     returnItemIds: z.array(z.string()).min(1, 'Minimal 1 barang untuk dikemas dalam 1 paket.'),
@@ -96,8 +108,8 @@ export class PackerService {
 
     /**
      * Manifest QC -> Packer untuk dipantau dari sisi QC (halaman /qc-handover).
-     * - waiting : sudah dibuat, belum divalidasi Packer.
-     * - history : sudah divalidasi (lengkap atau ada shortage).
+     * - waiting : manifest masih terbuka (belum ada yang diproses, atau baru diterima sebagian).
+     * - history : manifest selesai diproses (lengkap, atau ada barang dikembalikan ke QC).
      * Read-only: validasi tetap dilakukan Packer di /packer > Manifest Masuk.
      */
     static async getPackerManifestsForQc() {
@@ -128,7 +140,13 @@ export class PackerService {
             }),
         ]);
 
-        const withSummary = <T extends { totalItems: number; packerConfirmedAt: Date | null; returnItems: unknown[] }>(
+        const withSummary = <
+            T extends {
+                totalItems: number;
+                packerConfirmedAt: Date | null;
+                returnItems: Array<{ packerReceivedAt: Date | null }>;
+            },
+        >(
             m: T
         ) => ({
             ...m,
@@ -136,6 +154,7 @@ export class PackerService {
                 totalItems: m.totalItems,
                 packerConfirmedAt: m.packerConfirmedAt,
                 attachedItemCount: m.returnItems.length,
+                receivedAttachedCount: m.returnItems.filter((i) => !!i.packerReceivedAt).length,
             }),
         });
 
@@ -148,7 +167,7 @@ export class PackerService {
     /**
      * Serah terima fisik + data dari QC ke tim Packer (membuat manifest).
      * Item tetap PENDING_PACKING di sini. Item baru jadi READY_TO_PACK setelah Packer
-     * yang ditunjuk memvalidasi penerimaan fisik lewat confirmPackerReceipt.
+     * yang ditunjuk memproses penerimaan fisik lewat processPackerReceipt.
      */
     static async createPackerHandover(input: CreatePackerHandoverInput, handedOverById: string) {
         const validated = createPackerHandoverSchema.parse(input);
@@ -242,23 +261,24 @@ export class PackerService {
     }
 
     /**
-     * Packer memvalidasi penerimaan FISIK sesuai manifest (padanan validasi SC).
+     * Packer memproses penerimaan FISIK pada sebuah manifest, secara PARSIAL
+     * (seperti QC menerima barang dari Inbound).
      *
-     * - Hanya petugas Packer yang ditunjuk di manifest yang boleh mengonfirmasi
-     *   (kecuali `allowAnyReceiver`, dipakai untuk SUPER_ADMIN).
-     * - Hanya barang di `receivedItemIds` yang jadi READY_TO_PACK. Barang yang tidak
-     *   ditandai diterima dilepas dari manifest dan kembali ke antrean serah terima
-     *   (shortage), supaya data tidak pernah menyatakan "diterima" untuk barang yang
-     *   fisiknya belum ada.
-     * - Alokasi bin OUTBOUND_STAGING terjadi di sini, saat fisik benar-benar diterima.
-     * - Manifest yang sudah dikonfirmasi tidak bisa dikonfirmasi ulang.
+     * - `receiveItemIds`    : barang yang fisiknya sudah ada -> READY_TO_PACK + alokasi bin
+     *                         OUTBOUND_STAGING (di sini, saat fisik benar-benar diterima).
+     * - `returnToQcItemIds` : aksi "Actual fisik tidak diterima, kembalikan ke QC" -> barang
+     *                         dilepas dari manifest dan kembali ke antrean serah terima QC.
+     * - Barang yang tidak dipilih TETAP pending di manifest (tidak otomatis dikembalikan ke QC)
+     *   dan bisa diproses di kesempatan berikutnya.
+     * - Manifest otomatis ditutup (packerConfirmedAt) saat tidak ada lagi barang pending.
+     * - Hanya petugas Packer yang ditunjuk (atau SUPER_ADMIN via `allowAnyReceiver`) yang boleh.
      */
-    static async confirmPackerReceipt(
-        input: ConfirmPackerReceiptInput,
+    static async processPackerReceipt(
+        input: ProcessPackerReceiptInput,
         packerUserId: string,
         options: { allowAnyReceiver?: boolean } = {}
     ) {
-        const validated = confirmPackerReceiptSchema.parse(input);
+        const validated = processPackerReceiptSchema.parse(input);
         const now = new Date();
 
         return await prisma.$transaction(async (tx) => {
@@ -273,34 +293,37 @@ export class PackerService {
 
             if (manifest.packerConfirmedAt) {
                 throw new Error(
-                    `Manifest ${manifest.manifestNumber} sudah divalidasi Packer sebelumnya.`
+                    `Manifest ${manifest.manifestNumber} sudah selesai diproses Packer sebelumnya.`
                 );
             }
 
             if (!options.allowAnyReceiver && manifest.receivedByPackerId !== packerUserId) {
                 throw new Error(
-                    'Hanya petugas Packer penerima yang ditunjuk pada manifest ini yang dapat memvalidasi penerimaan fisik.'
+                    'Hanya petugas Packer penerima yang ditunjuk pada manifest ini yang dapat memproses penerimaan fisik.'
                 );
             }
 
-            const manifestItemIds = new Set(manifest.returnItems.map((i) => i.id));
-            const receivedIds = new Set(validated.receivedItemIds);
-            for (const id of receivedIds) {
-                if (!manifestItemIds.has(id)) {
+            const itemById = new Map(manifest.returnItems.map((i) => [i.id, i]));
+            const isPending = (i: (typeof manifest.returnItems)[number]) =>
+                i.packingStatus === 'PENDING_PACKING' && !i.packerReceivedAt;
+
+            for (const id of [...validated.receiveItemIds, ...validated.returnToQcItemIds]) {
+                const item = itemById.get(id);
+                if (!item) {
                     throw new Error('Ada barang yang dipilih bukan bagian dari manifest ini.');
+                }
+                if (!isPending(item)) {
+                    throw new Error(
+                        `Barang "${item.sku}" sudah diproses sebelumnya (status packing "${item.packingStatus}").`
+                    );
                 }
             }
 
-            const received = manifest.returnItems.filter((i) => receivedIds.has(i.id));
-            const missing = manifest.returnItems.filter((i) => !receivedIds.has(i.id));
+            const toReceive = validated.receiveItemIds.map((id) => itemById.get(id)!);
+            const toReturn = validated.returnToQcItemIds.map((id) => itemById.get(id)!);
 
-            for (const item of received) {
-                if (item.packingStatus !== 'PENDING_PACKING') {
-                    throw new Error(
-                        `Barang "${item.sku}" berstatus packing "${item.packingStatus}", bukan PENDING_PACKING.`
-                    );
-                }
-
+            // 1) Terima fisik (parsial)
+            for (const item of toReceive) {
                 let stagingBinId = item.currentBinId;
                 const alreadyInStaging = item.currentBin?.binType === 'OUTBOUND_STAGING';
 
@@ -309,7 +332,7 @@ export class PackerService {
                     if (!bin) {
                         throw new Error(
                             `Tidak ada bin OUTBOUND_STAGING dengan kapasitas cukup untuk "${item.sku}" ` +
-                            `(qty ${item.quantity}). Tambah bin/kapasitas staging outbound, lalu ulangi validasi.`
+                            `(qty ${item.quantity}). Tambah bin/kapasitas staging outbound, lalu ulangi.`
                         );
                     }
                     if (item.currentBinId) {
@@ -329,9 +352,9 @@ export class PackerService {
                 });
             }
 
-            if (received.length > 0) {
+            if (toReceive.length > 0) {
                 await tx.auditLog.createMany({
-                    data: received.map((item) => ({
+                    data: toReceive.map((item) => ({
                         entityType: 'ReturnItem',
                         entityId: item.id,
                         action: 'PACKER_RECEIPT_CONFIRMED',
@@ -341,10 +364,11 @@ export class PackerService {
                 });
             }
 
-            if (missing.length > 0) {
+            // 2) "Actual fisik tidak diterima" -> kembalikan ke antrean serah terima QC
+            if (toReturn.length > 0) {
                 await tx.returnItem.updateMany({
                     where: {
-                        id: { in: missing.map((i) => i.id) },
+                        id: { in: toReturn.map((i) => i.id) },
                         packerHandoverManifestId: manifest.id,
                     },
                     data: {
@@ -354,38 +378,50 @@ export class PackerService {
                 });
 
                 await tx.auditLog.createMany({
-                    data: missing.map((item) => ({
+                    data: toReturn.map((item) => ({
                         entityType: 'ReturnItem',
                         entityId: item.id,
-                        action: 'PACKER_RECEIPT_SHORTAGE',
+                        action: 'PACKER_RETURNED_TO_QC',
                         newState: {
                             manifestNumber: manifest.manifestNumber,
-                            note: 'Tidak diterima fisik oleh Packer; kembali ke antrean serah terima QC.',
+                            reason: validated.returnNotes || 'Actual fisik tidak diterima Packer',
                         },
                         performedById: packerUserId,
                     })),
                 });
             }
 
-            const shortageNote =
-                missing.length > 0
-                    ? `Shortage saat validasi Packer: ${missing.length} dari ${manifest.returnItems.length} item tidak diterima.`
-                    : null;
+            // 3) Tutup manifest otomatis kalau tidak ada lagi barang pending
+            const touched = new Set([...validated.receiveItemIds, ...validated.returnToQcItemIds]);
+            const stillPending = manifest.returnItems.filter((i) => isPending(i) && !touched.has(i.id)).length;
+            const attachedAfter = manifest.returnItems.length - toReturn.length;
+            const returnedTotal = Math.max(0, manifest.totalItems - attachedAfter);
+            const receivedTotal = manifest.returnItems.filter((i) => !!i.packerReceivedAt).length + toReceive.length;
 
-            await tx.packerHandoverManifest.update({
-                where: { id: manifest.id },
-                data: {
-                    packerConfirmedAt: now,
-                    notes: [manifest.notes, shortageNote].filter(Boolean).join(' | ') || null,
-                },
-            });
+            const manifestClosed = stillPending === 0;
+            if (manifestClosed) {
+                const closeNote =
+                    returnedTotal > 0
+                        ? `Selesai: ${receivedTotal} item diterima, ${returnedTotal} item dikembalikan ke QC (fisik tidak diterima).`
+                        : null;
+
+                await tx.packerHandoverManifest.update({
+                    where: { id: manifest.id },
+                    data: {
+                        packerConfirmedAt: now,
+                        notes: [manifest.notes, closeNote].filter(Boolean).join(' | ') || null,
+                    },
+                });
+            }
 
             return {
                 manifestId: manifest.id,
-                confirmedAt: now.toISOString(),
-                receivedCount: received.length,
-                shortageCount: missing.length,
-                shortageItemIds: missing.map((i) => i.id),
+                manifestNumber: manifest.manifestNumber,
+                receivedCount: toReceive.length,
+                returnedCount: toReturn.length,
+                pendingCount: stillPending,
+                manifestClosed,
+                confirmedAt: manifestClosed ? now.toISOString() : null,
             };
         });
     }
