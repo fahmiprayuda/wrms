@@ -22,7 +22,22 @@ export const BIN_TYPE_PREFIXES: Record<string, string> = {
   SCRAP: 'SC',
   MERCHANT_RETURN: 'MR',
   OUTBOUND_STAGING: 'OS',
+  NOT_MATCH: 'NOM',
+  KEEP_LOG: 'LOG',
+  KEEP_WH: 'WH',
+  KEEP_PO: 'PO',
 };
+
+/**
+ * Generate kode bin storage dari koordinat Zona-Rak-Level (ADR-017).
+ * Format: {PREFIX}-{zona}-{rak}-{level}, masing-masing 2 digit zero-padded.
+ * Contoh: generateStorageBinCode('NOT_MATCH', 1, 2, 3) -> "NOM-01-02-03"
+ */
+export function generateStorageBinCode(binType: string, zone: number, rack: number, level: number): string {
+  const prefix = BIN_TYPE_PREFIXES[binType] || 'XX';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${prefix}-${pad(zone)}-${pad(rack)}-${pad(level)}`;
+}
 
 /**
  * Disposition actions yang butuh proses Packer (ship-out ke pihak luar gudang).

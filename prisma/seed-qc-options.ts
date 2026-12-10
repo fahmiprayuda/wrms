@@ -14,7 +14,7 @@ export const DEFAULT_QC_OPTIONS: Array<{
       code: 'NOT_MATCH',
       label: 'Notmatch',
       description: 'Barang aktual tidak sesuai dengan yang dipesan',
-      defaultBinType: BinType.QUARANTINE,
+      defaultBinType: BinType.NOT_MATCH,
       sortOrder: 1,
     },
     {
@@ -22,7 +22,7 @@ export const DEFAULT_QC_OPTIONS: Array<{
       code: 'KEEP_LOG',
       label: 'Keep Log',
       description: 'Barang damage — arah keputusan klaim logistik / destroy',
-      defaultBinType: BinType.QUARANTINE,
+      defaultBinType: BinType.KEEP_LOG,
       sortOrder: 2,
     },
     {
@@ -30,15 +30,15 @@ export const DEFAULT_QC_OPTIONS: Array<{
       code: 'KEEP_WH',
       label: 'Keep WH',
       description: 'Barang milik gudang & akan dikembalikan ke WH',
-      defaultBinType: BinType.RESTOCK,
+      defaultBinType: BinType.KEEP_WH,
       sortOrder: 3,
     },
     {
       optionType: QcOptionType.CATEGORY,
       code: 'KEEP_PO',
       label: 'Keep PO',
-      description: 'Produk merchant / PO seller',
-      defaultBinType: BinType.OUTBOUND_STAGING,
+      description: 'Produk merchant / PO seller — DIAM di storage dulu, baru keluar kalau ada request penurunan dari RL (bukan ship-out langsung)',
+      defaultBinType: BinType.KEEP_PO,
       sortOrder: 4,
     },
 

@@ -71,6 +71,10 @@ enum BinType {
   SCRAP
   MERCHANT_RETURN
   OUTBOUND_STAGING
+  NOT_MATCH
+  KEEP_LOG
+  KEEP_WH
+  KEEP_PO
 }
 
 enum PackingStatus {
@@ -568,6 +572,9 @@ model InventoryBin {
   binType          BinType
   capacity         Int
   currentOccupancy Int      @default(0)
+  zone             Int?
+  rack             Int?
+  level            Int?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -575,6 +582,7 @@ model InventoryBin {
   currentItems       ReturnItem[]
   dispositionActions DispositionAction[]
 
+  @@unique([binType, zone, rack, level])
   @@index([binType])
   @@map("inventory_bins")
 }
