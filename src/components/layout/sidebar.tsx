@@ -45,6 +45,7 @@ const navItems: NavItem[] = [
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },
   { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
   { name: 'QC Configuration', href: '/qc-settings', icon: SlidersHorizontal, badge: 'Admin', roles: ['SUPER_ADMIN'] },
+  { name: 'Storage Config', href: '/storage-config', icon: Warehouse, badge: 'Admin', roles: ['SUPER_ADMIN'] },
   { name: 'Audit Trail Logs', href: '/reports', icon: ScrollText },
 ];
 

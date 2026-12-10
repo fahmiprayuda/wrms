@@ -22,6 +22,11 @@ const createOptionSchema = z.object({
       'QUARANTINE',
       'SCRAP',
       'MERCHANT_RETURN',
+      'OUTBOUND_STAGING',
+      'NOT_MATCH',
+      'KEEP_LOG',
+      'KEEP_WH',
+      'KEEP_PO',
     ])
     .optional()
     .nullable(),
@@ -41,6 +46,11 @@ const updateOptionSchema = z.object({
       'QUARANTINE',
       'SCRAP',
       'MERCHANT_RETURN',
+      'OUTBOUND_STAGING',
+      'NOT_MATCH',
+      'KEEP_LOG',
+      'KEEP_WH',
+      'KEEP_PO',
     ])
     .optional()
     .nullable(),

@@ -87,6 +87,10 @@ export const BinType = {
   SCRAP: 'SCRAP',
   MERCHANT_RETURN: 'MERCHANT_RETURN',
   OUTBOUND_STAGING: 'OUTBOUND_STAGING',
+  NOT_MATCH: 'NOT_MATCH',
+  KEEP_LOG: 'KEEP_LOG',
+  KEEP_WH: 'KEEP_WH',
+  KEEP_PO: 'KEEP_PO',
 } as const;
 export type BinType = (typeof BinType)[keyof typeof BinType];
 
