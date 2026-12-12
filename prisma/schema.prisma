@@ -23,6 +23,27 @@ enum UserRole {
   OPERATOR
 }
 
+/// Status investigasi barang yang tidak diterima Packer (Issue #36)
+enum InvestigationStatus {
+  OPEN /// Investigasi terbuka, barang tidak boleh diserahkan ke Packer
+  PENDING_BAC /// Fisik tidak ditemukan, data digantung sampai nomor BAC dicatat
+  RESOLVED /// Selesai: fisik ketemu (kasus 1) atau data QC direvisi (kasus 2)
+  CLOSED_LOST /// Final: barang hilang, ditutup dengan nomor BAC
+}
+
+/// Akar masalah hasil investigasi (Issue #36)
+enum InvestigationRootCause {
+  MISSED_HANDOVER /// Fisik ketinggalan di meja QC, tidak ikut diserahkan ke Packer
+  QC_INPUT_ERROR /// QC salah input Action Tindak Lanjut
+  NOT_FOUND /// Fisik tidak ditemukan
+}
+
+/// Metode QC menerima barang dari Inbound (Issue #36)
+enum ReceiveMethod {
+  SCAN
+  MANUAL
+}
+
 /// Tipe Bisnis / Kepemilikan Barang Blibli
 enum TradeType {
   TD /// Trade Discount (Beli Putus / 1P Gudang Blibli)
@@ -167,6 +188,12 @@ model User {
   outboundSchedulesCreated OutboundSchedule[] @relation("OutboundScheduleCreatedByUser")
   itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
 
+  // Investigasi barang yang tidak diterima Packer (Issue #36)
+  investigationsOpened      ItemInvestigation[] @relation("InvestigationOpenedByUser")
+  investigationsResolved    ItemInvestigation[] @relation("InvestigationResolvedByUser")
+  investigationsBacRecorded ItemInvestigation[] @relation("InvestigationBacRecordedByUser")
+  investigationsResponsible ItemInvestigation[] @relation("InvestigationResponsibleUser")
+
   @@map("users")
 }
 
@@ -263,6 +290,8 @@ model ReturnOrder {
   qcHandoverById              String? /// ID user admin yang menyerahkan ke QC
   qcReceivedAt                DateTime? /// Waktu tim QC menerima paket
   qcReceivedById              String? /// ID user QC yang menerima paket
+  qcReceiveMethod             ReceiveMethod? /// Metode penerimaan QC: SCAN atau MANUAL (fallback barcode rusak)
+  qcReceiveManualReason       String? /// Alasan wajib bila penerimaan MANUAL
   qcHandoverManifestId        String? /// Referensi ke surat jalan QC
   warehouseHandoverAt         DateTime? /// Waktu QC menyerahkan ke Admin Gudang
   warehouseHandoverById       String? /// ID user QC yang menyerahkan ke Admin Gudang
@@ -327,6 +356,8 @@ model ReturnShipment {
   qcHandoverManifestId        String?
   qcReceivedAt                DateTime?
   qcReceivedById              String?
+  qcReceiveMethod             ReceiveMethod?
+  qcReceiveManualReason       String?
   weightKg                    Float?
   warehouseHandoverAt         DateTime?
   warehouseHandoverById       String?
@@ -414,6 +445,7 @@ model ReturnItem {
   outboundHandoverManifest OutboundHandoverManifest? @relation(fields: [outboundHandoverManifestId], references: [id], onDelete: SetNull)
   outboundSchedule         OutboundSchedule?
   outboundReleasedBy       User?                     @relation("ItemOutboundReleasedByUser", fields: [outboundReleasedById], references: [id], onDelete: SetNull)
+  investigations           ItemInvestigation[]
 
   @@index([returnOrderId])
   @@index([sku])
@@ -445,6 +477,41 @@ model OutboundSchedule {
   @@map("outbound_schedules")
 }
 
+/// ItemInvestigation - Investigasi barang yang dikembalikan Packer karena fisik tidak diterima (Issue #36).
+/// Barang dengan investigasi OPEN/PENDING_BAC tidak boleh diserahkan ke Packer.
+model ItemInvestigation {
+  id                String                  @id @default(cuid())
+  returnItemId      String
+  packerManifestId  String? /// Manifest asal tempat Packer menolak barang
+  status            InvestigationStatus     @default(OPEN)
+  rootCause         InvestigationRootCause?
+  openedAt          DateTime                @default(now())
+  openedById        String /// Packer yang mengembalikan barang
+  packerNotes       String /// Alasan Packer (wajib)
+  resolvedAt        DateTime?
+  resolvedById      String?
+  resolutionNotes   String?
+  bacNumber         String? /// Nomor BAC (ditangani pihak lain), bukti penutupan CLOSED_LOST
+  bacRecordedAt     DateTime?
+  bacRecordedById   String?
+  responsibleUserId String? /// Penerima terakhir yang mengonfirmasi fisik (diturunkan dari rantai serah terima)
+  responsibleStage  String?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  returnItem      ReturnItem              @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  packerManifest  PackerHandoverManifest? @relation(fields: [packerManifestId], references: [id], onDelete: SetNull)
+  openedBy        User                    @relation("InvestigationOpenedByUser", fields: [openedById], references: [id], onDelete: Restrict)
+  resolvedBy      User?                   @relation("InvestigationResolvedByUser", fields: [resolvedById], references: [id], onDelete: SetNull)
+  bacRecordedBy   User?                   @relation("InvestigationBacRecordedByUser", fields: [bacRecordedById], references: [id], onDelete: SetNull)
+  responsibleUser User?                   @relation("InvestigationResponsibleUser", fields: [responsibleUserId], references: [id], onDelete: SetNull)
+
+  @@index([returnItemId])
+  @@index([status])
+  @@index([packerManifestId])
+  @@map("item_investigations")
+}
+
 /// PackerHandoverManifest - Surat Jalan Serah Terima barang Ship-Out (Petugas Disposisi -> Tim Packer)
 model PackerHandoverManifest {
   id                   String    @id @default(cuid())
@@ -461,6 +528,7 @@ model PackerHandoverManifest {
   handedOverBy     User         @relation("PackerManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
   receivedByPacker User?        @relation("PackerManifestReceivedByUser", fields: [receivedByPackerId], references: [id], onDelete: SetNull)
   returnItems      ReturnItem[]
+  investigations   ItemInvestigation[]
 
   @@index([manifestNumber])
   @@index([createdAt])

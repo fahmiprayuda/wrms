@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
 import { isShipOutDisposition } from '@/constants/rma';
 import { summarizePackerManifest } from '@/lib/packer-manifest';
+import { BLOCKING_INVESTIGATION_STATUSES, openInvestigationWithinTx } from '@/services/investigation-service';
 import {
     reserveBinCapacityWithinTx,
     releaseBinCapacityWithinTx,
@@ -27,6 +28,10 @@ export const processPackerReceiptSchema = z
     .refine((v) => v.receiveItemIds.length + v.returnToQcItemIds.length > 0, {
         message: 'Pilih minimal 1 barang untuk diterima atau dikembalikan ke QC.',
         path: ['receiveItemIds'],
+    })
+    .refine((v) => v.returnToQcItemIds.length === 0 || (v.returnNotes?.length ?? 0) >= 5, {
+        message: 'Catatan wajib diisi (minimal 5 karakter) saat mengembalikan barang ke QC, sebagai bahan investigasi.',
+        path: ['returnNotes'],
     })
     .refine((v) => !v.receiveItemIds.some((id) => v.returnToQcItemIds.includes(id)), {
         message: 'Satu barang tidak boleh sekaligus diterima dan dikembalikan ke QC.',
@@ -65,7 +70,12 @@ export class PackerService {
      */
     static async getPendingPackingQueue() {
         return await prisma.returnItem.findMany({
-            where: { packingStatus: 'PENDING_PACKING', packerHandoverManifestId: null },
+            where: {
+                packingStatus: 'PENDING_PACKING',
+                packerHandoverManifestId: null,
+                // Barang yang sedang/sudah diinvestigasi (OPEN, PENDING_BAC, CLOSED_LOST) tidak boleh diserahkan.
+                investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
+            },
             orderBy: { updatedAt: 'desc' },
             include: {
                 returnOrder: {
@@ -188,6 +198,10 @@ export class PackerService {
                 where: { id: { in: itemIds } },
                 include: {
                     dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1 },
+                    investigations: {
+                        where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
+                        select: { status: true },
+                    },
                 },
             });
 
@@ -204,6 +218,12 @@ export class PackerService {
                 if (item.packerHandoverManifestId) {
                     throw new Error(
                         `Barang "${item.sku}" sudah ada di manifest serah terima ke Packer yang belum divalidasi. Tidak bisa diserahkan dua kali.`
+                    );
+                }
+                if (item.investigations.length > 0) {
+                    throw new Error(
+                        `Barang "${item.sku}" sedang/sudah diinvestigasi (${item.investigations[0].status}). ` +
+                        'Selesaikan investigasinya di room Investigasi sebelum diserahkan ke Packer.'
                     );
                 }
                 const lastAction = item.dispositionActions[0]?.actionType;
@@ -267,7 +287,9 @@ export class PackerService {
      * - `receiveItemIds`    : barang yang fisiknya sudah ada -> READY_TO_PACK + alokasi bin
      *                         OUTBOUND_STAGING (di sini, saat fisik benar-benar diterima).
      * - `returnToQcItemIds` : aksi "Actual fisik tidak diterima, kembalikan ke QC" -> barang
-     *                         dilepas dari manifest dan kembali ke antrean serah terima QC.
+     *                         dilepas dari manifest dan masuk room INVESTIGASI di sisi QC
+     *                         (catatan wajib). Barang baru bisa diserahkan lagi setelah QC
+     *                         menyelesaikan investigasinya.
      * - Barang yang tidak dipilih TETAP pending di manifest (tidak otomatis dikembalikan ke QC)
      *   dan bisa diproses di kesempatan berikutnya.
      * - Manifest otomatis ditutup (packerConfirmedAt) saat tidak ada lagi barang pending.
@@ -389,6 +411,17 @@ export class PackerService {
                         performedById: packerUserId,
                     })),
                 });
+
+                // Barang masuk room Investigasi (QC menelusuri: ketinggalan / salah input / hilang)
+                for (const item of toReturn) {
+                    await openInvestigationWithinTx(tx, {
+                        returnItemId: item.id,
+                        packerManifestId: manifest.id,
+                        manifestNumber: manifest.manifestNumber,
+                        packerNotes: validated.returnNotes as string,
+                        openedById: packerUserId,
+                    });
+                }
             }
 
             // 3) Tutup manifest otomatis kalau tidak ada lagi barang pending

@@ -126,7 +126,9 @@ export function QcManifestReceiptPanel({
 }: QcManifestReceiptPanelProps) {
   const [filterMode, setFilterMode] = useState<'PENDING' | 'ALL'>('PENDING');
   const [scanInput, setScanInput] = useState('');
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  // Fallback manual (barcode rusak): baris yang sedang diisi alasannya.
+  const [manualRowKey, setManualRowKey] = useState<string | null>(null);
+  const [manualReason, setManualReason] = useState('');
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'warning' | 'error';
@@ -167,9 +169,15 @@ export function QcManifestReceiptPanel({
         new Date(a.manifest.createdAt).getTime()
     );
 
+  // Penerimaan QC wajib berbasis scan fisik (Issue #36). MANUAL hanya fallback barcode rusak.
+  type ReceiveEvidence =
+    | { method: 'SCAN'; scannedCode: string }
+    | { method: 'MANUAL'; manualReason: string };
+
   const submitValidation = async (
     rowsToValidate: ManifestRow[],
-    actionKey: string
+    actionKey: string,
+    evidence: ReceiveEvidence
   ) => {
     if (rowsToValidate.length === 0) return;
 
@@ -187,7 +195,7 @@ export function QcManifestReceiptPanel({
       const res = await fetch('/api/inspection/receive-manifest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shipmentIds, orderIds }),
+        body: JSON.stringify({ shipmentIds, orderIds, ...evidence }),
       });
       const json = await res.json();
 
@@ -199,13 +207,8 @@ export function QcManifestReceiptPanel({
         return;
       }
 
-      setSelectedKeys((prev) => {
-        const next = new Set(prev);
-        for (const r of rowsToValidate) {
-          next.delete(r.rowKey);
-        }
-        return next;
-      });
+      setManualRowKey(null);
+      setManualReason('');
 
       setFeedback({
         type: 'success',
@@ -237,7 +240,7 @@ export function QcManifestReceiptPanel({
     if (matchedManifest) {
       setFeedback({
         type: 'warning',
-        message: `Menampilkan manifest ${matchedManifest.manifest.manifestNumber}. Scan RMA/Resi atau centang barang untuk validasi penerimaan.`,
+        message: `Menampilkan manifest ${matchedManifest.manifest.manifestNumber}. Scan RMA/Resi paketnya untuk memvalidasi penerimaan fisik.`,
       });
       return;
     }
@@ -270,34 +273,9 @@ export function QcManifestReceiptPanel({
     }
 
     setScanInput('');
-    await submitValidation([pendingRow], `scan-${pendingRow.rowKey}`);
-  };
-
-  const toggleRow = (rowKey: string) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(rowKey)) {
-        next.delete(rowKey);
-      } else {
-        next.add(rowKey);
-      }
-      return next;
-    });
-  };
-
-  const toggleSelectAllPendingInManifest = (rows: ManifestRow[]) => {
-    const pendingRows = rows.filter((r) => !r.qcReceivedAt);
-    const allSelected =
-      pendingRows.length > 0 && pendingRows.every((r) => selectedKeys.has(r.rowKey));
-
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (allSelected) {
-        for (const r of pendingRows) next.delete(r.rowKey);
-      } else {
-        for (const r of pendingRows) next.add(r.rowKey);
-      }
-      return next;
+    await submitValidation([pendingRow], `scan-${pendingRow.rowKey}`, {
+      method: 'SCAN',
+      scannedCode: code,
     });
   };
 
@@ -310,7 +288,7 @@ export function QcManifestReceiptPanel({
         <div className="flex flex-col md:flex-row md:items-center gap-4">
           <div className="flex-1">
             <label className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider block mb-1.5">
-              Scan to Validate QC Receipt (RMA / AWB / Manifest No.)
+              Scan to Validate QC Receipt — wajib scan RMA / AWB (atau cari Manifest No.)
             </label>
             <div className="relative flex items-center">
               <ScanBarcode className="w-4 h-4 text-[#0A66C2] absolute left-3 pointer-events-none" />
@@ -362,11 +340,11 @@ export function QcManifestReceiptPanel({
             className={clsx(
               'mt-3 p-2.5 rounded border text-xs flex items-center gap-2',
               feedback.type === 'success' &&
-                'bg-emerald-50 border-emerald-200 text-emerald-800',
+              'bg-emerald-50 border-emerald-200 text-emerald-800',
               feedback.type === 'warning' &&
-                'bg-amber-50 border-amber-200 text-amber-800',
+              'bg-amber-50 border-amber-200 text-amber-800',
               feedback.type === 'error' &&
-                'bg-rose-50 border-rose-200 text-rose-700'
+              'bg-rose-50 border-rose-200 text-rose-700'
             )}
           >
             {feedback.type === 'success' ? (
@@ -389,11 +367,6 @@ export function QcManifestReceiptPanel({
       ) : (
         visibleManifests.map(({ manifest, rows, receivedCount, pendingCount }) => {
           const pendingRows = rows.filter((r) => !r.qcReceivedAt);
-          const selectedInManifest = pendingRows.filter((r) =>
-            selectedKeys.has(r.rowKey)
-          );
-          const allPendingSelected =
-            pendingRows.length > 0 && selectedInManifest.length === pendingRows.length;
 
           return (
             <div
@@ -436,31 +409,10 @@ export function QcManifestReceiptPanel({
                 </div>
 
                 {pendingRows.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={
-                      selectedInManifest.length === 0 ||
-                      submittingKey === `batch-${manifest.id}`
-                    }
-                    onClick={() =>
-                      submitValidation(selectedInManifest, `batch-${manifest.id}`)
-                    }
-                    className={clsx(
-                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors',
-                      selectedInManifest.length > 0
-                        ? 'bg-[#0A66C2] text-white hover:bg-[#08539e]'
-                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                    )}
-                  >
-                    {submittingKey === `batch-${manifest.id}` ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <PackageCheck className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      Validate &amp; Receive Selected ({selectedInManifest.length})
-                    </span>
-                  </button>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <ScanBarcode className="w-3.5 h-3.5 text-[#0A66C2]" />
+                    Scan RMA / AWB tiap paket untuk menerima
+                  </span>
                 )}
               </div>
 
@@ -469,17 +421,6 @@ export function QcManifestReceiptPanel({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/50 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                      <th className="py-2.5 px-4 w-10">
-                        {pendingRows.length > 0 && (
-                          <input
-                            type="checkbox"
-                            checked={allPendingSelected}
-                            onChange={() => toggleSelectAllPendingInManifest(rows)}
-                            className="rounded border-slate-300 text-[#0A66C2] focus:ring-[#0A66C2]"
-                            title="Pilih semua yang belum divalidasi"
-                          />
-                        )}
-                      </th>
                       <th className="py-2.5 px-4">RMA Code</th>
                       <th className="py-2.5 px-4">Product Name</th>
                       <th className="py-2.5 px-4 text-center">Quantity</th>
@@ -501,15 +442,6 @@ export function QcManifestReceiptPanel({
                             isReceived ? 'bg-emerald-50/20' : 'hover:bg-slate-50/80'
                           )}
                         >
-                          <td className="py-2.5 px-4">
-                            <input
-                              type="checkbox"
-                              disabled={isReceived}
-                              checked={!isReceived && selectedKeys.has(row.rowKey)}
-                              onChange={() => toggleRow(row.rowKey)}
-                              className="rounded border-slate-300 text-[#0A66C2] focus:ring-[#0A66C2] disabled:opacity-40"
-                            />
-                          </td>
                           <td className="py-2.5 px-4 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <Link
@@ -570,21 +502,60 @@ export function QcManifestReceiptPanel({
                               <span className="text-[11px] text-slate-400">
                                 In QC Queue
                               </span>
+                            ) : manualRowKey === row.rowKey ? (
+                              <div className="flex flex-col items-end gap-1.5">
+                                <input
+                                  autoFocus
+                                  value={manualReason}
+                                  onChange={(e) => setManualReason(e.target.value)}
+                                  placeholder="Alasan (mis. barcode rusak)"
+                                  className="w-56 px-2 py-1 rounded border border-slate-300 text-xs"
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isRowSubmitting || manualReason.trim().length < 5}
+                                    onClick={() =>
+                                      submitValidation([row], `row-${row.rowKey}`, {
+                                        method: 'MANUAL',
+                                        manualReason: manualReason.trim(),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-600 text-white hover:bg-amber-700 text-xs font-medium transition-colors disabled:opacity-50"
+                                  >
+                                    {isRowSubmitting ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <PackageCheck className="w-3 h-3" />
+                                    )}
+                                    <span>Terima manual</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setManualRowKey(null);
+                                      setManualReason('');
+                                    }}
+                                    className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-xs hover:bg-slate-50"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                                <span className="text-[10px] text-amber-700">
+                                  Dicatat sebagai MANUAL (tanpa bukti scan) untuk penelusuran.
+                                </span>
+                              </div>
                             ) : (
                               <button
                                 type="button"
-                                disabled={isRowSubmitting}
-                                onClick={() =>
-                                  submitValidation([row], `row-${row.rowKey}`)
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0A66C2] text-[#0A66C2] bg-white hover:bg-blue-50 text-xs font-medium transition-colors disabled:opacity-50"
+                                onClick={() => {
+                                  setManualRowKey(row.rowKey);
+                                  setManualReason('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-600 bg-white hover:bg-slate-50 text-xs font-medium transition-colors"
+                                title="Hanya jika barcode rusak / tidak terbaca"
                               >
-                                {isRowSubmitting ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <PackageCheck className="w-3 h-3" />
-                                )}
-                                <span>Validate</span>
+                                <span>Barcode rusak?</span>
                               </button>
                             )}
                           </td>

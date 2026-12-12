@@ -4,6 +4,12 @@ import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import { createInspectionSchema, type CreateInspectionInput } from '@/lib/validators/schemas';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
 import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
+import { qcReceiveSchema, scannedCodeMatches, type QcReceiveInput } from '@/lib/qc-receive';
+import { allowsReQc } from '@/lib/investigation';
+import {
+  completeReQcInvestigationWithinTx,
+  getActiveInvestigationWithinTx,
+} from '@/services/investigation-service';
 
 export interface InspectionSubmissionResult {
   inspectionRecord: {
@@ -89,6 +95,24 @@ export class InspectionService {
       );
       const shipOutAction = resolveShipOutDispositionFromQcAction(validated.qcActionCode);
       let disposition: DispositionResult = strategyRecommendation;
+
+      // Barang yang sedang diinvestigasi (dikembalikan Packer) hanya boleh di-QC ulang bila QC
+      // sudah membukanya untuk revisi (kasus 2: salah input Action). Barang yang dinyatakan
+      // hilang (BAC) tidak bisa di-QC lagi.
+      const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
+      if (activeInvestigation && !allowsReQc(activeInvestigation)) {
+        throw new Error(
+          `Barang "${item.sku}" sedang diinvestigasi (${activeInvestigation.status}). ` +
+          'Revisi hasil QC hanya bisa dilakukan setelah QC memilih "Salah input Action — revisi QC" di room Investigasi.'
+        );
+      }
+      const lostInvestigation = await tx.itemInvestigation.findFirst({
+        where: { returnItemId: item.id, status: 'CLOSED_LOST' },
+        select: { id: true },
+      });
+      if (lostInvestigation) {
+        throw new Error(`Barang "${item.sku}" sudah dinyatakan hilang (BAC). Hasil QC tidak bisa diubah.`);
+      }
 
       // Barang yang sudah masuk manifest serah terima QC -> Packer tidak boleh di-QC ulang,
       // supaya data keputusan tidak berubah saat fisiknya sudah/sedang berpindah tangan.
@@ -208,6 +232,17 @@ export class InspectionService {
             performedById: inspectorId,
           },
         });
+      }
+
+      // 6c. Re-QC kasus 2 selesai -> tutup investigasi (RESOLVED).
+      if (activeInvestigation) {
+        await completeReQcInvestigationWithinTx(
+          tx,
+          activeInvestigation.id,
+          { status: activeInvestigation.status, rootCause: activeInvestigation.rootCause },
+          inspectorId,
+          { qcActionCode: validated.qcActionCode, shipOut: Boolean(shipOutAction) }
+        );
       }
 
       // 7. Catat Audit Log (Immutable Audit Trail)
@@ -467,18 +502,20 @@ export class InspectionService {
   }
 
   /**
-   * Validasi & terima parsial item/kedatangan dalam manifest QC oleh petugas QC
+   * Validasi & terima parsial item/kedatangan dalam manifest QC oleh petugas QC.
+   * Penerimaan WAJIB lewat scan (kode harus cocok dengan RMA/AWB). Fallback MANUAL hanya
+   * untuk barcode rusak, dengan alasan wajib, dan ditandai sebagai MANUAL (Issue #36).
    */
   static async receiveQcManifestItems(
-    input: { shipmentIds?: string[]; orderIds?: string[] },
+    input: QcReceiveInput,
     receivedById: string
   ) {
-    const shipmentIds = Array.from(new Set(input.shipmentIds || [])).filter(Boolean);
-    const orderIds = Array.from(new Set(input.orderIds || [])).filter(Boolean);
-
-    if (shipmentIds.length === 0 && orderIds.length === 0) {
-      throw new Error('Pilih minimal 1 paket/RMA untuk divalidasi masuk ke antrean QC.');
-    }
+    const validated = qcReceiveSchema.parse(input);
+    const shipmentIds = Array.from(new Set(validated.shipmentIds || [])).filter(Boolean);
+    const orderIds = Array.from(new Set(validated.orderIds || [])).filter(Boolean);
+    const method = validated.method;
+    const scannedCode = validated.scannedCode || null;
+    const manualReason = method === 'MANUAL' ? validated.manualReason || null : null;
 
     const now = new Date();
 
@@ -506,12 +543,25 @@ export class InspectionService {
               `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah divalidasi & diterima QC sebelumnya.`
             );
           }
+          if (
+            method === 'SCAN' &&
+            !scannedCodeMatches(scannedCode as string, {
+              rmaNumber: sh.returnOrder.rmaNumber,
+              trackingNumber: sh.trackingNumber,
+            })
+          ) {
+            throw new Error(
+              `Kode scan "${scannedCode}" tidak cocok dengan RMA/resi paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}).`
+            );
+          }
 
           await tx.returnShipment.update({
             where: { id: sh.id },
             data: {
               qcReceivedAt: now,
               qcReceivedById: receivedById,
+              qcReceiveMethod: method,
+              qcReceiveManualReason: manualReason,
             },
           });
 
@@ -521,6 +571,8 @@ export class InspectionService {
               data: {
                 qcReceivedAt: now,
                 qcReceivedById: receivedById,
+                qcReceiveMethod: method,
+                qcReceiveManualReason: manualReason,
               },
             });
           }
@@ -536,6 +588,9 @@ export class InspectionService {
                 shipmentSeq: sh.shipmentSeq,
                 qcReceivedAt: now.toISOString(),
                 qcReceivedById: receivedById,
+                receiveMethod: method,
+                scannedCode,
+                manualReason,
               },
               performedById: receivedById,
             },
@@ -561,12 +616,23 @@ export class InspectionService {
           if (ord.qcReceivedAt) {
             throw new Error(`RMA ${ord.rmaNumber} sudah divalidasi & diterima QC sebelumnya.`);
           }
+          if (
+            method === 'SCAN' &&
+            !scannedCodeMatches(scannedCode as string, {
+              rmaNumber: ord.rmaNumber,
+              trackingNumber: ord.trackingNumber,
+            })
+          ) {
+            throw new Error(`Kode scan "${scannedCode}" tidak cocok dengan RMA/resi ${ord.rmaNumber}.`);
+          }
 
           await tx.returnOrder.update({
             where: { id: ord.id },
             data: {
               qcReceivedAt: now,
               qcReceivedById: receivedById,
+              qcReceiveMethod: method,
+              qcReceiveManualReason: manualReason,
             },
           });
 
@@ -580,6 +646,9 @@ export class InspectionService {
                 rmaNumber: ord.rmaNumber,
                 qcReceivedAt: now.toISOString(),
                 qcReceivedById: receivedById,
+                receiveMethod: method,
+                scannedCode,
+                manualReason,
               },
               performedById: receivedById,
             },
