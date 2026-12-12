@@ -2,6 +2,8 @@ import React from 'react';
 import { prisma } from '@/lib/prisma';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PackerService } from '@/services/packer-service';
+import { InvestigationService } from '@/services/investigation-service';
+import { auth } from '@/lib/auth';
 import { QcHandoverLanes } from '@/components/warehouse-handover/qc-handover-lanes';
 
 export const metadata = {
@@ -22,6 +24,8 @@ export default async function QcHandoverPage() {
     packerPending,
     packerStaff,
     packerManifests,
+    investigations,
+    session,
   ] = await Promise.all([
     WarehouseHandoverService.getReadyForScHandover(),
     WarehouseHandoverService.getWarehouseManifests(),
@@ -31,6 +35,8 @@ export default async function QcHandoverPage() {
     PackerService.getPendingPackingQueue(),
     PackerService.getPackerStaff(),
     PackerService.getPackerManifestsForQc(),
+    InvestigationService.getInvestigations(),
+    auth(),
   ]);
 
   return (
@@ -44,6 +50,9 @@ export default async function QcHandoverPage() {
       packerStaff={packerStaff as any}
       packerWaitingManifests={packerManifests.waiting as any}
       packerHistoryManifests={packerManifests.history as any}
+      investigationsActive={investigations.active as any}
+      investigationsClosed={investigations.closed as any}
+      currentRole={session?.user?.role ?? null}
     />
   );
 }

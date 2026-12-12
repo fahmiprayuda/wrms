@@ -72,8 +72,20 @@ describe('Packer Service Module Unit Tests', () => {
                 manifestId: 'm1',
                 receiveItemIds: ['a'],
                 returnToQcItemIds: ['b'],
+                returnNotes: 'Barang b tidak ada di troli',
             });
             expect(r.success).toBe(true);
+        });
+
+        it('menolak aksi kembalikan ke QC tanpa catatan (catatan jadi bahan investigasi)', () => {
+            const noNote = processPackerReceiptSchema.safeParse({ manifestId: 'm1', returnToQcItemIds: ['b'] });
+            expect(noNote.success).toBe(false);
+            const shortNote = processPackerReceiptSchema.safeParse({
+                manifestId: 'm1',
+                returnToQcItemIds: ['b'],
+                returnNotes: 'tdk',
+            });
+            expect(shortNote.success).toBe(false);
         });
 
         it('menolak payload tanpa barang sama sekali', () => {

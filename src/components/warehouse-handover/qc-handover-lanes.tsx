@@ -8,6 +8,7 @@ import {
     QcPackerHandoverView,
     type QcPackerManifest,
 } from '@/components/warehouse-handover/qc-packer-handover-view';
+import type { InvestigationRow } from '@/components/warehouse-handover/qc-investigation-tab';
 
 interface StaffOption {
     id: string;
@@ -28,6 +29,9 @@ interface QcHandoverLanesProps {
     packerStaff: StaffOption[];
     packerWaitingManifests: QcPackerManifest[];
     packerHistoryManifests: QcPackerManifest[];
+    investigationsActive: InvestigationRow[];
+    investigationsClosed: InvestigationRow[];
+    currentRole: string | null;
 }
 
 type Lane = 'SC' | 'PACKER';
@@ -47,6 +51,9 @@ export function QcHandoverLanes({
     packerStaff,
     packerWaitingManifests,
     packerHistoryManifests,
+    investigationsActive,
+    investigationsClosed,
+    currentRole,
 }: QcHandoverLanesProps) {
     const [lane, setLane] = useState<Lane>('SC');
 
@@ -104,6 +111,9 @@ export function QcHandoverLanes({
                         packerStaff={packerStaff}
                         waitingManifests={packerWaitingManifests}
                         historyManifests={packerHistoryManifests}
+                        investigationsActive={investigationsActive}
+                        investigationsClosed={investigationsClosed}
+                        currentRole={currentRole}
                     />
                 </div>
             )}

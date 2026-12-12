@@ -180,13 +180,21 @@ export function PackerClientView({
             return;
         }
 
-        if (
-            action === 'return' &&
-            !window.confirm(
-                `${ids.length} barang akan dikembalikan ke QC karena fisiknya tidak diterima, dan keluar dari manifest ini. Lanjutkan?`
-            )
-        ) {
-            return;
+        if (action === 'return') {
+            if ((returnNotes[m.id]?.trim().length ?? 0) < 5) {
+                setMessage({
+                    type: 'error',
+                    text: 'Catatan wajib diisi (minimal 5 karakter) saat mengembalikan barang ke QC, sebagai bahan investigasi.',
+                });
+                return;
+            }
+            if (
+                !window.confirm(
+                    `${ids.length} barang akan dikembalikan ke QC dan masuk room Investigasi karena fisiknya tidak diterima. Barang keluar dari manifest ini. Lanjutkan?`
+                )
+            ) {
+                return;
+            }
         }
 
         setIsSubmitting(true);
@@ -426,13 +434,18 @@ export function PackerClientView({
                                         <input
                                             value={returnNotes[m.id] ?? ''}
                                             onChange={(e) => setReturnNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                                            placeholder="Catatan (opsional) untuk pengembalian ke QC"
+                                            placeholder="Alasan wajib untuk pengembalian ke QC (bahan investigasi)"
                                             className="px-3 py-1.5 rounded-md border border-slate-300 text-xs w-72"
                                         />
                                         <Button
                                             size="sm"
                                             variant="outline"
-                                            disabled={isSubmitting || !canProcess || picked.size === 0}
+                                            disabled={
+                                                isSubmitting ||
+                                                !canProcess ||
+                                                picked.size === 0 ||
+                                                (returnNotes[m.id]?.trim().length ?? 0) < 5
+                                            }
                                             onClick={() => handleProcessManifest(m, 'return')}
                                         >
                                             Actual fisik tidak diterima, kembalikan ke QC ({picked.size})
