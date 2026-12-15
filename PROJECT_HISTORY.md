@@ -163,3 +163,41 @@
     - Immutable ledger viewer menampilkan seluruh aktivitas gudang dengan filter aksi, pencarian, dan expandable diff `previousState` ➔ `newState`.
   - **Production Build**: `npm run build` sukses (16 routes / 15 app routes + `/_not-found`).
   - ✅ **144 Unit Tests** — ALL PASSING (10 test files, termasuk `tests/services/disposition-execution.test.ts`).
+- **[2026-12-07 09:00] Milestone 7 - Modul Packer: Disposisi Ship-Out ➔ Packer ➔ Outbound**:
+  - **Masalah yang diperbaiki**: `DispositionExecutionService` memperlakukan `RETURN_TO_MERCHANT` sama seperti disposisi storage (langsung `SETTLED`), padahal barang belum dikemas/diserahkan secara fisik.
+  - **Schema**: Enum baru `PackingStatus` (`NOT_APPLICABLE` ➔ `PENDING_PACKING` ➔ `READY_TO_PACK` ➔ `PACKED` ➔ `HANDED_TO_OUTBOUND`), `RETURN_TO_CUSTOMER` (baru di `DispositionType`), `OUTBOUND_STAGING` (baru di `BinType`). Model baru `PackerHandoverManifest` & `OutboundHandoverManifest`.
+  - **`PackerService` & `OutboundHandoverService`** (baru): queue management, handover manifest, konfirmasi terima, packing (dengan `packageCode` shared per box), serah terima ke Outbound.
+  - **Integrasi ke `DispositionExecutionService`**: validasi bin wajib `OUTBOUND_STAGING` untuk disposisi ship-out, auto-set `packingStatus`.
+  - **UI `/packer`**: 3 tab (Menunggu Serah Terima, Meja Kerja Packing, Siap ke Outbound). API baru: `/api/packer`, `/api/packer/handover`, `/api/outbound-handover`.
+  - ✅ **171 Unit Tests** — ALL PASSING.
+- **[2026-12-08 10:00] Milestone 8 - Fix Alur Stock Control: Validasi Fisik QC➔SC Terintegrasi dengan Putaway**:
+  - **Masalah yang diperbaiki**: `confirmScReceipt` hanya stamp timestamp tanpa validasi qty/berat aktual, dan putaway berjalan sendiri di halaman terpisah (`/disposition`) tanpa terhubung ke proses serah terima.
+  - **Refactor penting**: logic inti `executeDisposition` diekstrak jadi `executeDispositionWithinTx` (function standalone, menerima `tx` dari transaksi caller) — memungkinkan dipanggil dari dalam transaksi SC tanpa nested `$transaction`.
+  - **Schema**: Enum baru `ScValidationStatus` (`PENDING`/`MATCHED`/`DISCREPANCY`/`RESOLVED`), field validasi di `ReturnOrder` & `ReturnShipment`.
+  - **`WarehouseHandoverService`**: `confirmScReceipt` lama dihapus total, diganti `recordScValidationAndPutaway` (validasi qty + berat dengan toleransi `WEIGHT_DISCREPANCY_ABSOLUTE_KG`/`PERCENT`, match ➔ langsung putaway dalam transaksi yang sama; mismatch ➔ `DISCREPANCY`, ditahan) dan `resolveScDiscrepancy`.
+  - **UI**: 2 tab baru di `/qc-handover` — "Validasi & Putaway" dan "Discrepancy" (`sc-validation-tab.tsx`).
+  - ✅ **182 Unit Tests** — ALL PASSING.
+- **[2026-12-09 11:00] Milestone 9 - Modul RL (Penjadwalan Outbound) & Reconciliation + HOLD di Tim Outbound**:
+  - **Schema**: Enum baru `OutboundDestinationType`, `OutboundReconciliationStatus`. Model baru `OutboundSchedule` (1 jadwal aktif per `ReturnItem`, upsert-based untuk re-schedule). Field reconciliation baru di `ReturnItem`.
+  - **`RlScheduleService`** (baru): `createOrUpdateSchedule`, `getScheduleBoard`, `deleteSchedule`, `searchShipOutItems`.
+  - **`OutboundHandoverService.confirmOutboundReceipt`**: diperluas jadi reconciliation penuh terhadap jadwal RL via helper `checkReconciliation` (shared dengan `resolveOutboundHold`) — item tanpa jadwal ➔ `HOLD_UNSCHEDULED`, tujuan tidak cocok ➔ `HOLD_MISMATCH`, cocok ➔ `MATCHED`/`RELEASED`.
+  - **UI**: Halaman baru `/rl-schedule` (Input Jadwal Harian, Menunggu Kedatangan Fisik) dan `/outbound-holds` (monitoring HOLD + aging + retry). Badge merah dinamis di sidebar untuk jumlah HOLD aktif.
+  - **Catatan scope**: reconciliation hanya untuk destinasi `MERCHANT`/`CUSTOMER`; `SUPPLIER`/`SERVICE_CENTER` dicatat untuk visibilitas RL saja.
+  - ✅ **~193 Unit Tests** — ALL PASSING.
+- **[2026-12-11 09:00] Milestone 10 - Auto-Branch Handover Ship-Out Tepat Saat QC Selesai**:
+  - **Masalah yang diperbaiki**: percabangan ship-out vs storage baru terjadi setelah seseorang manual membuka Disposition Engine, padahal di real workflow percabangan terjadi persis saat QC menentukan actionType.
+  - **`InspectionService.recordInspection`**: setelah rekomendasi Strategy Pattern dihitung, disposisi ship-out (`isShipOutDisposition`) langsung di-auto-execute dalam transaksi yang sama (reuse `executeDispositionWithinTx`), dengan bin `OUTBOUND_STAGING` dipilih otomatis via `findAvailableBinByType` (fetch-then-filter, karena Prisma tidak bisa compare 2 kolom di `where`). Guard: hanya jalan kalau `packingStatus` masih `NOT_APPLICABLE` (cegah double-execute saat Re-QC).
+  - **`WarehouseHandoverService.getReadyForScHandover`**: exclude order yang semua item-nya sudah ship-out (known limitation: order campuran tetap muncul, granularity handover masih per-order).
+  - ✅ **207 Unit Tests** — ALL PASSING.
+- **[2026-12-14 14:00] Milestone 11 - Bug Fix Pasca Integrasi (M7-M10) & Restrukturisasi Alur Handover**:
+  - **Bug fix**: `findAvailableBinByType` dipertegas tipenya jadi `BinType` (bukan `string`, cegah `TS2322`); `DispositionAction.orderBy` salah nama field (`performedAt` ➔ `executedAt`, field yang benar-benar ada cuma `performedById`); dead code tombol "Confirm Receipt" lama di `/disposition` yang masih manggil API shape lama (pre-Milestone 8) dihapus, diganti banner pengarah ke `/qc-handover`.
+  - **Restrukturisasi alur handover (QC ➔ SC vs QC ➔ Packer jadi 2 jalur eksplisit)**: `/qc-handover` dipecah jadi 2 lane terpisah (`qc-handover-lanes.tsx`) — serah terima ke SC dan serah terima ke Packer (`qc-packer-handover-view.tsx`) — sehingga aksi "pilih petugas Packer & serahkan" pindah dari `/packer` ke `/qc-handover`; `/packer` murni jadi meja kerja Packer (konfirmasi terima ➔ packing ➔ serah ke Outbound). Logic manifest diekstrak ke `src/lib/packer-manifest.ts` (pure function, dengan unit test sendiri).
+  - **Tambahan**: `prisma/seed-bins.ts` — seed bin idempotent (skip kalau sudah ada, tidak pernah delete), alternatif dari `seed.ts` yang destruktif.
+  - ✅ **Seluruh test suite tetap hijau pasca restrukturisasi.**
+- **[2026-12-16 10:00] Milestone 12 - Storage Bin Management: Halaman Create Storage Khusus Super Admin**:
+  - **Masalah yang diperbaiki**: kategori storage real di lapangan (Notmatch, Keep Log, Keep WH, Keep PO — sudah ada sebagai `QcConfigOption.CATEGORY`) collapse ke `BinType` generik (`QUARANTINE`/`RESTOCK`), menyebabkan Notmatch & Keep Log ketumpuk di bin yang sama secara sistem. Bin baru juga cuma bisa ditambah lewat seed script, tidak ada UI untuk operasional.
+  - **Schema**: 4 `BinType` baru (`NOT_MATCH`, `KEEP_LOG`, `KEEP_WH`, `KEEP_PO`), field struktural `zone`/`rack`/`level` di `InventoryBin` + unique constraint kombinasi kategori+koordinat.
+  - **Koreksi data**: `defaultBinType` tiap kategori di `seed-qc-options.ts` diarahkan ke BinType masing-masing (termasuk pembatalan keputusan `KEEP_PO ➔ OUTBOUND_STAGING` dari Milestone 7 — berdasarkan klarifikasi alur bisnis, Keep PO disimpan dulu di storage, bukan ship-out langsung, sampai ada request penurunan dari tim RL).
+  - **`StorageBinService`** (baru): `createStorageBin` (generate kode otomatis dari koordinat Zona-Rak-Level via `generateStorageBinCode`, format `{PREFIX}-{Zona}-{Rak}-{Level}`), `updateBinCapacity`, `deleteBin` (ditolak kalau bin masih berisi).
+  - **UI `/storage-config`** (Super Admin only, pola auth-guard sama seperti `/qc-settings`): tabel bin dengan filter kategori, live preview kode sebelum submit, progress bar occupancy.
+  - ✅ Unit test baru untuk `StorageBinService` & `generateStorageBinCode`.
