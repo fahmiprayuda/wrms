@@ -20,6 +20,7 @@ import {
   PackageCheck,
   CalendarClock,
   AlertTriangle,
+  Table2,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -34,6 +35,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { name: 'Dashboard Overview', href: '/dashboard', icon: LayoutDashboard },
   { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
+  { name: 'Register Inbound', href: '/inbound-register', icon: Table2 },
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
   { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
   { name: 'QC Handover', href: '/qc-handover', icon: Scale },
@@ -116,7 +118,7 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
         {/* Navigation List */}
         <nav className="p-3 space-y-0.5 mt-2">
           {visibleNavItems.map((item) => {
-            const isActive = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href));
+            const isActive = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
             const Icon = item.icon;
 
             return (
