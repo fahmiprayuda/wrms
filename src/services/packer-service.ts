@@ -1,3 +1,4 @@
+import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
@@ -234,8 +235,7 @@ export class PackerService {
                 }
             }
 
-            const todayStart = new Date(now);
-            todayStart.setHours(0, 0, 0, 0);
+            const todayStart = startOfWibDay(now);
             const countToday = await tx.packerHandoverManifest.count({
                 where: { createdAt: { gte: todayStart } },
             });

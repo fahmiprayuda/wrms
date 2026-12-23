@@ -1,10 +1,12 @@
+import { wibDateStamp } from '@/lib/wib';
+
 /**
  * RMA Number Generator
  * Format: RMA-YYYYMMDD-XXXXX (e.g., RMA-20261124-00042)
  */
 export function generateRmaNumber(sequence: number): string {
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const dateStr = wibDateStamp(now);
   const seqStr = String(sequence).padStart(5, '0');
   return `RMA-${dateStr}-${seqStr}`;
 }
@@ -97,7 +99,7 @@ export function generatePackageCode(): string {
  */
 export function generateHandoverManifestNumber(prefix: string, countToday: number): string {
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const dateStr = wibDateStamp(now);
   const seqStr = String(countToday + 1).padStart(4, '0');
   return `${prefix}-MNF-${dateStr}-${seqStr}`;
 }

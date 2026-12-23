@@ -1,3 +1,4 @@
+import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -183,8 +184,7 @@ export class OutboundHandoverService {
                 items.map((item) => item.packageCode).filter((code): code is string => Boolean(code))
             );
 
-            const todayStart = new Date(now);
-            todayStart.setHours(0, 0, 0, 0);
+            const todayStart = startOfWibDay(now);
             const countToday = await tx.outboundHandoverManifest.count({
                 where: { createdAt: { gte: todayStart } },
             });

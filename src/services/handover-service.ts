@@ -1,3 +1,4 @@
+import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
 import { z } from 'zod';
@@ -162,9 +163,8 @@ export class HandoverService {
     return await prisma.$transaction(async (tx) => {
       // 1. Generate Manifest Number: MNF-YYYYMMDD-XXXX
       const today = new Date();
-      const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const dateStr = wibDateStamp(today);
+      const todayStart = startOfWibDay(today);
 
       const countToday = await tx.handoverManifest.count({
         where: { createdAt: { gte: todayStart } },

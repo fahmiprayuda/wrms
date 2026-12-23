@@ -1,3 +1,4 @@
+import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
@@ -239,9 +240,8 @@ export class WarehouseHandoverService {
         throw new Error('Petugas Stock Control tidak ditemukan.');
       }
 
-      const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-      const todayStart = new Date(now);
-      todayStart.setHours(0, 0, 0, 0);
+      const dateStr = wibDateStamp(now);
+      const todayStart = startOfWibDay(now);
 
       const countToday = await tx.warehouseHandoverManifest.count({
         where: { createdAt: { gte: todayStart } },
