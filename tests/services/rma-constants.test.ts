@@ -1,3 +1,4 @@
+import { wibDateStamp } from '@/lib/wib';
 import { describe, it, expect } from 'vitest';
 import {
   generateRmaNumber,
@@ -32,7 +33,7 @@ describe('RMA Constants & Utilities', () => {
     });
 
     it('harus mengandung tanggal hari ini', () => {
-      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const today = wibDateStamp();
       const rma = generateRmaNumber(1);
       expect(rma).toContain(today);
     });

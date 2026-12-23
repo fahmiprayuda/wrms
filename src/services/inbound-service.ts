@@ -1,3 +1,4 @@
+import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus, ItemOwnership } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
@@ -56,8 +57,7 @@ export class InboundService {
 
     return await prisma.$transaction(async (tx) => {
       // 1. Generate RMA Number secara sequential
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const todayStart = startOfWibDay();
       const todayCount = await tx.returnOrder.count({
         where: {
           createdAt: { gte: todayStart },
@@ -182,9 +182,8 @@ export class InboundService {
 
     return await prisma.$transaction(async (tx) => {
       const handoverTime = new Date();
-      const dateStr = handoverTime.toISOString().slice(0, 10).replace(/-/g, '');
-      const todayStart = new Date(handoverTime);
-      todayStart.setHours(0, 0, 0, 0);
+      const dateStr = wibDateStamp(handoverTime);
+      const todayStart = startOfWibDay(handoverTime);
 
       const countToday = await tx.qcHandoverManifest.count({
         where: { createdAt: { gte: todayStart } },
