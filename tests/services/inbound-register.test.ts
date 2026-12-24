@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import writeXlsxFile from 'write-excel-file/node';
-import { parseRegisterRange, toUtcBounds } from '@/services/inbound-register-service';
+import { parseInboundRegisterFilter, parseRegisterRange, toUtcBounds } from '@/services/inbound-register-service';
 import { buildInboundRegisterSheet, INBOUND_REGISTER_HEADERS } from '@/lib/inbound-register-xlsx';
 
 const row = {
@@ -13,6 +13,9 @@ const row = {
     logistics: 'JNE',
     driverName: 'Budi',
     receiverName: 'Sari',
+    status: 'HANDED_OVER_TO_QC' as const,
+    qcHandoverAt: new Date('2026-12-23T19:00:00Z'),
+    qcReceivedAt: null,
 };
 
 describe('Register Inbound', () => {
@@ -28,6 +31,16 @@ describe('Register Inbound', () => {
         expect(() => parseRegisterRange('2025-01-01', '2026-12-01')).toThrow('maksimal');
     });
 
+    it('membaca filter status dan paket pending, serta menolak status yang tidak dikenal', () => {
+        const parse = (q: string) => parseInboundRegisterFilter(new URLSearchParams(q), new Date('2026-12-24T03:00:00Z'));
+        const range = { from: '2026-12-24', to: '2026-12-24' };
+        expect(parse('')).toEqual({ pending: false, range, status: null });
+        expect(parse('status=')).toEqual({ pending: false, range, status: null });
+        expect(parse('status=AT_INBOUND')).toEqual({ pending: false, range, status: 'AT_INBOUND' });
+        expect(parse('pending=1&from=2020-01-01')).toEqual({ pending: true });
+        expect(() => parse('status=HILANG')).toThrow('Status tidak dikenal');
+    });
+
     it('mengubah rentang tanggal WIB menjadi batas UTC yang inklusif', () => {
         const { gte, lt } = toUtcBounds({ from: '2026-12-24', to: '2026-12-24' });
         expect(gte.toISOString()).toBe('2026-12-23T17:00:00.000Z');
@@ -36,7 +49,15 @@ describe('Register Inbound', () => {
 
     it('menyusun kolom sesuai Excel gudang, jam WIB, dan AWB sebagai teks', async () => {
         const sheet = buildInboundRegisterSheet([row]);
-        expect(INBOUND_REGISTER_HEADERS).toEqual(['Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima']);
+        expect(INBOUND_REGISTER_HEADERS).toEqual([
+            'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC',
+        ]);
+        expect(sheet[1]).toHaveLength(INBOUND_REGISTER_HEADERS.length);
+        expect(sheet[1].slice(7)).toMatchObject([
+            { value: 'Handed Over to QC' },
+            { value: new Date('2026-12-24T02:00:00Z') },
+            { value: '-' },
+        ]);
         expect(sheet[1][0]).toMatchObject({ value: new Date('2026-12-24T01:30:00Z') });
         expect(sheet[1][2]).toEqual({ type: String, value: '001234567890123456' });
 

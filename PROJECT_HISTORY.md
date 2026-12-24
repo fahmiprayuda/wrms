@@ -246,3 +246,8 @@
   - **ADR:** aturan kunci edit ada di satu tempat (`qcEditLock` di `src/lib/qc-result.ts`) dan diperiksa di `InspectionService.recordInspection`. Hasil QC terkunci sejak diserahkan ke SC, terbuka saat RMA selisih; barang yang sudah diterima SC lewat tiket QC ulang.
   - Edit yang mengubah jalur barang ikut menyesuaikan status selisih (`syncDiscrepancyAfterQcEdit`).
   - Form QC membuka barang yang masih ada di gudang, bukan baris lama yang sudah digantikan kedatangan baru.
+
+- **[2026-12-24] Milestone: Status Posisi Paket di Register Inbound (Issue #71)**:
+  - Tiga status per kedatangan (At Inbound, Handed Over to QC, Received by QC) dengan filter, jumlah per status, dan kolom waktu di halaman serta export Excel.
+  - **ADR:** status dihitung dari `qcHandoverAt`/`qcReceivedAt` (`src/lib/inbound-status.ts`), tidak disimpan di kolom baru. Status berhenti di Received by QC karena tanggung jawab inbound selesai di sana.
+  - Paket Pending adalah paket At Inbound yang diterima sebelum hari ini (WIB); peringatannya tidak bergantung pada filter.
