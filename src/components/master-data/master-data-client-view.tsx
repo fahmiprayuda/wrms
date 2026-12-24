@@ -13,6 +13,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { MasterDataImport } from '@/components/master-data/master-data-import';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import type { TradeType, RmaStatus } from '@/types/domain';
 
@@ -168,6 +169,8 @@ export function MasterDataClientView() {
             </p>
           </div>
         </div>
+
+        <MasterDataImport />
 
         {/* Datepicker & Filter Controls */}
         <form
