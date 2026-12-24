@@ -209,7 +209,7 @@ model User {
 model HandoverManifest {
   id               String   @id @default(cuid())
   manifestNumber   String   @unique /// Format: "MNF-YYYYMMDD-XXXX"
-  logisticsPartner String /// Nama Logistik (JNE, SiCepat, BES, dll)
+  logisticsPartner String /// Nama Logistik (JNE, SiCepat, INX, dll)
   driverName       String /// Nama Driver Kurir yang menyerahkan
   driverPhone      String?
   vehiclePlate     String? /// Nomor Polisi Kendaraan (misal: B 1234 XYZ)
