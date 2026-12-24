@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -51,7 +52,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
   const [courierName, setCourierName] = useState('');
   const [awbs, setAwbs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string; courierManifestId?: string } | null>(null);
 
   // Pilihan lama yang koli-nya sudah hilang atau tertahan tidak ikut terkirim.
   const selected = kolis.filter((k) => picked.includes(k.code) && !k.blockReason);
@@ -65,7 +66,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
     };
   });
 
-  async function send(url: string, method: string, body: object, onDone?: (json: { message: string }) => void) {
+  async function send(url: string, method: string, body: object, onDone?: (json: { message: string; data?: { id: string } }) => void) {
     setBusy(true);
     setNotice(null);
     try {
@@ -104,7 +105,8 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
       '/api/courier-handover',
       'POST',
       { logisticsPartner: logistics, courierName, packageCodes: selected.map((k) => k.code), awbs },
-      () => {
+      (json) => {
+        setNotice({ ok: true, text: json.message, courierManifestId: json.data?.id });
         setPicked([]);
         setAwbs({});
         setCourierName('');
@@ -145,7 +147,8 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
 
       {notice && (
         <p role="alert" className={clsx('text-xs font-medium', notice.ok ? 'text-emerald-700' : 'text-rose-700')}>
-          {notice.text}
+          {notice.text}{' '}
+          {notice.courierManifestId && <PrintLink type="outbound-kurir" id={notice.courierManifestId} />}
         </p>
       )}
 
@@ -161,9 +164,12 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                     {' '}· dari {m.handedOverBy.name} untuk {m.receivedByOutboundName ?? '-'}
                   </span>
                 </span>
-                <Button size="sm" disabled={busy} onClick={() => send('/api/outbound-handover', 'PATCH', { manifestId: m.id })}>
-                  Konfirmasi Diterima
-                </Button>
+                <span className="flex items-center gap-3">
+                  <PrintLink type="packer-outbound" id={m.id} />
+                  <Button size="sm" disabled={busy} onClick={() => send('/api/outbound-handover', 'PATCH', { manifestId: m.id })}>
+                    Konfirmasi Diterima
+                  </Button>
+                </span>
               </div>
               <ul className="divide-y divide-slate-100 text-slate-800">
                 {m.returnItems.map((i) => (

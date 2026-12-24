@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -98,7 +99,7 @@ export function QcPackerHandoverView({
     const [selectedPackerId, setSelectedPackerId] = useState('');
     const [notes, setNotes] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+    const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string; manifestId?: string } | null>(null);
 
     // Sinkronkan state lokal dengan data server setelah router.refresh() (props berubah).
     const [syncedProps, setSyncedProps] = useState({
@@ -166,6 +167,7 @@ export function QcPackerHandoverView({
             setNotes('');
             setMessage({
                 type: 'success',
+                manifestId: json.data?.id,
                 text: `${json.message} Manifest sekarang menunggu validasi fisik oleh Packer di halaman Packer (tab Manifest Masuk).`,
             });
             router.refresh();
@@ -245,6 +247,7 @@ export function QcPackerHandoverView({
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     )}
                     <span>{message.text}</span>
+                    {message.manifestId && <PrintLink type="packer" id={message.manifestId} />}
                 </div>
             )}
 

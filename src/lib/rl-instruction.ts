@@ -96,9 +96,18 @@ export type InstructionAction = z.infer<typeof instructionActionSchema>;
 
 export const executeInstructionSchema = z.discriminatedUnion('action', [
     z.object({ action: z.literal('RELOCATE'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
-    z.object({ action: z.literal('SEND_TO_QC') }),
     z.object({ action: z.literal('RECEIVE_FROM_QC'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
 ]);
+
+/** Serah terima QC ulang: beberapa tiket sekaligus dalam satu surat jalan. */
+export const reQcHandoverSchema = z.object({
+    direction: z.enum(['SC_TO_QC', 'QC_TO_SC']),
+    ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
+    receiverId: z.string().min(1, 'Petugas penerima wajib dipilih.'),
+    notes: z.string().trim().max(500).optional().default(''),
+});
+export const canReturnFromQc = (role?: string | null) =>
+    role === 'QC_INSPECTOR' || role === 'WAREHOUSE_LEAD' || role === 'SUPER_ADMIN';
 
 export const handToPackerSchema = z.object({
     ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
@@ -110,18 +119,21 @@ export interface ExecutionState {
     status: InstructionStatus;
     sentToQcAt: Date | string | null;
     qcDoneAt: Date | string | null;
+    /** QC ulang: QC sudah menyerahkan kembali lewat surat jalan. */
+    returnedByQc: boolean;
     /** Barang tersimpan di bin dan belum masuk jalur Packer. */
     inStorage: boolean;
 }
 
-export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'SEND_TO_QC' | 'WAITING_QC' | 'RECEIVE_FROM_QC' | null;
+export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'SEND_TO_QC' | 'WAITING_QC' | 'WAITING_RETURN' | 'RECEIVE_FROM_QC' | null;
 
 /** Aksi SC berikutnya untuk sebuah tiket. Dipakai UI dan server supaya aturannya sama. */
 export function nextExecutionStep(t: ExecutionState): NextStep {
     if (t.status !== 'IN_PROGRESS') return null;
     if (t.type === 'RE_QC') {
         if (!t.sentToQcAt) return 'SEND_TO_QC';
-        return t.qcDoneAt ? 'RECEIVE_FROM_QC' : 'WAITING_QC';
+        if (!t.qcDoneAt) return 'WAITING_QC';
+        return t.returnedByQc ? 'RECEIVE_FROM_QC' : 'WAITING_RETURN';
     }
     if (!t.inStorage) return null;
     return t.type === 'RELOCATION' ? 'RELOCATE' : 'HAND_TO_PACKER';

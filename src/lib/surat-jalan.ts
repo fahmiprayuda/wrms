@@ -1,0 +1,57 @@
+/** Format surat jalan yang sama untuk semua serah terima (Issue #49). Murni, aman di client. */
+
+export const SURAT_JALAN_TITLES = {
+    'kurir-inbound': 'KURIR KE INBOUND',
+    'inbound-qc': 'INBOUND KE QC',
+    'qc-sc': 'QC KE STOCK CONTROL',
+    packer: 'KE PACKER',
+    'packer-outbound': 'PACKER KE OUTBOUND',
+    'outbound-kurir': 'OUTBOUND KE KURIR',
+    'qc-ulang': 'QC ULANG',
+} as const;
+export type SuratJalanType = keyof typeof SURAT_JALAN_TITLES;
+
+export const isSuratJalanType = (v: string): v is SuratJalanType => Object.hasOwn(SURAT_JALAN_TITLES, v);
+export const suratJalanHref = (type: SuratJalanType, id: string) => `/surat-jalan/${type}/${id}`;
+
+/** Catatan manifest yang menandai barang diserahkan Stock Control (bukan QC) ke Packer. */
+export const SC_PACKER_NOTE = 'Instruksi RL (dari Stock Control)';
+
+export interface SuratJalan {
+    title: string;
+    number: string;
+    createdAt: Date;
+    from: { role: string; name: string };
+    to: { role: string; name: string };
+    meta: [string, string][];
+    columns: string[];
+    rows: (string | number)[][];
+    totals: string[];
+    notes: string | null;
+}
+
+/**
+ * Barang yang ikut serah terima QC -> Stock Control pada saat itu. Manifestnya hanya tertaut ke
+ * RMA/kedatangan, jadi barang yang datang belakangan, sudah keluar, atau berada di jalur Packer
+ * waktu itu harus disaring supaya cetak ulang sama dengan aslinya.
+ */
+export function wasOnScRoute(
+    item: {
+        createdAt: Date;
+        outboundReleasedAt: Date | null;
+        packerHandoverAt: Date | null;
+        shipOutDecidedAt: Date[];
+    },
+    at: Date
+): boolean {
+    const before = (d: Date | null) => d !== null && d <= at;
+    return (
+        item.createdAt <= at &&
+        !before(item.outboundReleasedAt) &&
+        !before(item.packerHandoverAt) &&
+        !item.shipOutDecidedAt.some(before)
+    );
+}
+
+export const sumQty = (items: { quantity: number }[]) => items.reduce((n, i) => n + i.quantity, 0);
+export const formatKg = (kg: number | null | undefined) => (kg == null ? '-' : `${Number(kg.toFixed(3))} kg`);

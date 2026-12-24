@@ -7,8 +7,8 @@ export async function POST(req: NextRequest) {
   if ('response' in user) return user.response;
 
   try {
-    const manifestNumber = await RlExecutionService.handToPacker(await req.json(), user.userId, user.role);
-    return NextResponse.json({ message: `Manifest ${manifestNumber} dibuat untuk Packer.` }, { status: 201 });
+    const manifest = await RlExecutionService.handToPacker(await req.json(), user.userId, user.role);
+    return NextResponse.json({ message: `Manifest ${manifest.manifestNumber} dibuat untuk Packer.`, data: manifest }, { status: 201 });
   } catch (error) {
     console.error('Error handing RL items to packer:', error);
     return errorResponse(error, 'Gagal menyerahkan ke Packer.');

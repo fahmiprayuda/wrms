@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest';
+import { isSuratJalanType, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
+import { canReturnFromQc, reQcHandoverSchema } from '@/lib/rl-instruction';
+
+const at = new Date('2026-12-24T05:00:00Z');
+const earlier = new Date('2026-12-24T04:00:00Z');
+const later = new Date('2026-12-24T06:00:00Z');
+const item = { createdAt: earlier, outboundReleasedAt: null, packerHandoverAt: null, shipOutDecidedAt: [] as Date[] };
+
+describe('surat jalan', () => {
+    it('cetak ulang QC → SC tidak berubah walaupun barang kemudian berpindah', () => {
+        expect(wasOnScRoute(item, at)).toBe(true);
+        expect(wasOnScRoute({ ...item, packerHandoverAt: later, outboundReleasedAt: later, shipOutDecidedAt: [later] }, at)).toBe(true);
+    });
+
+    it('menyaring barang pengganti, barang yang sudah keluar, dan barang jalur Packer saat itu', () => {
+        expect(wasOnScRoute({ ...item, createdAt: later }, at)).toBe(false);
+        expect(wasOnScRoute({ ...item, outboundReleasedAt: earlier }, at)).toBe(false);
+        expect(wasOnScRoute({ ...item, packerHandoverAt: earlier }, at)).toBe(false);
+        expect(wasOnScRoute({ ...item, shipOutDecidedAt: [earlier] }, at)).toBe(false);
+    });
+
+    it('hanya menerima jenis surat jalan yang dikenal', () => {
+        expect(isSuratJalanType('qc-ulang')).toBe(true);
+        expect(isSuratJalanType('constructor')).toBe(false);
+        expect(suratJalanHref('packer', 'abc')).toBe('/surat-jalan/packer/abc');
+    });
+});
+
+describe('serah terima QC ulang', () => {
+    it('menerima banyak tiket sekaligus dan menolak daftar kosong', () => {
+        const base = { direction: 'SC_TO_QC', receiverId: 'u1' };
+        expect(reQcHandoverSchema.safeParse({ ...base, ticketIds: ['a', 'b'] }).success).toBe(true);
+        expect(reQcHandoverSchema.safeParse({ ...base, ticketIds: [] }).success).toBe(false);
+    });
+
+    it('hanya tim QC yang menyerahkan kembali', () => {
+        expect(canReturnFromQc('QC_INSPECTOR')).toBe(true);
+        expect(canReturnFromQc('OPERATOR')).toBe(false);
+    });
+});

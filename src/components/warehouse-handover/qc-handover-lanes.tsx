@@ -1,8 +1,10 @@
 'use client';
 
+import { canReturnFromQc } from '@/lib/rl-instruction';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
-import { Scale, PackageCheck } from 'lucide-react';
+import { Scale, PackageCheck, RotateCcw } from 'lucide-react';
+import { ReQcReturnView, type ReQcReturnTicket } from '@/components/warehouse-handover/re-qc-return-view';
 import { QcScHandoverView } from '@/components/warehouse-handover/qc-handover-client-view';
 import {
     QcPackerHandoverView,
@@ -32,9 +34,10 @@ interface QcHandoverLanesProps {
     investigationsActive: InvestigationRow[];
     investigationsClosed: InvestigationRow[];
     currentRole: string | null;
+    reQcTickets: ReQcReturnTicket[];
 }
 
-type Lane = 'SC' | 'PACKER';
+type Lane = 'SC' | 'PACKER' | 'REQC';
 
 /**
  * /qc-handover memuat 2 jalur serah terima dari QC:
@@ -54,12 +57,14 @@ export function QcHandoverLanes({
     investigationsActive,
     investigationsClosed,
     currentRole,
+    reQcTickets,
 }: QcHandoverLanesProps) {
     const [lane, setLane] = useState<Lane>('SC');
 
     const lanes: Array<{ key: Lane; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'SC', label: 'QC → Stock Control', hint: 'Non-ship-out', icon: Scale },
         { key: 'PACKER', label: 'QC → Packer', hint: 'Ship-out', icon: PackageCheck },
+        { key: 'REQC', label: `QC Ulang → SC (${reQcTickets.length})`, hint: 'Balik ke storage', icon: RotateCcw },
     ];
 
     return (
@@ -104,6 +109,10 @@ export function QcHandoverLanes({
                     bins={bins}
                     initialDiscrepancies={initialDiscrepancies}
                 />
+            ) : lane === 'REQC' ? (
+                <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
+                    <ReQcReturnView tickets={reQcTickets} staff={staff} canAct={canReturnFromQc(currentRole)} />
+                </div>
             ) : (
                 <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
                     <QcPackerHandoverView

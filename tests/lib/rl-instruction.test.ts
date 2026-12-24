@@ -70,12 +70,14 @@ describe('Parser upload instruksi', () => {
 });
 
 describe('Eksekusi tiket oleh SC', () => {
-    const t = { type: 'RE_QC', status: 'IN_PROGRESS', sentToQcAt: null, qcDoneAt: null, inStorage: true } as const;
+    const t = { type: 'RE_QC', status: 'IN_PROGRESS', sentToQcAt: null, qcDoneAt: null, returnedByQc: false, inStorage: true } as const;
 
     it('QC ulang: serahkan, tunggu, lalu terima kembali', () => {
         expect(nextExecutionStep(t)).toBe('SEND_TO_QC');
         expect(nextExecutionStep({ ...t, sentToQcAt: new Date(), inStorage: false })).toBe('WAITING_QC');
-        expect(nextExecutionStep({ ...t, sentToQcAt: new Date(), qcDoneAt: new Date() })).toBe('RECEIVE_FROM_QC');
+        const done = { ...t, sentToQcAt: new Date(), qcDoneAt: new Date() };
+        expect(nextExecutionStep(done)).toBe('WAITING_RETURN');
+        expect(nextExecutionStep({ ...done, returnedByQc: true })).toBe('RECEIVE_FROM_QC');
     });
 
     it('relokasi dan pengiriman hanya untuk barang di storage dan tiket yang sudah diterima', () => {

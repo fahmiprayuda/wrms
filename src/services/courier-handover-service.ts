@@ -218,7 +218,7 @@ export class CourierHandoverService {
                 await settleOrderIfAllOut(tx, orderId, userId);
             }
 
-            return { manifestNumber: manifest.manifestNumber, koliCount: codes.length, itemCount: items.length };
+            return { id: manifest.id, manifestNumber: manifest.manifestNumber, koliCount: codes.length, itemCount: items.length };
         }, { timeout: 30_000 });
     }
 }
