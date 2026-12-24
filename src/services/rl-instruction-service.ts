@@ -10,6 +10,8 @@ import {
     createInstructionsSchema,
     ineligibleReason,
     instructionActionSchema,
+    isShippingType,
+    type InstructionAction,
     instructionInputSchema,
 } from '@/lib/rl-instruction';
 import type { ImportRow } from '@/lib/rl-instruction-xlsx';
@@ -273,8 +275,10 @@ export class RlInstructionService {
     /** RL membatalkan tiket, atau SC menerima/menolaknya. */
     static async performAction(ticketId: string, input: unknown, userId: string, role?: string | null) {
         const action = instructionActionSchema.parse(input);
-        const allowed = action.action === 'CANCEL' ? canManageInstruction(role) : canHandleInstruction(role);
+        const byRl = action.action === 'CANCEL' || action.action === 'UPDATE_SHIPPING';
+        const allowed = byRl ? canManageInstruction(role) : canHandleInstruction(role);
         if (!allowed) throw new Error('Peran Anda tidak diizinkan melakukan aksi ini.');
+        if (action.action === 'UPDATE_SHIPPING') return RlInstructionService.updateShipping(ticketId, action, userId);
 
         const now = new Date();
         const change = {
@@ -314,6 +318,49 @@ export class RlInstructionService {
                 },
             });
             return ticket;
+        });
+    }
+
+    /** RL melengkapi logistik, AWB, dan tanggal pickup pada tiket yang masih aktif. */
+    private static async updateShipping(
+        ticketId: string,
+        input: Extract<InstructionAction, { action: 'UPDATE_SHIPPING' }>,
+        userId: string
+    ) {
+        return await prisma.$transaction(async (tx) => {
+            const before = await tx.rlInstruction.findUnique({ where: { id: ticketId } });
+            if (!before || !isShippingType(before.type)) throw new Error('Tiket pengiriman tidak ditemukan.');
+
+            const data = {
+                scheduledDate: new Date(input.scheduledDate),
+                logisticsPartner: input.logisticsPartner || null,
+                outboundAwb: input.outboundAwb || null,
+            };
+            const { count } = await tx.rlInstruction.updateMany({
+                where: { id: ticketId, status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+                data,
+            });
+            if (count === 0) throw new Error('Tiket sudah ditutup. Muat ulang halaman.');
+
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'ReturnItem',
+                    entityId: before.returnItemId,
+                    action: 'RL_INSTRUCTION_UPDATED',
+                    previousState: {
+                        scheduledDate: before.scheduledDate?.toISOString() ?? null,
+                        logisticsPartner: before.logisticsPartner,
+                        outboundAwb: before.outboundAwb,
+                    },
+                    newState: {
+                        ticketNumber: before.ticketNumber,
+                        ...data,
+                        scheduledDate: data.scheduledDate.toISOString(),
+                    },
+                    performedById: userId,
+                },
+            });
+            return { ...before, ...data };
         });
     }
 }

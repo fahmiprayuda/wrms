@@ -1,4 +1,5 @@
-import { isShippingType } from '@/lib/rl-instruction';
+import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
+import { koliMixReason } from '@/lib/koli';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -42,10 +43,17 @@ export const processPackerReceiptSchema = z
     });
 export type ProcessPackerReceiptInput = z.input<typeof processPackerReceiptSchema>;
 
+const weightKg = z.coerce
+    .number({ error: 'Berat koli wajib diisi.' })
+    .positive('Berat koli harus lebih dari 0 kg.')
+    .max(1000, 'Berat koli maksimal 1000 kg.');
+
 export const recordPackingSchema = z.object({
     returnItemIds: z.array(z.string()).min(1, 'Minimal 1 barang untuk dikemas dalam 1 paket.'),
+    weightKg,
     notes: z.string().optional().default(''),
 });
+export const weighKoliSchema = z.object({ packageCode: z.string().min(1), weightKg });
 export type RecordPackingInput = z.infer<typeof recordPackingSchema>;
 
 /** Inti pembuatan manifest QC/SC -> Packer, supaya bisa dipakai dalam transaksi lain. */
@@ -499,6 +507,10 @@ export class PackerService {
         return await prisma.$transaction(async (tx) => {
             const items = await tx.returnItem.findMany({
                 where: { id: { in: validated.returnItemIds } },
+                include: {
+                    returnOrder: { select: { rmaNumber: true } },
+                    instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+                },
             });
 
             if (items.length !== validated.returnItemIds.length) {
@@ -513,10 +525,18 @@ export class PackerService {
                 }
             }
 
-            const packageCode = generatePackageCode();
+            const mixReason = koliMixReason(
+                items.map((i) => ({ rmaNumber: i.returnOrder.rmaNumber, instruction: i.instructions[0] ?? null }))
+            );
+            if (mixReason) throw new Error(mixReason);
 
-            await tx.returnItem.updateMany({
-                where: { id: { in: validated.returnItemIds } },
+            const packageCode = generatePackageCode();
+            await tx.koli.create({
+                data: { code: packageCode, weightKg: validated.weightKg, weighedById: packedById, weighedAt: now },
+            });
+
+            const { count } = await tx.returnItem.updateMany({
+                where: { id: { in: validated.returnItemIds }, packingStatus: 'READY_TO_PACK' },
                 data: {
                     packedAt: now,
                     packedById,
@@ -524,18 +544,49 @@ export class PackerService {
                     packingStatus: 'PACKED',
                 },
             });
+            if (count !== validated.returnItemIds.length) {
+                throw new Error('Status barang sudah berubah. Muat ulang halaman.');
+            }
 
             await tx.auditLog.createMany({
                 data: items.map((item) => ({
                     entityType: 'ReturnItem',
                     entityId: item.id,
                     action: 'ITEM_PACKED',
-                    newState: { packageCode },
+                    newState: { packageCode, weightKg: validated.weightKg },
                     performedById: packedById,
                 })),
             });
 
             return { packageCode, itemCount: validated.returnItemIds.length };
+        });
+    }
+
+    /** Timbang box lama yang dikemas sebelum berat dicatat. */
+    static async weighKoli(input: z.input<typeof weighKoliSchema>, userId: string) {
+        const validated = weighKoliSchema.parse(input);
+
+        return await prisma.$transaction(async (tx) => {
+            const { count } = await tx.koli.updateMany({
+                where: { code: validated.packageCode, weightKg: null, courierManifestId: null },
+                data: { weightKg: validated.weightKg, weighedById: userId, weighedAt: new Date() },
+            });
+            if (count === 0) throw new Error('Koli tidak ditemukan atau sudah ditimbang.');
+
+            const items = await tx.returnItem.findMany({
+                where: { packageCode: validated.packageCode },
+                select: { id: true },
+            });
+            await tx.auditLog.createMany({
+                data: items.map((item) => ({
+                    entityType: 'ReturnItem',
+                    entityId: item.id,
+                    action: 'KOLI_WEIGHED',
+                    newState: { packageCode: validated.packageCode, weightKg: validated.weightKg },
+                    performedById: userId,
+                })),
+            });
+            return validated;
         });
     }
 
@@ -554,6 +605,7 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
+                koli: { select: { weightKg: true } },
             },
         });
     }

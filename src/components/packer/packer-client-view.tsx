@@ -28,6 +28,7 @@ interface ReturnItemRow {
     productName: string;
     quantity: number;
     packageCode?: string | null;
+    koli?: { weightKg: number | null } | null;
     packingStatus?: string;
     packerReceivedAt?: string | Date | null;
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
@@ -89,10 +90,7 @@ export function PackerClientView({
     const [selectedOutboundId, setSelectedOutboundId] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-    const [lastOutboundManifestId, setLastOutboundManifestId] = useState<string | null>(null);
-    const [reconciliationResults, setReconciliationResults] = useState<
-        Array<{ returnItemId: string; outcome: string; reason?: string | null }>
-    >([]);
+    const [weight, setWeight] = useState('');
 
     // Sinkronkan state lokal dengan data server setelah router.refresh() (props berubah).
     const [syncedProps, setSyncedProps] = useState({
@@ -232,19 +230,29 @@ export function PackerClientView({
             setMessage({ type: 'error', text: 'Pilih minimal 1 barang yang masuk dalam 1 box.' });
             return;
         }
+        if (!(Number(weight.replace(',', '.')) > 0)) {
+            setMessage({ type: 'error', text: 'Timbang box lalu isi beratnya (kg).' });
+            return;
+        }
         setIsSubmitting(true);
         setMessage(null);
         try {
             const res = await fetch('/api/packer', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'record-packing', returnItemIds: Array.from(selected) }),
+                body: JSON.stringify({
+                    action: 'record-packing',
+                    returnItemIds: Array.from(selected),
+                    weightKg: weight.replace(',', '.'),
+                }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal mencatat packing');
 
             setReadyToPack((prev) => prev.filter((item) => !selected.has(item.id)));
             setSelected(new Set());
+            setWeight('');
+            router.refresh();
             setMessage({ type: 'success', text: `Berhasil dikemas dengan kode paket ${json.data.packageCode}.` });
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
@@ -272,10 +280,9 @@ export function PackerClientView({
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal menyerahkan ke Outbound');
 
-            setLastOutboundManifestId(json.data.id);
             setPacked((prev) => prev.filter((item) => !selected.has(item.id)));
             setSelected(new Set());
-            setMessage({ type: 'success', text: `${json.message} Klik "Konfirmasi Diterima Outbound" untuk melanjutkan.` });
+            setMessage({ type: 'success', text: `${json.message} Outbound mengonfirmasi penerimaan di halaman Outbound.` });
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
@@ -283,27 +290,37 @@ export function PackerClientView({
         }
     }
 
-    async function handleConfirmOutboundReceipt() {
-        if (!lastOutboundManifestId) return;
+    async function handleWeighKoli(packageCode: string) {
+        const input = window.prompt(`Berat koli ${packageCode} (kg):`);
+        if (!input) return;
         setIsSubmitting(true);
         setMessage(null);
         try {
-            const res = await fetch('/api/outbound-handover', {
-                method: 'PATCH',
+            const res = await fetch('/api/packer', {
+                method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ manifestId: lastOutboundManifestId }),
+                body: JSON.stringify({ action: 'weigh-koli', packageCode, weightKg: input.replace(',', '.') }),
             });
             const json = await res.json();
-            if (!res.ok) throw new Error(json.error || 'Gagal konfirmasi penerimaan');
-
-            setReconciliationResults(json.data?.results || []);
-            setMessage({ type: 'success', text: 'Barang resmi diterima tim Outbound. Hasil reconciliation di bawah.' });
-            setLastOutboundManifestId(null);
+            if (!res.ok) throw new Error(json.error || 'Gagal menyimpan berat');
+            setMessage({ type: 'success', text: json.message });
+            router.refresh();
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
             setIsSubmitting(false);
         }
+    }
+
+    // Koli adalah box fisik: dipilih utuh, termasuk isi yang tersembunyi oleh pencarian.
+    function toggleKoli(packageCode: string) {
+        const ids = packed.filter((i) => i.packageCode === packageCode).map((i) => i.id);
+        setSelected((prev) => {
+            const next = new Set(prev);
+            const all = ids.every((id) => next.has(id));
+            ids.forEach((id) => (all ? next.delete(id) : next.add(id)));
+            return next;
+        });
     }
 
     const tabs: Array<{ key: TabKey; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
@@ -316,9 +333,9 @@ export function PackerClientView({
         <div className="p-6 space-y-5 max-w-7xl mx-auto">
             <div className="flex items-center justify-between">
                 <div>
-                    <h1 className="text-lg font-bold text-slate-900">Packer & Outbound</h1>
+                    <h1 className="text-lg font-bold text-slate-900">Packer</h1>
                     <p className="text-xs text-slate-500 mt-0.5">
-                        Validasi penerimaan dari QC → packing → serah terima ke Outbound. Serah terima dari QC dibuat di halaman QC Handover.
+                        Validasi penerimaan dari QC → packing + timbang → serah terima ke Outbound. Serah terima dari QC dibuat di halaman QC Handover.
                     </p>
                 </div>
             </div>
@@ -466,6 +483,14 @@ export function PackerClientView({
                 <div className="space-y-3">
                     <ItemTable items={filtered} selected={selected} onToggle={toggleSelect} />
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
+                        <input
+                            value={weight}
+                            onChange={(e) => setWeight(e.target.value)}
+                            inputMode="decimal"
+                            aria-label="Berat koli (kg)"
+                            placeholder="Berat koli (kg)"
+                            className="px-3 py-1.5 rounded-md border border-slate-300 text-xs w-36"
+                        />
                         <Button onClick={handleRecordPacking} disabled={isSubmitting} size="sm">
                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Selesai Dikemas (1 Box)'}
                         </Button>
@@ -484,10 +509,28 @@ export function PackerClientView({
                     {packedGroups.map(([packageCode, items]) => (
                         <div key={packageCode} className="border border-slate-200 rounded-md overflow-hidden">
                             <div className="bg-slate-50 px-3 py-2 text-xs font-mono font-semibold text-slate-700 flex items-center justify-between">
-                                <span>📦 {packageCode}</span>
-                                <span className="text-[10px] text-slate-500">{items.length} item</span>
+                                <label className="flex items-center gap-2">
+                                    <input
+                                        type="checkbox"
+                                        checked={packed
+                                            .filter((i) => i.packageCode === packageCode)
+                                            .every((i) => selected.has(i.id))}
+                                        onChange={() => toggleKoli(packageCode)}
+                                    />
+                                    📦 {packageCode}
+                                </label>
+                                <span className="flex items-center gap-2 text-[10px] text-slate-500">
+                                    {items.length} item ·{' '}
+                                    {items[0].koli?.weightKg != null ? (
+                                        `${items[0].koli.weightKg} kg`
+                                    ) : (
+                                        <Button size="sm" variant="outline" disabled={isSubmitting} onClick={() => handleWeighKoli(packageCode)}>
+                                            Timbang
+                                        </Button>
+                                    )}
+                                </span>
                             </div>
-                            <ItemTable items={items} selected={selected} onToggle={toggleSelect} compact />
+                            <ItemTable items={items} selected={selected} onToggle={() => toggleKoli(packageCode)} compact />
                         </div>
                     ))}
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
@@ -506,36 +549,7 @@ export function PackerClientView({
                         <Button onClick={handleCreateOutboundHandover} disabled={isSubmitting} size="sm">
                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Serahkan ke Outbound'}
                         </Button>
-                        {lastOutboundManifestId && (
-                            <Button onClick={handleConfirmOutboundReceipt} disabled={isSubmitting} variant="outline" size="sm">
-                                Konfirmasi Diterima Outbound
-                            </Button>
-                        )}
                     </div>
-
-                    {reconciliationResults.length > 0 && (
-                        <div className="space-y-1.5 pt-3 border-t border-slate-200">
-                            <p className="text-[11px] font-semibold text-slate-600 uppercase">
-                                Hasil Reconciliation vs Instruksi RL
-                            </p>
-                            {reconciliationResults.map((r) => (
-                                <div
-                                    key={r.returnItemId}
-                                    className={clsx(
-                                        'flex items-start gap-2 px-2.5 py-1.5 rounded text-[11px]',
-                                        r.outcome === 'MATCHED' || r.outcome === 'RELEASED'
-                                            ? 'bg-emerald-50 text-emerald-800'
-                                            : 'bg-rose-50 text-rose-800'
-                                    )}
-                                >
-                                    <span className="font-mono font-semibold shrink-0">
-                                        {r.outcome === 'MATCHED' || r.outcome === 'RELEASED' ? 'Released' : `HOLD`}
-                                    </span>
-                                    {r.reason && <span className="truncate">{r.reason}</span>}
-                                </div>
-                            ))}
-                        </div>
-                    )}
                 </div>
             )}
         </div>

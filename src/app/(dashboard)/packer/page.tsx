@@ -6,7 +6,7 @@ import { OutboundHandoverService } from '@/services/outbound-handover-service';
 import { PackerClientView } from '@/components/packer/packer-client-view';
 
 export const metadata = {
-    title: 'Packer & Outbound — WRMS',
+    title: 'Packer — WRMS',
     description: 'Serah terima barang ship-out: QC → Packer → Outbound',
 };
 

@@ -1,4 +1,3 @@
-import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
 import { evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -18,8 +17,7 @@ import { generateHandoverManifestNumber } from '@/constants/rma';
  */
 async function checkReconciliation(
     tx: Prisma.TransactionClient,
-    item: { id: string; sku: string; currentBinId: string | null },
-    outboundUserId: string,
+    item: { id: string; sku: string },
     successStatus: 'MATCHED' | 'RELEASED',
     manifestNumberForContext?: string
 ) {
@@ -45,85 +43,15 @@ async function checkReconciliation(
         return { returnItemId: item.id, outcome: decision.outcome, reason };
     }
 
-    await tx.rlInstruction.update({
-        where: { id: ticket!.id },
-        data: { status: 'DONE', activeKey: null, closedById: outboundUserId, closedAt: now },
-    });
-    await tx.auditLog.create({
-        data: {
-            entityType: 'ReturnItem',
-            entityId: item.id,
-            action: 'RL_INSTRUCTION_DONE',
-            newState: { ticketNumber: ticket!.ticketNumber },
-            performedById: outboundUserId,
-        },
-    });
-
+    // Cocok = siap kirim. Barang baru keluar (bin, tiket, status RMA) saat diserahkan ke kurir.
     await tx.returnItem.update({
         where: { id: item.id },
         data: {
             outboundReconciliationStatus: successStatus,
             outboundHoldReason: null,
-            outboundReleasedAt: now,
-            outboundReleasedById: outboundUserId,
-            currentBinId: null,
         },
     });
-    // Barang keluar dari gudang return: stok bin harus ikut berkurang.
-    const released = await tx.returnItem.findUnique({ where: { id: item.id }, select: { quantity: true } });
-    if (item.currentBinId && released) {
-        await releaseBinCapacityWithinTx(tx, item.currentBinId, released.quantity);
-    }
-
-    await settleShipOutOrderIfComplete(tx, item.id, outboundUserId);
     return { returnItemId: item.id, outcome: successStatus, reason: null as string | null };
-}
-
-/**
- * Order ship-out baru dianggap SETTLED setelah SEMUA barangnya benar-benar dilepas Outbound
- * (rekonsiliasi MATCHED/RELEASED), bukan saat keputusan di QC. Order campuran yang masih punya
- * barang jalur Stock Control (packingStatus NOT_APPLICABLE) diselesaikan oleh jalur SC.
- */
-async function settleShipOutOrderIfComplete(
-    tx: Prisma.TransactionClient,
-    returnItemId: string,
-    userId: string
-) {
-    const item = await tx.returnItem.findUnique({
-        where: { id: returnItemId },
-        select: { returnOrderId: true },
-    });
-    if (!item) return;
-
-    const order = await tx.returnOrder.findUnique({
-        where: { id: item.returnOrderId },
-        select: {
-            id: true,
-            status: true,
-            returnItems: { select: { packingStatus: true, outboundReconciliationStatus: true } },
-        },
-    });
-    if (!order) return;
-    if (order.status !== 'GRADED' && order.status !== 'DISPOSITION_PENDING') return;
-
-    const allReleased = order.returnItems.every(
-        (i) =>
-            i.packingStatus !== 'NOT_APPLICABLE' &&
-            (i.outboundReconciliationStatus === 'MATCHED' || i.outboundReconciliationStatus === 'RELEASED')
-    );
-    if (!allReleased) return;
-
-    await tx.returnOrder.update({ where: { id: order.id }, data: { status: 'SETTLED' } });
-    await tx.auditLog.create({
-        data: {
-            entityType: 'ReturnOrder',
-            entityId: order.id,
-            action: 'STATUS_CHANGE',
-            previousState: { rmaStatus: order.status },
-            newState: { rmaStatus: 'SETTLED', reason: 'Semua barang ship-out dilepas Outbound' },
-            performedById: userId,
-        },
-    });
 }
 
 export const createOutboundHandoverSchema = z.object({
@@ -189,6 +117,18 @@ export class OutboundHandoverService {
                 items.map((item) => item.packageCode).filter((code): code is string => Boolean(code))
             );
 
+            // Koli adalah box fisik: harus diserahkan utuh dan sudah ditimbang.
+            const kolis = await tx.koli.findMany({
+                where: { code: { in: [...distinctPackageCodes] } },
+                include: { items: { select: { id: true } } },
+            });
+            for (const koli of kolis) {
+                if (koli.weightKg === null) throw new Error(`Koli ${koli.code} belum ditimbang.`);
+                if (koli.items.some((i) => !validated.returnItemIds.includes(i.id))) {
+                    throw new Error(`Koli ${koli.code} harus diserahkan utuh, masih ada isinya yang belum dipilih.`);
+                }
+            }
+
             const todayStart = startOfWibDay(now);
             const countToday = await tx.outboundHandoverManifest.count({
                 where: { createdAt: { gte: todayStart } },
@@ -234,6 +174,18 @@ export class OutboundHandoverService {
         });
     }
 
+    /** Manifest dari Packer yang belum dikonfirmasi diterima Outbound. */
+    static async getUnconfirmedManifests() {
+        return await prisma.outboundHandoverManifest.findMany({
+            where: { outboundConfirmedAt: null },
+            orderBy: { createdAt: 'asc' },
+            include: {
+                handedOverBy: { select: { name: true } },
+                returnItems: { include: { returnOrder: { select: { rmaNumber: true } } } },
+            },
+        });
+    }
+
     /**
      * Konfirmasi fisik diterima tim Outbound SEKALIGUS reconciliation penuh terhadap
      * jadwal RL (Issue #22, ADR-010). Item tanpa jadwal -> HOLD_UNSCHEDULED. Item dengan
@@ -249,14 +201,15 @@ export class OutboundHandoverService {
             });
             if (!manifest) throw new Error('Manifest Outbound tidak ditemukan.');
 
-            await tx.outboundHandoverManifest.update({
-                where: { id: manifest.id },
+            const { count } = await tx.outboundHandoverManifest.updateMany({
+                where: { id: manifest.id, outboundConfirmedAt: null },
                 data: { outboundConfirmedAt: now },
             });
+            if (count === 0) throw new Error(`Manifest ${manifest.manifestNumber} sudah dikonfirmasi.`);
 
             const results = [];
             for (const item of manifest.returnItems) {
-                const result = await checkReconciliation(tx, item, outboundUserId, 'MATCHED', manifest.manifestNumber);
+                const result = await checkReconciliation(tx, item, 'MATCHED', manifest.manifestNumber);
                 results.push(result);
             }
 
@@ -292,11 +245,11 @@ export class OutboundHandoverService {
                 );
             }
 
-            const result = await checkReconciliation(tx, item, outboundUserId, 'RELEASED');
+            const result = await checkReconciliation(tx, item, 'RELEASED');
 
             if (result.outcome !== 'RELEASED') {
                 throw new Error(
-                    `Barang "${item.sku}" masih "${result.outcome}" — instruksi RL belum sesuai. Tidak bisa dirilis.`
+                    `Barang "${item.sku}" masih "${result.outcome}" — instruksi RL belum sesuai. Belum bisa dikirim.`
                 );
             }
 

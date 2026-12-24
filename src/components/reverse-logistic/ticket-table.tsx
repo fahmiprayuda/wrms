@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import {
   INSTRUCTION_STATUS_LABELS,
   INSTRUCTION_TYPE_LABELS,
+  isShippingType,
   nextExecutionStep,
   type InstructionStatus,
   type InstructionType,
@@ -67,13 +68,14 @@ export function TicketTable({
   const [status, setStatus] = useState('ALL');
   const [picked, setPicked] = useState<string[]>([]);
   const [packerId, setPackerId] = useState('');
+  const [edit, setEdit] = useState<{ id: string; scheduledDate: string; logisticsPartner: string; outboundAwb: string } | null>(null);
 
   const rows = tickets.filter((t) => (type === 'ALL' || t.type === type) && (status === 'ALL' || t.status === status));
 
   // Hanya tiket yang masih bisa diserahkan yang dihitung, supaya pilihan lama tidak ikut terkirim.
   const readyForPacker = picked.filter((id) => tickets.some((t) => t.id === id && stepOf(t) === 'HAND_TO_PACKER'));
 
-  async function send(busyKey: string, url: string, method: string, body: object) {
+  async function send(busyKey: string, url: string, method: string, body: object): Promise<boolean> {
     setBusyId(busyKey);
     setError(null);
     try {
@@ -84,8 +86,10 @@ export function TicketTable({
       });
       if (!res.ok) throw new Error((await res.json()).error);
       router.refresh();
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -93,6 +97,13 @@ export function TicketTable({
 
   const act = (id: string, body: { action: string; reason?: string }) =>
     send(id, `/api/reverse-logistic/${id}`, 'PATCH', body);
+  async function saveShipping(e: React.FormEvent) {
+    e.preventDefault();
+    if (!edit) return;
+    const { id, ...fields } = edit;
+    if (await send(id, `/api/reverse-logistic/${id}`, 'PATCH', { action: 'UPDATE_SHIPPING', ...fields })) setEdit(null);
+  }
+
   const execute = (id: string, body: { action: string; binCode?: string }) =>
     send(id, `/api/reverse-logistic/${id}/execute`, 'POST', body);
 
@@ -168,6 +179,17 @@ export function TicketTable({
                   {(t.logisticsPartner || t.outboundAwb) && <div>{t.logisticsPartner} {t.outboundAwb}</div>}
                   {t.reason && <div className="text-slate-500">{t.reason}</div>}
                   {t.rejectReason && <div className="text-rose-700">Ditolak: {t.rejectReason}</div>}
+                  {edit?.id === t.id && (
+                    <form onSubmit={saveShipping} className="mt-2 flex flex-col gap-1.5">
+                      <input type="date" required aria-label="Tanggal pickup" value={edit.scheduledDate} onChange={(e) => setEdit({ ...edit, scheduledDate: e.target.value })} className={fieldClass} />
+                      <input aria-label="Logistik" placeholder="Logistik" value={edit.logisticsPartner} onChange={(e) => setEdit({ ...edit, logisticsPartner: e.target.value })} className={fieldClass} />
+                      <input aria-label="AWB keluar" placeholder="AWB keluar" value={edit.outboundAwb} onChange={(e) => setEdit({ ...edit, outboundAwb: e.target.value })} className={fieldClass} />
+                      <div className="flex gap-1.5">
+                        <Button size="sm" type="submit" disabled={busyId === t.id}>Simpan</Button>
+                        <Button size="sm" type="button" variant="outline" onClick={() => setEdit(null)}>Batal</Button>
+                      </div>
+                    </form>
+                  )}
                 </td>
                 <td className="py-2.5 px-3 whitespace-nowrap">
                   {INSTRUCTION_STATUS_LABELS[t.status]}
@@ -199,6 +221,23 @@ export function TicketTable({
                   {mode === 'sc' && stepOf(t) === 'WAITING_QC' && <span className="text-slate-500">Menunggu hasil QC</span>}
                   {canAct && mode === 'sc' && stepOf(t) === 'RECEIVE_FROM_QC' && (
                     <Button size="sm" disabled={busyId === t.id} onClick={() => withBin(t.id, 'RECEIVE_FROM_QC')}>Terima kembali</Button>
+                  )}
+                  {canAct && mode === 'rl' && isShippingType(t.type) && (t.status === 'OPEN' || t.status === 'IN_PROGRESS') && edit?.id !== t.id && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mr-1.5"
+                      onClick={() =>
+                        setEdit({
+                          id: t.id,
+                          scheduledDate: t.scheduledDate ? new Date(t.scheduledDate).toISOString().slice(0, 10) : '',
+                          logisticsPartner: t.logisticsPartner ?? '',
+                          outboundAwb: t.outboundAwb ?? '',
+                        })
+                      }
+                    >
+                      Ubah
+                    </Button>
                   )}
                   {canAct && mode === 'rl' && (t.status === 'OPEN' || (t.status === 'IN_PROGRESS' && !t.sentToQcAt)) && (
                     <Button
