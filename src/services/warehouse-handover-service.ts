@@ -4,10 +4,14 @@ import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
-import { createDispositionSchema } from '@/lib/validators/schemas';
 import { totalUnits } from '@/lib/units';
-import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
-import { WEIGHT_DISCREPANCY_ABSOLUTE_KG, WEIGHT_DISCREPANCY_PERCENT } from '@/constants/rma';
+import {
+  completeChecklistSchema,
+  effectiveWeightKg,
+  isScPending,
+  judgeChecklistEntry,
+  resolveDiscrepancySchema,
+} from '@/lib/sc-checklist';
 
 /**
  * Barang ship-out (packingStatus != NOT_APPLICABLE) diputuskan di QC dan jalurnya QC -> Packer.
@@ -24,39 +28,6 @@ async function getScRouteItems(
   });
 }
 
-/**
- * Pastikan semua barang di `inputItems` milik order tsb dan memang jalurnya lewat SC
- * (bukan ship-out). Kalau `requireAll`, semua barang jalur-SC order itu juga wajib ada.
- */
-function assertScItemsValid(
-  rmaNumber: string,
-  scItems: Array<{ id: string }>,
-  inputItems: Array<{ returnItemId: string }>,
-  requireAll: boolean
-) {
-  const allowed = new Set(scItems.map((i) => i.id));
-  const seen = new Set<string>();
-
-  for (const it of inputItems) {
-    if (!allowed.has(it.returnItemId)) {
-      throw new Error(
-        `Barang (${it.returnItemId}) bukan bagian dari RMA ${rmaNumber} atau sudah diputuskan ship-out di QC. ` +
-        'Barang ship-out diproses lewat jalur QC → Packer, bukan Stock Control.'
-      );
-    }
-    if (seen.has(it.returnItemId)) {
-      throw new Error(`Barang (${it.returnItemId}) terduplikasi pada RMA ${rmaNumber}.`);
-    }
-    seen.add(it.returnItemId);
-  }
-
-  if (requireAll && seen.size !== allowed.size) {
-    throw new Error(
-      `RMA ${rmaNumber}: ${allowed.size - seen.size} barang jalur Stock Control belum diberi keputusan disposisi.`
-    );
-  }
-}
-
 export const scHandoverItemSchema = z.object({
   shipmentId: z.string().optional().nullable(),
   orderId: z.string().min(1, 'ID Order wajib diisi.'),
@@ -71,29 +42,109 @@ export const createScHandoverSchema = z.object({
 
 export type CreateScHandoverInput = z.infer<typeof createScHandoverSchema>;
 
-/**
- * Validasi fisik QC -> SC terintegrasi dengan putaway (Issue #21, ADR-006/007/008).
- */
-export const scValidationEntrySchema = z.object({
-  orderId: z.string().min(1, 'ID Order wajib diisi.'),
-  shipmentId: z.string().optional().nullable(),
-  actualWeightKg: z.number().positive('Berat aktual harus lebih dari 0.'),
-  actualQty: z.number().int().nonnegative('Jumlah aktual tidak boleh negatif.'),
-  items: z
-    .array(createDispositionSchema)
-    .min(1, 'Minimal 1 barang dengan keputusan disposisi (actionType + destinationBinId).'),
-});
+/** Data barang yang dibutuhkan checklist dan discrepancy. */
+const scItemSelect = {
+  id: true,
+  sku: true,
+  productName: true,
+  quantity: true,
+  packingStatus: true,
+  currentBinId: true,
+  outboundReleasedAt: true,
+  dispositionActions: {
+    orderBy: { executedAt: 'desc' },
+    take: 1,
+    select: { actionType: true, executedAt: true },
+  },
+  inspectionRecords: {
+    orderBy: { inspectedAt: 'desc' },
+    take: 1,
+    select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true },
+  },
+  investigations: { select: { status: true } },
+} satisfies Prisma.ReturnItemSelect;
 
-export const recordScValidationSchema = z.object({
-  manifestId: z.string().min(1, 'ID Manifest wajib diisi.'),
-  entries: z.array(scValidationEntrySchema).min(1, 'Minimal 1 entry validasi.'),
-});
-export type RecordScValidationInput = z.infer<typeof recordScValidationSchema>;
+const scOrderSelect = {
+  id: true,
+  rmaNumber: true,
+  trackingNumber: true,
+  weightKg: true,
+  scActualWeightKg: true,
+  scDiscrepancyNotes: true,
+  returnItems: { orderBy: { createdAt: 'asc' }, select: scItemSelect },
+} satisfies Prisma.ReturnOrderSelect;
 
-export const resolveScDiscrepancySchema = scValidationEntrySchema.extend({
-  discrepancyResolutionNote: z.string().min(1, 'Catatan resolusi wajib diisi.'),
-});
-export type ResolveScDiscrepancyInput = z.infer<typeof resolveScDiscrepancySchema>;
+type ScOrder = Prisma.ReturnOrderGetPayload<{ select: typeof scOrderSelect }>;
+
+/** Belum dicek SC. Data sebelum Issue #21 berstatus PENDING walaupun sudah diterima. */
+const awaitingScCheck = { scValidationStatus: 'PENDING', warehouseReceivedAt: null } as const;
+
+function toScEntry(order: ScOrder, weightKg: number | null, awbs: string[]) {
+  const items = order.returnItems.filter(isScPending).map((item) => {
+    const qc = item.inspectionRecords[0];
+    return {
+      id: item.id,
+      sku: item.sku,
+      productName: item.productName,
+      quantity: item.quantity,
+      storage: qc?.qcCategoryLabel ?? null,
+      notes: qc?.notes || qc?.physicalCondition || '',
+    };
+  });
+  return {
+    orderId: order.id,
+    rmaNumber: order.rmaNumber,
+    awbs: [...new Set([order.trackingNumber, ...awbs])],
+    weightKg,
+    quantity: totalUnits(items),
+    items,
+  };
+}
+
+/** Satu RMA bisa punya beberapa kedatangan di satu manifest, tetapi barangnya dicek sekali. */
+async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: string) {
+  const manifests = await tx.warehouseHandoverManifest.findMany({
+    where: {
+      id: manifestId,
+      OR: [
+        { returnShipments: { some: awaitingScCheck } },
+        { returnOrders: { some: { ...awaitingScCheck, shipments: { none: {} } } } },
+      ],
+    },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      manifestNumber: true,
+      createdAt: true,
+      receivedByScName: true,
+      handedOverBy: { select: { name: true } },
+      returnShipments: {
+        where: awaitingScCheck,
+        orderBy: { shipmentSeq: 'asc' },
+        select: { trackingNumber: true, weightKg: true, returnOrder: { select: scOrderSelect } },
+      },
+      returnOrders: {
+        where: { ...awaitingScCheck, shipments: { none: {} } },
+        select: scOrderSelect,
+      },
+    },
+  });
+
+  return manifests.map(({ returnShipments, returnOrders, ...manifest }) => {
+    const byOrder = new Map<string, typeof returnShipments>();
+    for (const s of returnShipments) byOrder.set(s.returnOrder.id, [...(byOrder.get(s.returnOrder.id) ?? []), s]);
+    const entries = [
+      ...[...byOrder.values()].map((list) =>
+        toScEntry(list[0].returnOrder, list[0].weightKg, list.map((s) => s.trackingNumber))
+      ),
+      ...returnOrders.map((o) => toScEntry(o, o.weightKg, [])),
+    ];
+    // Barang bisa dialihkan ke ship-out setelah manifest dibuat, jadi RMA-nya tidak dicek SC lagi.
+    return { ...manifest, entries: entries.filter((e) => e.items.length > 0) };
+  });
+}
+
+const STALE_CHECKLIST = 'Data checklist sudah berubah atau sudah diproses. Muat ulang halaman.';
 
 export class WarehouseHandoverService {
   /**
@@ -403,233 +454,164 @@ export class WarehouseHandoverService {
     });
   }
 
-  /**
-   * Stock Control memvalidasi fisik (qty + berat) barang dari manifest QC, DAN
-   * jika cocok langsung melakukan putaway (assign bin) dalam SATU aksi/transaksi
-   * (Issue #21, ADR-006/007). Menggantikan confirmScReceipt yang lama.
-   *
-   * Item yang datanya cocok (MATCHED) -> langsung di-putaway lewat executeDispositionWithinTx.
-   * Item yang datanya TIDAK cocok (DISCREPANCY) -> ditahan, TIDAK di-putaway,
-   * warehouseReceivedAt TIDAK diisi (barang dianggap belum resmi diterima).
-   */
-  static async recordScValidationAndPutaway(input: RecordScValidationInput, scUserId: string) {
-    const validated = recordScValidationSchema.parse(input);
-    const now = new Date();
-
-    return await prisma.$transaction(async (tx) => {
-      const manifest = await tx.warehouseHandoverManifest.findUnique({
-        where: { id: validated.manifestId },
-      });
-
-      if (!manifest) {
-        throw new Error('Manifest serah terima QC → Stock Control tidak ditemukan.');
-      }
-
-      const results: Array<{ orderId: string; outcome: 'MATCHED' | 'DISCREPANCY'; discrepancyNotes?: string }> = [];
-
-      for (const entry of validated.entries) {
-        const shipment = entry.shipmentId
-          ? await tx.returnShipment.findUnique({ where: { id: entry.shipmentId } })
-          : null;
-        const order = await tx.returnOrder.findUnique({ where: { id: entry.orderId } });
-
-        if (!order) {
-          throw new Error(`RMA (${entry.orderId}) tidak ditemukan.`);
-        }
-
-        const declaredWeightKg = entry.shipmentId ? shipment?.weightKg : order.weightKg;
-        if (declaredWeightKg == null) {
-          throw new Error(
-            `Data berat deklarasi QC untuk RMA ${order.rmaNumber} belum ada. Pastikan manifest QC->SC sudah benar.`
-          );
-        }
-
-        // Hanya barang jalur-SC (bukan ship-out) yang dihitung & divalidasi di SC.
-        const scItems = await getScRouteItems(tx, entry.orderId);
-        const expectedQty = totalUnits(scItems);
-        const weightDelta = Math.abs(entry.actualWeightKg - declaredWeightKg);
-        const tolerance = Math.max(
-          WEIGHT_DISCREPANCY_ABSOLUTE_KG,
-          declaredWeightKg * WEIGHT_DISCREPANCY_PERCENT
-        );
-        const isMatch = entry.actualQty === expectedQty && weightDelta <= tolerance;
-
-        if (isMatch) {
-          const matchedData = {
-            scValidationStatus: 'MATCHED' as const,
-            scActualWeightKg: entry.actualWeightKg,
-            scActualQty: entry.actualQty,
-            scValidatedAt: now,
-            scValidatedById: scUserId,
-            warehouseReceivedAt: now,
-            warehouseReceivedById: scUserId,
-          };
-
-          if (shipment) {
-            await tx.returnShipment.update({ where: { id: shipment.id }, data: matchedData });
-          }
-          await tx.returnOrder.update({ where: { id: order.id }, data: matchedData });
-
-          assertScItemsValid(order.rmaNumber, scItems, entry.items, true);
-          for (const itemInput of entry.items) {
-            const validatedItem = createDispositionSchema.parse(itemInput);
-            await executeDispositionWithinTx(tx, validatedItem, scUserId);
-          }
-
-          await tx.auditLog.create({
-            data: {
-              entityType: 'ReturnOrder',
-              entityId: order.id,
-              action: 'SC_VALIDATION_MATCHED',
-              newState: { actualWeightKg: entry.actualWeightKg, actualQty: entry.actualQty },
-              performedById: scUserId,
-            },
-          });
-
-          results.push({ orderId: order.id, outcome: 'MATCHED' });
-        } else {
-          const discrepancyNotes =
-            `Qty: expected ${expectedQty}, actual ${entry.actualQty}. ` +
-            `Berat: deklarasi ${declaredWeightKg}kg, aktual ${entry.actualWeightKg}kg, ` +
-            `selisih ${weightDelta.toFixed(3)}kg (toleransi ${tolerance.toFixed(3)}kg).`;
-
-          const discrepancyData = {
-            scValidationStatus: 'DISCREPANCY' as const,
-            scActualWeightKg: entry.actualWeightKg,
-            scActualQty: entry.actualQty,
-            scValidatedAt: now,
-            scValidatedById: scUserId,
-            scDiscrepancyNotes: discrepancyNotes,
-          };
-
-          if (shipment) {
-            await tx.returnShipment.update({ where: { id: shipment.id }, data: discrepancyData });
-          }
-          await tx.returnOrder.update({ where: { id: order.id }, data: discrepancyData });
-
-          await tx.auditLog.create({
-            data: {
-              entityType: 'ReturnOrder',
-              entityId: order.id,
-              action: 'SC_VALIDATION_DISCREPANCY',
-              newState: { discrepancyNotes },
-              performedById: scUserId,
-            },
-          });
-
-          results.push({ orderId: order.id, outcome: 'DISCREPANCY', discrepancyNotes });
-        }
-      }
-
-      await tx.warehouseHandoverManifest.update({
-        where: { id: manifest.id },
-        data: { scConfirmedAt: now },
-      });
-
-      return {
-        manifestId: manifest.id,
-        matchedCount: results.filter((r) => r.outcome === 'MATCHED').length,
-        discrepancyCount: results.filter((r) => r.outcome === 'DISCREPANCY').length,
-        results,
-      };
-    });
+  /** Manifest yang masih punya RMA belum dicek SC. */
+  static async getPendingChecklists() {
+    return (await loadPendingChecklists(prisma)).filter((m) => m.entries.length > 0);
   }
 
   /**
-   * Resolusi item yang tadinya DISCREPANCY (misal setelah hitung ulang manual).
-   * Kalau data baru sudah cocok -> RESOLVED + langsung putaway.
-   * Kalau MASIH tidak cocok -> throw Error, TETAP DISCREPANCY (tidak boleh memaksa putaway).
+   * Selesaikan checklist satu manifest (Issue #67). RMA cocok diterima SC dan menunggu putaway;
+   * RMA selisih atau tidak dicentang ditahan di Discrepancy tanpa menahan yang lain.
    */
-  static async resolveScDiscrepancy(input: ResolveScDiscrepancyInput, scUserId: string) {
-    const validated = resolveScDiscrepancySchema.parse(input);
+  static async completeChecklist(input: unknown, scUserId: string) {
+    const { manifestId, entries, unlistedCodes } = completeChecklistSchema.parse(input);
     const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
-      const order = await tx.returnOrder.findUnique({ where: { id: validated.orderId } });
-      if (!order) {
-        throw new Error(`RMA (${validated.orderId}) tidak ditemukan.`);
+      const [manifest] = await loadPendingChecklists(tx, manifestId);
+      if (!manifest || manifest.entries.length === 0) throw new Error(STALE_CHECKLIST);
+
+      const answers = new Map(entries.map((e) => [e.orderId, e]));
+      const listed = new Set(manifest.entries.map((e) => e.orderId));
+      if (entries.some((e) => !listed.has(e.orderId))) throw new Error(STALE_CHECKLIST);
+
+      let matchedCount = 0;
+      for (const row of manifest.entries) {
+        const outcome = judgeChecklistEntry(row.rmaNumber, row, answers.get(row.orderId));
+        const matched = outcome.status === 'MATCHED';
+        const data = {
+          scValidationStatus: outcome.status,
+          scActualQty: outcome.actualQty,
+          scActualWeightKg: outcome.actualWeightKg,
+          scDiscrepancyNotes: outcome.notes,
+          scValidatedAt: now,
+          scValidatedById: scUserId,
+          ...(matched ? { warehouseReceivedAt: now, warehouseReceivedById: scUserId } : {}),
+        };
+
+        // Syarat di klausa update supaya manifest yang sama tidak diproses dua kali.
+        const shipments = await tx.returnShipment.updateMany({
+          where: { returnOrderId: row.orderId, warehouseHandoverManifestId: manifestId, ...awaitingScCheck },
+          data,
+        });
+        const orders = await tx.returnOrder.updateMany({
+          where: {
+            id: row.orderId,
+            ...(shipments.count === 0 ? { ...awaitingScCheck, shipments: { none: {} } } : {}),
+          },
+          data,
+        });
+        if (orders.count === 0) throw new Error(STALE_CHECKLIST);
+
+        await tx.auditLog.create({
+          data: {
+            entityType: 'ReturnOrder',
+            entityId: row.orderId,
+            action: matched ? 'SC_VALIDATION_MATCHED' : 'SC_VALIDATION_DISCREPANCY',
+            previousState: { quantity: row.quantity, weightKg: row.weightKg },
+            newState: {
+              manifestNumber: manifest.manifestNumber,
+              actualQty: outcome.actualQty,
+              actualWeightKg: outcome.actualWeightKg,
+              notes: outcome.notes,
+            },
+            performedById: scUserId,
+          },
+        });
+        if (matched) matchedCount += 1;
       }
 
-      const shipment = validated.shipmentId
-        ? await tx.returnShipment.findUnique({ where: { id: validated.shipmentId } })
-        : null;
+      await tx.warehouseHandoverManifest.update({ where: { id: manifestId }, data: { scConfirmedAt: now } });
 
-      const currentStatus = shipment ? shipment.scValidationStatus : order.scValidationStatus;
-      if (currentStatus !== 'DISCREPANCY') {
-        throw new Error(
-          `Status validasi RMA ${order.rmaNumber} saat ini "${currentStatus}", bukan DISCREPANCY. Tidak bisa diresolusi lewat jalur ini.`
-        );
-      }
-
-      const declaredWeightKg = shipment ? shipment.weightKg : order.weightKg;
-      if (declaredWeightKg == null) {
-        throw new Error(`Data berat deklarasi QC untuk RMA ${order.rmaNumber} tidak ditemukan.`);
-      }
-
-      const scItems = await getScRouteItems(tx, validated.orderId);
-      const expectedQty = totalUnits(scItems);
-      const weightDelta = Math.abs(validated.actualWeightKg - declaredWeightKg);
-      const tolerance = Math.max(
-        WEIGHT_DISCREPANCY_ABSOLUTE_KG,
-        declaredWeightKg * WEIGHT_DISCREPANCY_PERCENT
-      );
-      const isMatch = validated.actualQty === expectedQty && weightDelta <= tolerance;
-
-      if (!isMatch) {
-        throw new Error(
-          `Data baru masih belum sesuai (expected qty ${expectedQty}, dapat ${validated.actualQty}; ` +
-          `selisih berat ${weightDelta.toFixed(3)}kg dari toleransi ${tolerance.toFixed(3)}kg). ` +
-          `Tidak bisa diselesaikan, periksa kembali data fisiknya.`
-        );
-      }
-
-      const resolvedData = {
-        scValidationStatus: 'RESOLVED' as const,
-        scActualWeightKg: validated.actualWeightKg,
-        scActualQty: validated.actualQty,
-        scResolvedAt: now,
-        scResolvedById: scUserId,
-        scDiscrepancyNotes: `${validated.discrepancyResolutionNote} (diselesaikan ${now.toISOString()})`,
-        warehouseReceivedAt: now,
-        warehouseReceivedById: scUserId,
-      };
-
-      if (shipment) {
-        await tx.returnShipment.update({ where: { id: shipment.id }, data: resolvedData });
-      }
-      await tx.returnOrder.update({ where: { id: order.id }, data: resolvedData });
-
-      assertScItemsValid(order.rmaNumber, scItems, validated.items, true);
-      for (const itemInput of validated.items) {
-        const validatedItem = createDispositionSchema.parse(itemInput);
-        await executeDispositionWithinTx(tx, validatedItem, scUserId);
-      }
-
+      const discrepancyCount = manifest.entries.length - matchedCount;
       await tx.auditLog.create({
         data: {
-          entityType: 'ReturnOrder',
-          entityId: order.id,
-          action: 'SC_DISCREPANCY_RESOLVED',
-          newState: { actualWeightKg: validated.actualWeightKg, actualQty: validated.actualQty },
+          entityType: 'WarehouseHandoverManifest',
+          entityId: manifestId,
+          action: 'SC_CHECKLIST_COMPLETED',
+          newState: { manifestNumber: manifest.manifestNumber, matchedCount, discrepancyCount, unlistedCodes },
           performedById: scUserId,
         },
       });
 
-      return { orderId: order.id, resolvedAt: now.toISOString() };
-    });
+      return { manifestNumber: manifest.manifestNumber, matchedCount, discrepancyCount };
+    }, { timeout: 30_000 });
   }
 
   /**
-   * Ambil semua RMA/shipment yang berstatus DISCREPANCY (belum diselesaikan)
+   * Selesaikan selisih setelah fisik atau datanya benar, lalu barang masuk antrean putaway.
+   * Berat hasil timbang ulang menjadi berat yang berlaku (lihat effectiveWeightKg).
    */
+  static async resolveScDiscrepancy(input: unknown, scUserId: string) {
+    const { orderId, countedQty, reweighedKg, note } = resolveDiscrepancySchema.parse(input);
+    const now = new Date();
+
+    return await prisma.$transaction(async (tx) => {
+      const order = await tx.returnOrder.findUnique({ where: { id: orderId }, select: scOrderSelect });
+      if (!order) throw new Error(`RMA (${orderId}) tidak ditemukan.`);
+
+      const expectedQty = toScEntry(order, null, []).quantity;
+      if (countedQty !== expectedQty) {
+        throw new Error(`RMA ${order.rmaNumber}: qty fisik ${countedQty} masih beda dengan data ${expectedQty}.`);
+      }
+
+      const data = {
+        scValidationStatus: 'RESOLVED' as const,
+        scActualQty: countedQty,
+        ...(reweighedKg !== undefined ? { scActualWeightKg: reweighedKg } : {}),
+        scDiscrepancyNotes: [order.scDiscrepancyNotes, `Penyelesaian: ${note}`].filter(Boolean).join(' '),
+        scResolvedAt: now,
+        scResolvedById: scUserId,
+        warehouseReceivedAt: now,
+        warehouseReceivedById: scUserId,
+      };
+      const shipments = await tx.returnShipment.updateMany({
+        where: { returnOrderId: orderId, scValidationStatus: 'DISCREPANCY' },
+        data,
+      });
+      const orders = await tx.returnOrder.updateMany({
+        where: { id: orderId, ...(shipments.count === 0 ? { scValidationStatus: 'DISCREPANCY' } : {}) },
+        data,
+      });
+      if (orders.count === 0) throw new Error(`RMA ${order.rmaNumber} sudah tidak berstatus selisih. Muat ulang halaman.`);
+
+      await tx.auditLog.create({
+        data: {
+          entityType: 'ReturnOrder',
+          entityId: orderId,
+          action: 'SC_DISCREPANCY_RESOLVED',
+          previousState: { weightKg: effectiveWeightKg(order), notes: order.scDiscrepancyNotes },
+          newState: { actualQty: countedQty, weightKg: reweighedKg ?? effectiveWeightKg(order), note },
+          performedById: scUserId,
+        },
+      });
+
+      return { rmaNumber: order.rmaNumber };
+    });
+  }
+
+  /** RMA yang ditahan karena selisih dan belum diselesaikan. */
   static async getScDiscrepancies() {
-    return await prisma.returnOrder.findMany({
-      where: { scValidationStatus: 'DISCREPANCY' },
-      orderBy: { scValidatedAt: 'desc' },
-      include: {
-        returnItems: true,
-        shipments: { where: { scValidationStatus: 'DISCREPANCY' } },
+    const orders = await prisma.returnOrder.findMany({
+      where: {
+        OR: [{ scValidationStatus: 'DISCREPANCY' }, { shipments: { some: { scValidationStatus: 'DISCREPANCY' } } }],
       },
+      orderBy: { scValidatedAt: 'asc' },
+      select: {
+        ...scOrderSelect,
+        shipments: {
+          where: { scValidationStatus: 'DISCREPANCY' },
+          select: { weightKg: true, scActualWeightKg: true, scDiscrepancyNotes: true },
+        },
+      },
+    });
+    return orders.map(({ shipments, ...order }) => {
+      const source = shipments[0] ?? order;
+      return {
+        ...toScEntry(order, source.weightKg, []),
+        reweighedKg: source.scActualWeightKg,
+        discrepancyNotes: source.scDiscrepancyNotes,
+      };
     });
   }
 }

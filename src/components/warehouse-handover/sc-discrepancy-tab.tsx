@@ -1,0 +1,125 @@
+'use client';
+
+import React, { useState } from 'react';
+import { clsx } from 'clsx';
+import { Button } from '@/components/ui/button';
+import { formatKg } from '@/lib/surat-jalan';
+import type { ScDiscrepancyOrder } from '@/types/views';
+
+const inputClass =
+    'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
+
+function DiscrepancyCard({ order, onResolved }: { order: ScDiscrepancyOrder; onResolved: (message: string) => void }) {
+    const [qty, setQty] = useState('');
+    const [weight, setWeight] = useState('');
+    const [note, setNote] = useState('');
+    const [error, setError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setSubmitting(true);
+        setError('');
+        try {
+            const res = await fetch('/api/warehouse-handover/resolve-discrepancy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    orderId: order.orderId,
+                    countedQty: Number(qty),
+                    ...(weight ? { reweighedKg: Number(weight) } : {}),
+                    note,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Gagal menyelesaikan selisih.');
+            onResolved(json.message);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Terjadi kesalahan.');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <form onSubmit={submit} className="bg-white rounded-lg border border-rose-200 p-4 space-y-3 text-xs">
+            <div className="space-y-1">
+                <p className="font-mono font-bold text-slate-900">{order.rmaNumber}</p>
+                <p className="text-rose-800">{order.discrepancyNotes}</p>
+                <ul className="text-slate-700">
+                    {order.items.map((i) => (
+                        <li key={i.id}>
+                            {i.productName} · {i.quantity} unit · {i.storage ?? 'tanpa storage'}
+                        </li>
+                    ))}
+                </ul>
+                <p className="text-slate-600">
+                    Berat serah terima {formatKg(order.weightKg)}
+                    {order.reweighedKg != null && ` · timbang ulang ${formatKg(order.reweighedKg)} (dipakai)`}
+                </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <input
+                    required
+                    type="number"
+                    min={0}
+                    step={1}
+                    aria-label="Qty fisik"
+                    placeholder={`Qty fisik (data ${order.quantity})`}
+                    value={qty}
+                    onChange={(e) => setQty(e.target.value)}
+                    className={clsx(inputClass, 'w-40')}
+                />
+                <input
+                    type="number"
+                    min={0.001}
+                    step={0.001}
+                    aria-label="Koreksi berat (kg), opsional"
+                    placeholder="Koreksi berat kg (opsional)"
+                    value={weight}
+                    onChange={(e) => setWeight(e.target.value)}
+                    className={clsx(inputClass, 'w-48')}
+                />
+                <input
+                    required
+                    maxLength={500}
+                    aria-label="Catatan penyelesaian"
+                    placeholder="Catatan penyelesaian"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    className={clsx(inputClass, 'flex-1 min-w-48')}
+                />
+                <Button type="submit" isLoading={submitting} disabled={!note.trim()}>Selesaikan</Button>
+            </div>
+            {error && <p role="alert" className="font-medium text-rose-700">{error}</p>}
+        </form>
+    );
+}
+
+export function ScDiscrepancyTab({ discrepancies, onDone }: { discrepancies: ScDiscrepancyOrder[]; onDone: () => void }) {
+    const [message, setMessage] = useState('');
+    return (
+        <div className="space-y-4">
+            {message && (
+                <p role="status" className="px-3 py-2 rounded-md text-xs border bg-emerald-50 border-emerald-200 text-emerald-800">
+                    {message}
+                </p>
+            )}
+            {discrepancies.length === 0 && (
+                <div className="bg-white rounded-lg border border-slate-200 p-10 text-center text-xs text-slate-500">
+                    Tidak ada selisih yang perlu diselesaikan.
+                </div>
+            )}
+            {discrepancies.map((order) => (
+                <DiscrepancyCard
+                    key={order.orderId}
+                    order={order}
+                    onResolved={(text) => {
+                        setMessage(text);
+                        onDone();
+                    }}
+                />
+            ))}
+        </div>
+    );
+}

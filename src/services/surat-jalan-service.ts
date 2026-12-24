@@ -112,6 +112,10 @@ const scItemInclude = {
                 where: { actionType: { in: [...SHIP_OUT_DISPOSITION_TYPES] } },
                 select: { executedAt: true },
             },
+            inspectionRecords: {
+                orderBy: { inspectedAt: 'desc' as const },
+                select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true },
+            },
         },
     },
 };
@@ -144,7 +148,13 @@ async function qcSc(id: string) {
             .map((i, index) => {
                 items.push(i);
                 // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
-                return [...itemCells(order.rmaNumber, i), index === 0 ? formatKg(weightKg) : ''];
+                const qc = i.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
+                return [
+                    ...itemCells(order.rmaNumber, i),
+                    qc?.qcCategoryLabel ?? '-',
+                    qc?.notes || qc?.physicalCondition || '-',
+                    index === 0 ? formatKg(weightKg) : '',
+                ];
             })
     );
     return {
@@ -153,7 +163,7 @@ async function qcSc(id: string) {
         from: { role: 'Quality Control', name: m.handedOverBy.name },
         to: { role: 'Stock Control', name: m.receivedByScName },
         meta: [] as [string, string][],
-        columns: [...ITEM_COLUMNS, 'Berat Paket'],
+        columns: [...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket'],
         rows,
         totals: [...itemTotals(items), formatKg(m.totalWeightKg)],
         notes: m.notes,

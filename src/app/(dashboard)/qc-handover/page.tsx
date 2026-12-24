@@ -1,6 +1,5 @@
 import React from 'react';
 import { RlExecutionService } from '@/services/rl-execution-service';
-import { prisma } from '@/lib/prisma';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PackerService } from '@/services/packer-service';
 import { InvestigationService } from '@/services/investigation-service';
@@ -20,7 +19,7 @@ export default async function QcHandoverPage() {
     readyOrders,
     manifests,
     staff,
-    bins,
+    checklists,
     discrepancies,
     packerPending,
     packerStaff,
@@ -32,7 +31,7 @@ export default async function QcHandoverPage() {
     WarehouseHandoverService.getReadyForScHandover(),
     WarehouseHandoverService.getWarehouseManifests(),
     WarehouseHandoverService.getWarehouseStaff(),
-    prisma.inventoryBin.findMany({ orderBy: { code: 'asc' } }),
+    WarehouseHandoverService.getPendingChecklists(),
     WarehouseHandoverService.getScDiscrepancies(),
     PackerService.getPendingPackingQueue(),
     PackerService.getPackerStaff(),
@@ -47,7 +46,7 @@ export default async function QcHandoverPage() {
       initialReadyOrders={readyOrders}
       initialManifests={manifests}
       staff={staff}
-      bins={bins}
+      checklists={checklists}
       initialDiscrepancies={discrepancies}
       packerPendingItems={packerPending}
       packerStaff={packerStaff}

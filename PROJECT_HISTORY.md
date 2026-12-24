@@ -233,3 +233,10 @@
 - **[2026-12-24] Perbaikan: Status `SETTLED` & Nomor Manifest (Issue #55)**:
   - **ADR:** RMA `SETTLED` ditentukan di satu tempat (`src/lib/order-settlement.ts`): semua barang keluar gudang, tersimpan lewat Stock Control, atau hilang (BAC), tanpa QC ulang berjalan. Jalur SC, kurir, dan tiket RL memakai aturan yang sama.
   - **ADR:** Penomoran `count() + 1` dikunci per prefix dengan `pg_advisory_xact_lock` (`src/lib/sequence-lock.ts`), tanpa migrasi.
+
+- **[2026-12-24] Milestone: Checklist SC & Putaway Terpisah (Issue #67)**:
+  - **ADR:** validasi dan putaway dipisah, menggantikan putaway satu aksi dari Issue #21 (ADR-006/007). Checklist dikerjakan di area QC, sekali submit per manifest; barang baru tercatat di bin setelah putaway dikonfirmasi di `/disposition`. Di antaranya posisi barang "Menunggu Putaway".
+  - **ADR:** berat cukup ditimbang sekali saat serah terima, jadi toleransi berat (ADR-008) dihapus. SC menimbang ulang hanya untuk selisih berat; hasilnya disimpan di `scActualWeightKg` dan menjadi berat yang berlaku (`effectiveWeightKg`). Berat asli tidak ditimpa supaya cetak ulang surat jalan tetap sama.
+  - **Otomatis dari QC:** disposisi dari action QC, saran bin dari `defaultBinType` kategori QC (`src/lib/putaway.ts`).
+  - **Selisih tidak menahan RMA lain.** RMA yang tidak dicentang masuk Discrepancy.
+  - **Belum:** penutupan barang yang tidak pernah ditemukan di serah terima QC → SC.

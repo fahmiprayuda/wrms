@@ -1,7 +1,6 @@
 'use client';
 
-import type { InventoryBin } from '@prisma/client';
-import type { ReadyScOrder, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
+import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
@@ -21,7 +20,8 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
-import { ScValidationTab, DiscrepancyTab } from '@/components/warehouse-handover/sc-validation-tab';
+import { ScChecklistTab } from '@/components/warehouse-handover/sc-checklist-tab';
+import { ScDiscrepancyTab } from '@/components/warehouse-handover/sc-discrepancy-tab';
 
 interface StaffOption {
   id: string;
@@ -56,7 +56,7 @@ interface QcScHandoverViewProps {
   initialReadyOrders: ReadyScOrder[];
   initialManifests: WarehouseManifestView[];
   staff: StaffOption[];
-  bins?: InventoryBin[];
+  checklists: ScChecklistManifest[];
   initialDiscrepancies?: ScDiscrepancyOrder[];
 }
 
@@ -119,7 +119,7 @@ export function QcScHandoverView({
   initialReadyOrders,
   initialManifests,
   staff,
-  bins = [],
+  checklists,
   initialDiscrepancies = [],
 }: QcScHandoverViewProps) {
   const router = useRouter();
@@ -472,7 +472,12 @@ export function QcScHandoverView({
           )}
         >
           <CheckCircle2 className="w-4 h-4" />
-          <span>Validasi &amp; Putaway</span>
+          <span>Checklist SC</span>
+          {checklists.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-50 text-amber-800 border border-amber-200">
+              {checklists.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -833,14 +838,9 @@ export function QcScHandoverView({
           </div>
         </div>
       ) : activeTab === 'VALIDATE' ? (
-        <ScValidationTab manifests={manifests} bins={bins} scStaff={staff} onDone={() => router.refresh()} />
+        <ScChecklistTab manifests={checklists} onDone={() => router.refresh()} />
       ) : activeTab === 'DISCREPANCY' ? (
-        <DiscrepancyTab
-          discrepancies={initialDiscrepancies}
-          bins={bins}
-          scStaff={staff}
-          onDone={() => router.refresh()}
-        />
+        <ScDiscrepancyTab discrepancies={initialDiscrepancies} onDone={() => router.refresh()} />
       ) : (
         /* TAB RIWAYAT MANIFEST QC -> SC */
         <div className="space-y-4">
@@ -892,12 +892,12 @@ export function QcScHandoverView({
                         {mnf.scConfirmedAt ? (
                           <>
                             <PackageCheck className="w-3 h-3" />
-                            Diterima SC
+                            Sudah Dicek SC
                           </>
                         ) : (
                           <>
                             <Clock className="w-3 h-3" />
-                            Menunggu Diterima SC
+                            Menunggu Checklist SC
                           </>
                         )}
                       </span>
