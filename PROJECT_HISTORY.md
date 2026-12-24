@@ -251,3 +251,7 @@
   - Tiga status per kedatangan (At Inbound, Handed Over to QC, Received by QC) dengan filter, jumlah per status, dan kolom waktu di halaman serta export Excel.
   - **ADR:** status dihitung dari `qcHandoverAt`/`qcReceivedAt` (`src/lib/inbound-status.ts`), tidak disimpan di kolom baru. Status berhenti di Received by QC karena tanggung jawab inbound selesai di sana.
   - Paket Pending adalah paket At Inbound yang diterima sebelum hari ini (WIB); peringatannya tidak bergantung pada filter.
+
+- **[2026-12-24] Milestone: Penyederhanaan Halaman Inbound (Issue #73)**:
+  - Data dummy, tombol contoh, dan teks bantuan dihapus; data kurir dan scan digabung dalam satu kartu.
+  - Logistik mengikuti pilihan petugas dan tidak lagi diganti oleh hasil scan. Perbedaan dengan data master hanya diperingatkan (`src/lib/courier-match.ts`).
