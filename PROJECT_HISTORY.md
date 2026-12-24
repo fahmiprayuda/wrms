@@ -206,3 +206,7 @@
   - **Satu tiket aktif per barang** dijamin kolom unik `activeKey` (diisi selama OPEN/IN_PROGRESS, NULL setelah ditutup).
   - **UI**: `/reverse-logistic` (belum ada instruksi, cari & pilih, upload Excel, daftar tiket) dan `/sc-tickets` (terima/tolak). Role baru `REVERSE_LOGISTIC`.
   - **Belum**: eksekusi fisik tiket (SC → QC, SC → Packer, pindah bin), dan penanganan barang yang datang lagi setelah pernah keluar.
+- **[2026-12-24] Milestone: Eksekusi Tiket RL & Barang Datang Lagi (Issue #45)**:
+  - **Eksekusi oleh SC** (`RlExecutionService`): relokasi dengan konfirmasi kode bin, serah terima storage → Packer lewat manifest yang sama dengan jalur QC, dan siklus QC ulang (serahkan → hasil QC → terima kembali).
+  - **Barang datang lagi**: untuk balikan SC, gagal kirim MP, dan pengganti tukar guling dibuat baris `ReturnItem` baru (`previousItemId` unik); baris lama tetap sebagai riwayat manifest outbound.
+  - **Stok**: barang yang dilepas outbound dikeluarkan dari bin.

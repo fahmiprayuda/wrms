@@ -297,7 +297,8 @@ export class RlInstructionService {
         return await prisma.$transaction(async (tx) => {
             // Syarat status ada di klausa update supaya dua user tidak saling menimpa.
             const { count } = await tx.rlInstruction.updateMany({
-                where: { id: ticketId, status: { in: change.from } },
+                // Tiket yang fisiknya sudah di QC tidak boleh dibatalkan di tengah jalan.
+                where: { id: ticketId, status: { in: change.from }, ...(action.action === 'CANCEL' ? { sentToQcAt: null } : {}) },
                 data: change.data,
             });
             if (count === 0) throw new Error('Tiket tidak ditemukan atau statusnya sudah berubah. Muat ulang halaman.');

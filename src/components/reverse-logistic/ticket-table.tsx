@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import {
   INSTRUCTION_STATUS_LABELS,
   INSTRUCTION_TYPE_LABELS,
+  nextExecutionStep,
   type InstructionStatus,
   type InstructionType,
 } from '@/lib/rl-instruction';
@@ -22,6 +23,8 @@ export interface TicketRow {
   logisticsPartner: string | null;
   outboundAwb: string | null;
   createdAt: string | Date;
+  sentToQcAt: string | Date | null;
+  qcDoneAt: string | Date | null;
   destinationBin: { code: string } | null;
   createdBy: { name: string };
   handledBy: { name: string } | null;
@@ -29,6 +32,7 @@ export interface TicketRow {
     sku: string;
     productName: string;
     quantity: number;
+    packingStatus: string;
     currentBin: { code: string } | null;
     returnOrder: { rmaNumber: string };
   };
@@ -39,21 +43,42 @@ export const fieldClass =
 
 const date = (v: string | Date) => new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeZone: 'Asia/Jakarta' }).format(new Date(v));
 
-export function TicketTable({ tickets, mode, canAct }: { tickets: TicketRow[]; mode: 'rl' | 'sc'; canAct: boolean }) {
+const stepOf = (t: TicketRow) =>
+  nextExecutionStep({
+    ...t,
+    inStorage: Boolean(t.returnItem.currentBin) && t.returnItem.packingStatus === 'NOT_APPLICABLE',
+  });
+
+export function TicketTable({
+  tickets,
+  mode,
+  canAct,
+  packers = [],
+}: {
+  tickets: TicketRow[];
+  mode: 'rl' | 'sc';
+  canAct: boolean;
+  packers?: { id: string; name: string }[];
+}) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [type, setType] = useState('ALL');
   const [status, setStatus] = useState('ALL');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [packerId, setPackerId] = useState('');
 
   const rows = tickets.filter((t) => (type === 'ALL' || t.type === type) && (status === 'ALL' || t.status === status));
 
-  async function act(id: string, body: { action: string; reason?: string }) {
-    setBusyId(id);
+  // Hanya tiket yang masih bisa diserahkan yang dihitung, supaya pilihan lama tidak ikut terkirim.
+  const readyForPacker = picked.filter((id) => tickets.some((t) => t.id === id && stepOf(t) === 'HAND_TO_PACKER'));
+
+  async function send(busyKey: string, url: string, method: string, body: object) {
+    setBusyId(busyKey);
     setError(null);
     try {
-      const res = await fetch(`/api/reverse-logistic/${id}`, {
-        method: 'PATCH',
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
@@ -64,6 +89,16 @@ export function TicketTable({ tickets, mode, canAct }: { tickets: TicketRow[]; m
     } finally {
       setBusyId(null);
     }
+  }
+
+  const act = (id: string, body: { action: string; reason?: string }) =>
+    send(id, `/api/reverse-logistic/${id}`, 'PATCH', body);
+  const execute = (id: string, body: { action: string; binCode?: string }) =>
+    send(id, `/api/reverse-logistic/${id}/execute`, 'POST', body);
+
+  function withBin(id: string, action: 'RELOCATE' | 'RECEIVE_FROM_QC') {
+    const binCode = window.prompt('Scan / ketik kode bin tempat barang disimpan:');
+    if (binCode) void execute(id, { action, binCode });
   }
 
   function reject(id: string) {
@@ -85,6 +120,22 @@ export function TicketTable({ tickets, mode, canAct }: { tickets: TicketRow[]; m
         <span className="text-xs text-slate-500">{rows.length} tiket</span>
         {error && <span role="alert" className="text-xs font-medium text-rose-700">{error}</span>}
       </div>
+      {canAct && mode === 'sc' && readyForPacker.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 bg-blue-50/50 text-xs">
+          <strong>{readyForPacker.length} barang dipilih</strong>
+          <select aria-label="Petugas Packer" value={packerId} onChange={(e) => setPackerId(e.target.value)} className={fieldClass}>
+            <option value="">Pilih petugas Packer</option>
+            {packers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <Button
+            size="sm"
+            disabled={!packerId || busyId === 'bulk'}
+            onClick={() => send('bulk', '/api/reverse-logistic/handover', 'POST', { ticketIds: readyForPacker, packerId })}
+          >
+            Serahkan ke Packer
+          </Button>
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 text-slate-600">
@@ -129,7 +180,27 @@ export function TicketTable({ tickets, mode, canAct }: { tickets: TicketRow[]; m
                       <Button size="sm" variant="outline" disabled={busyId === t.id} onClick={() => reject(t.id)}>Tolak</Button>
                     </div>
                   )}
-                  {canAct && mode === 'rl' && (t.status === 'OPEN' || t.status === 'IN_PROGRESS') && (
+                  {canAct && mode === 'sc' && stepOf(t) === 'HAND_TO_PACKER' && (
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(t.id)}
+                        onChange={() => setPicked((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))}
+                      />
+                      Serahkan ke Packer
+                    </label>
+                  )}
+                  {canAct && mode === 'sc' && stepOf(t) === 'RELOCATE' && (
+                    <Button size="sm" disabled={busyId === t.id} onClick={() => withBin(t.id, 'RELOCATE')}>Pindahkan</Button>
+                  )}
+                  {canAct && mode === 'sc' && stepOf(t) === 'SEND_TO_QC' && (
+                    <Button size="sm" disabled={busyId === t.id} onClick={() => execute(t.id, { action: 'SEND_TO_QC' })}>Serahkan ke QC</Button>
+                  )}
+                  {mode === 'sc' && stepOf(t) === 'WAITING_QC' && <span className="text-slate-500">Menunggu hasil QC</span>}
+                  {canAct && mode === 'sc' && stepOf(t) === 'RECEIVE_FROM_QC' && (
+                    <Button size="sm" disabled={busyId === t.id} onClick={() => withBin(t.id, 'RECEIVE_FROM_QC')}>Terima kembali</Button>
+                  )}
+                  {canAct && mode === 'rl' && (t.status === 'OPEN' || (t.status === 'IN_PROGRESS' && !t.sentToQcAt)) && (
                     <Button
                       size="sm"
                       variant="outline"

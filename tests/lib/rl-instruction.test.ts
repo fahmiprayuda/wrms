@@ -5,7 +5,9 @@ import {
     evaluateOutboundRelease,
     ineligibleReason,
     instructionInputSchema,
+    nextExecutionStep,
 } from '@/lib/rl-instruction';
+import { detectRepeatShipmentContext } from '@/services/handover-service';
 import { IMPORT_HEADERS, parseImportRows } from '@/lib/rl-instruction-xlsx';
 
 const base = { returnItemId: 'i1', destinationName: 'Toko A', scheduledDate: '2026-12-30' };
@@ -64,5 +66,27 @@ describe('Parser upload instruksi', () => {
 
     it('menolak file yang bukan dari template', () => {
         expect(() => parseImportRows([['RMA', 'Tujuan']])).toThrow('template');
+    });
+});
+
+describe('Eksekusi tiket oleh SC', () => {
+    const t = { type: 'RE_QC', status: 'IN_PROGRESS', sentToQcAt: null, qcDoneAt: null, inStorage: true } as const;
+
+    it('QC ulang: serahkan, tunggu, lalu terima kembali', () => {
+        expect(nextExecutionStep(t)).toBe('SEND_TO_QC');
+        expect(nextExecutionStep({ ...t, sentToQcAt: new Date(), inStorage: false })).toBe('WAITING_QC');
+        expect(nextExecutionStep({ ...t, sentToQcAt: new Date(), qcDoneAt: new Date() })).toBe('RECEIVE_FROM_QC');
+    });
+
+    it('relokasi dan pengiriman hanya untuk barang di storage dan tiket yang sudah diterima', () => {
+        expect(nextExecutionStep({ ...t, type: 'RELOCATION' })).toBe('RELOCATE');
+        expect(nextExecutionStep({ ...t, type: 'SEND_TO_WAREHOUSE_IR' })).toBe('HAND_TO_PACKER');
+        expect(nextExecutionStep({ ...t, type: 'RELOCATION', inStorage: false })).toBeNull();
+        expect(nextExecutionStep({ ...t, type: 'RELOCATION', status: 'OPEN' })).toBeNull();
+    });
+
+    it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {
+        const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
+        expect(context.suggestedShipmentType).toBe('EXCHANGE_REPLACEMENT');
     });
 });

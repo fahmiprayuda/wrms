@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
@@ -7,7 +8,11 @@ export const REPEAT_SHIPMENT_TYPES = [
   'SUPPLEMENTARY',
   'RETURN_FROM_SC',
   'RETURN_FROM_MP',
+  'EXCHANGE_REPLACEMENT',
 ] as const;
+
+/** Jenis kedatangan yang berarti barang yang sudah keluar masuk lagi. */
+export const COMEBACK_SHIPMENT_TYPES: readonly string[] = ['RETURN_FROM_SC', 'RETURN_FROM_MP', 'EXCHANGE_REPLACEMENT'];
 
 export type RepeatShipmentType = (typeof REPEAT_SHIPMENT_TYPES)[number];
 
@@ -42,6 +47,7 @@ export type CreateHandoverInput = z.infer<typeof createHandoverSchema>;
 export function detectRepeatShipmentContext(order: {
   rmaNumber: string;
   returnItems?: Array<{
+    instructions?: Array<{ type: string }>;
     inspectionRecords?: Array<{
       qcActionCode?: string | null;
       qcActionLabel?: string | null;
@@ -53,6 +59,17 @@ export function detectRepeatShipmentContext(order: {
     }>;
   }>;
 }): SuggestedReturnContext {
+  const lastTicketType = order.returnItems?.flatMap((i) => i.instructions ?? []).at(-1)?.type;
+  if (lastTicketType === 'EXCHANGE_SUPPLIER') {
+    return {
+      suggestedShipmentType: 'EXCHANGE_REPLACEMENT',
+      alertTitle: 'Terdeteksi Barang Pengganti Tukar Guling',
+      alertDescription: `RMA ${order.rmaNumber} terakhir dikirim ke supplier untuk tukar guling. Kemungkinan paket ini adalah barang penggantinya.`,
+      lastActionLabel: 'Tukar Guling (Supplier)',
+      lastActionAt: null,
+    };
+  }
+
   const firstItem = order.returnItems?.[0];
   const lastInspection = firstItem?.inspectionRecords?.[0];
   const lastDisposition = firstItem?.dispositionActions?.[0];
@@ -104,6 +121,36 @@ export function detectRepeatShipmentContext(order: {
   };
 }
 
+/**
+ * Barang yang sudah keluar lalu datang lagi mendapat baris baru; baris lama tetap sebagai riwayat.
+ * `previousItemId` yang unik mencegah satu barang lama digandakan dua kali.
+ */
+export async function recreateReleasedItemsWithinTx(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  reason: string
+) {
+  const items = await tx.returnItem.findMany({ where: { returnOrderId: orderId } });
+  const replaced = new Set(items.map((i) => i.previousItemId));
+  const gone = items.filter((i) => i.outboundReleasedAt && !replaced.has(i.id));
+  if (gone.length === 0) return 0;
+
+  await tx.returnItem.createMany({
+    data: gone.map((i) => ({
+      returnOrderId: orderId,
+      previousItemId: i.id,
+      sku: i.sku,
+      productName: i.productName,
+      quantity: i.quantity,
+      tradeType: i.tradeType,
+      ownershipType: i.ownershipType,
+      merchantName: i.merchantName,
+    })),
+  });
+  await tx.returnOrder.update({ where: { id: orderId }, data: { needsReQc: true, reQcReason: reason } });
+  return gone.length;
+}
+
 export class HandoverService {
   /**
    * Cari data paket retur berdasarkan RMA atau No. Resi (AWB).
@@ -131,6 +178,7 @@ export class HandoverService {
               orderBy: { executedAt: 'desc' },
               take: 1,
             },
+            instructions: { where: { status: 'DONE' }, orderBy: { closedAt: 'asc' }, select: { type: true } },
           },
         },
         handoverManifest: true,
@@ -220,6 +268,7 @@ export class HandoverService {
               SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
               RETURN_FROM_SC: 'Balikan dari Service Center',
               RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
+              EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
             };
 
             await tx.returnShipment.create({
@@ -255,6 +304,10 @@ export class HandoverService {
                 performedById: receivedById,
               },
             });
+
+            if (COMEBACK_SHIPMENT_TYPES.includes(resolvedShipmentType)) {
+              await recreateReleasedItemsWithinTx(tx, existing.id, defaultNotesMap[resolvedShipmentType]);
+            }
 
             updatedOrderIds.push(existing.id);
           } else {
