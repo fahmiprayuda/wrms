@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
         const result = await OutboundHandoverService.resolveOutboundHold(body.returnItemId, userId);
 
         return NextResponse.json({
-            message: `Barang berhasil di-release (${result.outcome}).`,
+            message: 'Barang sudah sesuai instruksi RL dan siap diserahkan ke kurir.',
             data: result,
         });
     } catch (error: unknown) {

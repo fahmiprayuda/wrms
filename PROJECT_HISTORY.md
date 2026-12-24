@@ -210,3 +210,8 @@
   - **Eksekusi oleh SC** (`RlExecutionService`): relokasi dengan konfirmasi kode bin, serah terima storage → Packer lewat manifest yang sama dengan jalur QC, dan siklus QC ulang (serahkan → hasil QC → terima kembali).
   - **Barang datang lagi**: untuk balikan SC, gagal kirim MP, dan pengganti tukar guling dibuat baris `ReturnItem` baru (`previousItemId` unik); baris lama tetap sebagai riwayat manifest outbound.
   - **Stok**: barang yang dilepas outbound dikeluarkan dari bin.
+- **[2026-12-24] Milestone: Koli, Serah Terima Outbound → Kurir, Register Outbound (Issue #47)**:
+  - **Keputusan**: barang baru dianggap keluar saat diserahkan ke kurir, bukan saat Outbound menerima dari Packer. Konfirmasi terima hanya mengecek instruksi RL (`MATCHED`/`RELEASED` dengan `outboundReleasedAt` kosong = siap kirim). Bin, tiket, dan status RMA berubah di `CourierHandoverService`.
+  - **Koli** (`Koli`, relasi lewat `packageCode`): wajib ditimbang, diserahkan utuh, dan boleh berisi beberapa RMA hanya bila jenis, tujuan, dan logistik instruksinya sama (`src/lib/koli.ts`).
+  - **AWB** wajib per RMA kecuali Tukar Guling dan IR; RL bisa melengkapinya di tiket aktif, atau Outbound mengisinya saat serah terima.
+  - **UI**: `/outbound` (konfirmasi terima, serah ke kurir) dan `/outbound-register` (tabel + export xlsx).

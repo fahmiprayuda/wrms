@@ -191,6 +191,8 @@ model User {
   instructionsHandled      RlInstruction[]    @relation("InstructionHandledByUser")
   instructionsClosed       RlInstruction[]    @relation("InstructionClosedByUser")
   itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
+  kolisWeighed             Koli[]                    @relation("KoliWeighedByUser")
+  courierManifestsSent     CourierHandoverManifest[] @relation("CourierManifestHandedOverByUser")
 
   // Investigasi barang yang tidak diterima Packer (Issue #36)
   investigationsOpened      ItemInvestigation[] @relation("InvestigationOpenedByUser")
@@ -437,6 +439,7 @@ model ReturnItem {
   outboundHoldAt               DateTime?
   outboundReleasedAt           DateTime?
   outboundReleasedById         String?
+  outboundAwb                  String? /// AWB keluar, disalin saat diserahkan ke kurir
 
   // Relations
   returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
@@ -449,6 +452,7 @@ model ReturnItem {
   packedBy                 User?                     @relation("ItemPackedByUser", fields: [packedById], references: [id], onDelete: SetNull)
   outboundHandoverManifest OutboundHandoverManifest? @relation(fields: [outboundHandoverManifestId], references: [id], onDelete: SetNull)
   instructions             RlInstruction[]
+  koli                     Koli?                     @relation(fields: [packageCode], references: [code], onDelete: Restrict)
   outboundReleasedBy       User?                     @relation("ItemOutboundReleasedByUser", fields: [outboundReleasedById], references: [id], onDelete: SetNull)
   investigations           ItemInvestigation[]
 
@@ -459,6 +463,7 @@ model ReturnItem {
   @@index([packerHandoverManifestId])
   @@index([outboundHandoverManifestId])
   @@index([outboundReconciliationStatus])
+  @@index([packageCode])
   @@map("return_items")
 }
 
@@ -599,6 +604,42 @@ model OutboundHandoverManifest {
   @@index([manifestNumber])
   @@index([createdAt])
   @@map("outbound_handover_manifests")
+}
+
+/// Koli - Satu box fisik hasil packing; bisa berisi beberapa RMA (Issue #47)
+model Koli {
+  id                String    @id @default(cuid())
+  code              String    @unique /// Format: "PKG-XXXXXXXX"
+  weightKg          Float? /// Kosong hanya untuk box yang dikemas sebelum ada timbang
+  weighedById       String?
+  weighedAt         DateTime?
+  courierManifestId String? /// Terisi saat diserahkan ke kurir
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  weighedBy       User?                    @relation("KoliWeighedByUser", fields: [weighedById], references: [id], onDelete: SetNull)
+  courierManifest CourierHandoverManifest? @relation(fields: [courierManifestId], references: [id], onDelete: Restrict)
+  items           ReturnItem[]
+
+  @@index([courierManifestId])
+  @@map("kolis")
+}
+
+/// CourierHandoverManifest - Serah terima Outbound -> Kurir; di sinilah barang keluar gudang (Issue #47)
+model CourierHandoverManifest {
+  id               String   @id @default(cuid())
+  manifestNumber   String   @unique /// Format: "KRR-MNF-YYYYMMDD-XXXX"
+  logisticsPartner String
+  courierName      String /// Nama kurir / penerima barang
+  handedOverById   String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  handedOverBy User   @relation("CourierManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  kolis        Koli[]
+
+  @@index([createdAt])
+  @@map("courier_handover_manifests")
 }
 
 /// QcConfigOption - Master konfigurasi dinamis Kategori & Action QC (dikelola Super Admin)

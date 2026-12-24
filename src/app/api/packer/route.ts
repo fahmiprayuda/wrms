@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { PackerService } from '@/services/packer-service';
@@ -60,6 +61,11 @@ export async function POST(req: NextRequest) {
     try {
         const body = await req.json();
 
+        if (body.action === 'weigh-koli') {
+            const data = await PackerService.weighKoli(body, userId);
+            return NextResponse.json({ message: `Berat koli ${data.packageCode} disimpan.`, data });
+        }
+
         if (body.action !== 'record-packing') {
             return NextResponse.json(
                 { error: 'Action tidak dikenali. Gunakan { action: "record-packing", ... }.' },
@@ -77,8 +83,7 @@ export async function POST(req: NextRequest) {
             { status: 201 }
         );
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal mencatat packing.';
         console.error('Error in /api/packer POST:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal mencatat packing.');
     }
 }

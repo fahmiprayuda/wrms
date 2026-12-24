@@ -42,8 +42,14 @@ describe('Packer Service Module Unit Tests', () => {
         it('harus lolos validasi untuk beberapa item dalam 1 box', () => {
             const res = recordPackingSchema.safeParse({
                 returnItemIds: ['item-001', 'item-002', 'item-003'],
+                weightKg: '1.25',
             });
             expect(res.success).toBe(true);
+        });
+
+        it('harus menolak box tanpa berat atau berat nol', () => {
+            expect(recordPackingSchema.safeParse({ returnItemIds: ['item-001'] }).success).toBe(false);
+            expect(recordPackingSchema.safeParse({ returnItemIds: ['item-001'], weightKg: 0 }).success).toBe(false);
         });
 
         it('harus menolak jika returnItemIds kosong', () => {

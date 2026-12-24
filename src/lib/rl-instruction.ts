@@ -85,6 +85,12 @@ export const instructionActionSchema = z.discriminatedUnion('action', [
     z.object({ action: z.literal('CANCEL') }),
     z.object({ action: z.literal('ACCEPT') }),
     z.object({ action: z.literal('REJECT'), reason: z.string().trim().min(5, 'Alasan penolakan minimal 5 karakter.') }),
+    z.object({
+        action: z.literal('UPDATE_SHIPPING'),
+        scheduledDate: z.iso.date('Tanggal pickup wajib diisi (YYYY-MM-DD).'),
+        logisticsPartner: z.string().trim().max(500).optional().default(''),
+        outboundAwb: z.string().trim().max(500).optional().default(''),
+    }),
 ]);
 export type InstructionAction = z.infer<typeof instructionActionSchema>;
 
