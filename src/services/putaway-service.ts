@@ -1,6 +1,7 @@
 /** Penempatan barang ke rak setelah diterima Stock Control (Issue #67). */
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { lockOrdersOfItems } from '@/lib/row-lock';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { isWaitingPutaway, putawaySchema, resolveStorageDisposition } from '@/lib/putaway';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
@@ -83,12 +84,8 @@ export class PutawayService {
         const ids = inputs.map((i) => i.returnItemId);
 
         return await prisma.$transaction(async (tx) => {
-            // Kunci RMA lalu barang (urutan tetap), supaya submit ganda antre dan ditolak oleh cek di bawah.
-            await tx.$queryRaw`
-                SELECT o.id FROM return_orders o
-                WHERE o.id IN (SELECT "returnOrderId" FROM return_items WHERE id IN (${Prisma.join(ids)}))
-                ORDER BY o.id FOR UPDATE`;
-            await tx.$queryRaw`SELECT id FROM return_items WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+            // Submit ganda antre di sini, lalu ditolak oleh cek di bawah.
+            await lockOrdersOfItems(tx, ids);
 
             const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: putawayInclude });
             const byId = new Map(items.map((i) => [i.id, i]));

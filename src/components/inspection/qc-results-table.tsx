@@ -4,9 +4,9 @@ import type { QcResultRecord } from '@/types/views';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
-  FileCheck2,
-  Search,
   Eye,
+  Lock,
+  Pencil,
   Printer,
   X,
   UserCheck,
@@ -16,18 +16,6 @@ import { GradeBadge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { generateBarcodeSvgString } from '@/lib/barcode';
 
-interface QcOption {
-  id: string;
-  code: string;
-  label: string;
-}
-
-interface QcResultsClientViewProps {
-  initialRecords: QcResultRecord[];
-  categories: QcOption[];
-  actions: QcOption[];
-}
-
 function formatDateTime(val?: string | Date | null) {
   if (!val) return '—';
   return new Date(val).toLocaleString('en-GB', {
@@ -36,6 +24,7 @@ function formatDateTime(val?: string | Date | null) {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Asia/Jakarta',
   });
 }
 
@@ -54,9 +43,7 @@ function getShipmentLabel(shipment?: QcResultRecord['shipment']) {
 }
 
 export function printQcResultSlip(record: QcResultRecord) {
-  const order = record.returnItem?.returnOrder;
-  const item = record.returnItem;
-  if (!order || !item) return;
+  const { order, item } = record;
 
   const barcodeSvg = generateBarcodeSvgString(order.rmaNumber, {
     height: 44,
@@ -169,143 +156,79 @@ export function printQcResultSlip(record: QcResultRecord) {
   }
 }
 
-export function QcResultsClientView({
-  initialRecords,
-  categories,
-  actions,
-}: QcResultsClientViewProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [actionFilter, setActionFilter] = useState('ALL');
+const editHref = (rec: QcResultRecord) => {
+  const params = new URLSearchParams({ itemId: rec.item.id, from: 'qc-results' });
+  if (rec.shipmentId) params.set('shipmentId', rec.shipmentId);
+  return `/inspection/${encodeURIComponent(rec.order.rmaNumber)}?${params}`;
+};
+
+function EditAction({ record }: { record: QcResultRecord }) {
+  if (record.lock) {
+    return (
+      <button
+        type="button"
+        disabled
+        title={record.lock}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-slate-50 text-xs font-medium text-slate-400 cursor-not-allowed"
+      >
+        <Lock className="w-3.5 h-3.5" />
+        <span>Edit</span>
+      </button>
+    );
+  }
+  return (
+    <Link
+      href={editHref(record)}
+      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
+    >
+      <Pencil className="w-3.5 h-3.5" />
+      <span>Edit</span>
+    </Link>
+  );
+}
+
+/** Tabel hasil QC terbaru beserta detail, riwayat perubahan, dan cetak slip. */
+export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
   const [selectedRecord, setSelectedRecord] = useState<QcResultRecord | null>(null);
 
-  const filteredRecords = initialRecords.filter((rec) => {
-    if (categoryFilter !== 'ALL' && rec.qcCategoryCode !== categoryFilter) {
-      return false;
-    }
-    if (actionFilter !== 'ALL' && rec.qcActionCode !== actionFilter) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const order = rec.returnItem?.returnOrder;
-      const item = rec.returnItem;
-      const matchRma = order?.rmaNumber?.toLowerCase().includes(q);
-      const matchOrder = order?.orderItemId?.toLowerCase().includes(q);
-      const matchProduct = item?.productName?.toLowerCase().includes(q);
-      const matchSku = item?.sku?.toLowerCase().includes(q);
-      const matchInspector = rec.inspector?.name?.toLowerCase().includes(q);
-      return matchRma || matchOrder || matchProduct || matchSku || matchInspector;
-    }
-    return true;
-  });
-
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2">
-            <FileCheck2 className="w-5 h-5 text-[#0A66C2]" />
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              QC Result Archive
-            </h1>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Archive of all completed QC inspection results — view details, photos, and print slips to attach to items.
-          </p>
-        </div>
-
-        <div className="px-3.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-xs text-right self-start md:self-auto">
-          <span className="text-[10px] font-medium text-slate-500 block uppercase tracking-wider">
-            Total QC Results
-          </span>
-          <span className="text-base font-bold text-emerald-600 font-mono">
-            {filteredRecords.length}{' '}
-            <span className="text-xs text-slate-400 font-normal">records</span>
-          </span>
-        </div>
-      </div>
-
-      {/* Filter & Search Bar */}
-      <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px]">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search RMA, Order ID, Product, SKU, or QC Inspector..."
-            className="w-full text-xs pl-8 pr-3 py-2 rounded border border-slate-200 bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
-          />
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="text-xs px-3 py-2 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
-          >
-            <option value="ALL">All Storage Categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.code}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
-            className="text-xs px-3 py-2 rounded border border-slate-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
-          >
-            <option value="ALL">All Actions</option>
-            {actions.map((a) => (
-              <option key={a.id} value={a.code}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
+    <>
       {/* Table */}
       <div className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4">RMA Code</th>
-                <th className="py-3 px-4">Product Name</th>
-                <th className="py-3 px-4 text-center">Quantity</th>
-                <th className="py-3 px-4">QC Category &amp; Action</th>
-                <th className="py-3 px-4">QC Inspector</th>
-                <th className="py-3 px-4">Inspected At</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Action</th>
+                <th className="py-3 px-3">RMA Code</th>
+                <th className="py-3 px-3">Product Name</th>
+                <th className="py-3 px-3 text-center">Quantity</th>
+                <th className="py-3 px-3">QC Category &amp; Action</th>
+                <th className="py-3 px-3">QC Inspector</th>
+                <th className="py-3 px-3">Inspected At</th>
+                <th className="py-3 px-3">Status</th>
+                <th className="py-3 px-3 text-right sticky right-0 bg-slate-50">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
-              {filteredRecords.length === 0 ? (
+              {records.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-slate-400">
                     No QC inspection results match the current filter.
                   </td>
                 </tr>
               ) : (
-                filteredRecords.map((rec) => {
-                  const order = rec.returnItem?.returnOrder;
-                  const item = rec.returnItem;
+                records.map((rec) => {
+                  const { order, item } = rec;
                   const arrivalLabel = getShipmentLabel(rec.shipment);
 
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <Link
-                          href={`/rma/${encodeURIComponent(order?.rmaNumber || '')}`}
+                          href={`/rma/${encodeURIComponent(order.rmaNumber || '')}`}
                           className="font-mono font-bold text-[#0A66C2] hover:underline"
                         >
-                          {order?.rmaNumber || '—'}
+                          {order.rmaNumber || '—'}
                         </Link>
                         {arrivalLabel !== 'Main' && (
                           <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
@@ -313,18 +236,18 @@ export function QcResultsClientView({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 max-w-xs">
+                      <td className="py-3 px-3 max-w-xs">
                         <div
                           className="font-medium text-slate-900 truncate"
-                          title={item?.productName}
+                          title={item.productName}
                         >
-                          {item?.productName || '—'}
+                          {item.productName || '—'}
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                        {item?.quantity || 1}
+                      <td className="py-3 px-3 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {item.quantity || 1}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-3">
                         {rec.qcCategoryLabel ? (
                           <div className="space-y-0.5">
                             <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
@@ -340,19 +263,22 @@ export function QcResultsClientView({
                           <GradeBadge grade={rec.grade} />
                         )}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-800">
+                      <td className="py-3 px-3 whitespace-nowrap font-medium text-slate-800">
                         <span className="inline-flex items-center gap-1.5">
                           <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
                           {rec.inspector?.name || '—'}
                         </span>
                       </td>
-                      <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                         {formatDateTime(rec.inspectedAt)}
+                        {rec.history.length > 0 && (
+                          <div className="mt-0.5 font-sans font-semibold text-amber-700">Diubah {rec.history.length}x</div>
+                        )}
                       </td>
-                      <td className="py-3 px-4">
-                        {order?.status ? <StatusBadge status={order.status} /> : '—'}
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {order.status ? <StatusBadge status={order.status} /> : '—'}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                      <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5 sticky right-0 bg-white">
                         <button
                           type="button"
                           onClick={() => setSelectedRecord(rec)}
@@ -361,6 +287,7 @@ export function QcResultsClientView({
                           <Eye className="w-3.5 h-3.5" />
                           <span>View</span>
                         </button>
+                        <EditAction record={rec} />
                         <button
                           type="button"
                           onClick={() => printQcResultSlip(rec)}
@@ -387,11 +314,12 @@ export function QcResultsClientView({
               <div className="flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  QC Result — {selectedRecord.returnItem?.returnOrder?.rmaNumber} (
+                  QC Result — {selectedRecord.order.rmaNumber} (
                   {getShipmentLabel(selectedRecord.shipment)})
                 </h3>
               </div>
               <div className="flex items-center gap-2">
+                <EditAction record={selectedRecord} />
                 <Button
                   type="button"
                   size="sm"
@@ -411,41 +339,49 @@ export function QcResultsClientView({
             </div>
 
             <div className="p-5 space-y-4 text-xs">
+              {selectedRecord.lock && (
+                <p className="flex items-center gap-2 p-3 rounded-md bg-amber-50 border border-amber-200 text-amber-900">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>
+                    <strong>Terkunci.</strong> {selectedRecord.lock}
+                  </span>
+                </p>
+              )}
               <dl className="rounded-md bg-slate-50 border border-slate-200 divide-y divide-slate-200/70 text-xs">
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">RMA No.</dt>
                   <dd className="col-span-2 font-mono font-bold text-slate-900">
-                    {selectedRecord.returnItem?.returnOrder?.rmaNumber || '—'}
+                    {selectedRecord.order.rmaNumber || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Order No.</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
-                    {selectedRecord.returnItem?.returnOrder?.orderItemId || '—'}
+                    {selectedRecord.order.orderItemId || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Product Name</dt>
                   <dd className="col-span-2 font-semibold text-slate-900">
-                    {selectedRecord.returnItem?.productName || '—'}
+                    {selectedRecord.item.productName || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Quantity</dt>
                   <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                    {selectedRecord.returnItem?.quantity ?? '—'}
+                    {selectedRecord.item.quantity ?? '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">SKU</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
-                    {selectedRecord.returnItem?.sku || '—'}
+                    {selectedRecord.item.sku || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Return Reason</dt>
                   <dd className="col-span-2 text-slate-700">
-                    {selectedRecord.returnItem?.returnOrder?.notes || '—'}
+                    {selectedRecord.order.notes || '—'}
                   </dd>
                 </div>
               </dl>
@@ -537,6 +473,32 @@ export function QcResultsClientView({
                   </div>
                 )}
 
+              {selectedRecord.history.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="font-semibold text-slate-900">Hasil sebelumnya</h4>
+                  <ol className="divide-y divide-slate-200 rounded border border-slate-200">
+                    {selectedRecord.history.map((h) => (
+                      <li key={h.id} className="p-3 space-y-1 text-slate-700">
+                        <p className="flex flex-wrap justify-between gap-2">
+                          <strong className="text-slate-900">
+                            {h.qcCategoryLabel || h.grade} → {h.qcActionLabel || '—'}
+                          </strong>
+                          <span>
+                            {h.inspector.name} · {formatDateTime(h.inspectedAt)}
+                          </span>
+                        </p>
+                        <p className="whitespace-pre-wrap">{h.physicalCondition}</p>
+                        <p className="text-slate-500">
+                          {h.sealIntact ? 'Segel utuh' : 'Segel rusak'} ·{' '}
+                          {h.matchesDescription ? 'Sesuai deskripsi' : 'Tidak sesuai deskripsi'} · {h.photoUrls.length} foto
+                          {h.notes ? ` · ${h.notes}` : ''}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
               <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>
                   Inspected by:{' '}
@@ -552,6 +514,6 @@ export function QcResultsClientView({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -4,6 +4,7 @@ import { koliMixReason } from '@/lib/koli';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
+import { lockOrdersOfItems } from '@/lib/row-lock';
 import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
 import { isShipOutDisposition } from '@/constants/rma';
@@ -74,6 +75,7 @@ export async function createPackerHandoverWithinTx(
                 throw new Error('Petugas Packer tidak ditemukan atau tidak aktif.');
             }
 
+            await lockOrdersOfItems(tx, itemIds);
             const items = await tx.returnItem.findMany({
                 where: { id: { in: itemIds } },
                 include: {

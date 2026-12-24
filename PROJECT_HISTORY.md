@@ -240,3 +240,9 @@
   - **Otomatis dari QC:** disposisi dari action QC, saran bin dari `defaultBinType` kategori QC (`src/lib/putaway.ts`).
   - **Selisih tidak menahan RMA lain.** RMA yang tidak dicentang masuk Discrepancy.
   - **Belum:** penutupan barang yang tidak pernah ditemukan di serah terima QC → SC.
+
+- **[2026-12-24] Milestone: QC Result sebagai Arsip Tunggal & Kunci Edit (Issue #69)**:
+  - Tab QC Completed dan All di `/inspection` dihapus. `/qc-results` menampilkan hasil terbaru per barang per kedatangan beserta riwayatnya, dengan filter dan paginasi di server (`QcResultService`).
+  - **ADR:** aturan kunci edit ada di satu tempat (`qcEditLock` di `src/lib/qc-result.ts`) dan diperiksa di `InspectionService.recordInspection`. Hasil QC terkunci sejak diserahkan ke SC, terbuka saat RMA selisih; barang yang sudah diterima SC lewat tiket QC ulang.
+  - Edit yang mengubah jalur barang ikut menyesuaikan status selisih (`syncDiscrepancyAfterQcEdit`).
+  - Form QC membuka barang yang masih ada di gudang, bukan baris lama yang sudah digantikan kedatangan baru.

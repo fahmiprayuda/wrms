@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { InspectionService } from '@/services/inspection-service';
+import { getQcEditLock } from '@/services/qc-result-service';
 import { InspectionFormClientView } from '@/components/inspection/inspection-form-client-view';
 
 export const dynamic = 'force-dynamic';
@@ -12,9 +13,9 @@ export default async function InspectionRmaPage({
   searchParams,
 }: {
   params: Promise<{ rmaNumber: string }>;
-  searchParams: Promise<{ shipmentId?: string; newForm?: string }>;
+  searchParams: Promise<{ shipmentId?: string; newForm?: string; itemId?: string; from?: string }>;
 }) {
-  const [{ rmaNumber }, { shipmentId, newForm }] = await Promise.all([params, searchParams]);
+  const [{ rmaNumber }, { shipmentId, newForm, itemId, from }] = await Promise.all([params, searchParams]);
   const decodedRma = decodeURIComponent(rmaNumber);
 
   const [order, qcOptions] = await Promise.all([
@@ -48,6 +49,13 @@ export default async function InspectionRmaPage({
     );
   }
 
+  // Edit dari QC Result menunjuk barang tertentu; form memakai barang pertama.
+  const focused = order.returnItems.find((i) => i.id === itemId);
+  if (focused) order.returnItems = [focused, ...order.returnItems.filter((i) => i !== focused)];
+  const item = order.returnItems[0];
+  const lockOf = (id: string | null) => (item ? getQcEditLock(item, order, id) : null);
+  const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s.id)])]);
+
   const qcCategories = qcOptions.filter((o) => o.optionType === 'CATEGORY');
   const qcActions = qcOptions.filter((o) => o.optionType === 'ACTION');
 
@@ -58,6 +66,8 @@ export default async function InspectionRmaPage({
       qcActions={qcActions}
       focusedShipmentId={shipmentId || null}
       forceNewForm={newForm === '1'}
+      locks={locks}
+      returnHref={from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : '/inspection'}
     />
   );
 }

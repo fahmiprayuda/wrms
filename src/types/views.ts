@@ -2,6 +2,7 @@
 import type { Prisma } from '@prisma/client';
 import type { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import type { PutawayService } from '@/services/putaway-service';
+import type { QcResultService } from '@/services/qc-result-service';
 import type { HandoverService } from '@/services/handover-service';
 import type { OutboundHandoverService } from '@/services/outbound-handover-service';
 
@@ -54,27 +55,4 @@ export type RmaDetailOrder = Prisma.ReturnOrderGetPayload<{
   };
 }>;
 
-export type QcResultRecord = Prisma.InspectionRecordGetPayload<{
-  include: {
-    inspector: { select: { id: true; name: true; email: true } };
-    shipment: {
-      select: { id: true; shipmentSeq: true; shipmentType: true; trackingNumber: true; courierName: true };
-    };
-    returnItem: {
-      include: {
-        returnOrder: {
-          select: {
-            id: true;
-            rmaNumber: true;
-            orderItemId: true;
-            trackingNumber: true;
-            courierName: true;
-            tradeType: true;
-            status: true;
-            notes: true;
-          };
-        };
-      };
-    };
-  };
-}>;
+export type QcResultRecord = Awaited<ReturnType<typeof QcResultService.getResults>>['rows'][number];

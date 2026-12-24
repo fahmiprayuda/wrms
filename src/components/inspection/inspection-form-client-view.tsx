@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, RotateCcw, Info } from 'lucide-react';
+import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import { InspectionGrade } from '@/types/domain';
 import {
@@ -17,6 +17,22 @@ interface InspectionFormClientViewProps {
   qcActions: QcOptionItem[];
   focusedShipmentId?: string | null;
   forceNewForm?: boolean;
+  /** Alasan terkunci per ID kedatangan; kunci '' untuk data lama tanpa kedatangan. */
+  locks: Record<string, string | null>;
+  returnHref: string;
+}
+
+function LockableForm({ lock, children }: { lock: string | null | undefined; children: React.ReactNode }) {
+  if (!lock) return children;
+  return (
+    <div className="space-y-2">
+      <p role="alert" className="flex items-center gap-2 p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
+        <Lock className="w-4 h-4 shrink-0" />
+        <span><strong>Hasil QC terkunci.</strong> {lock}</span>
+      </p>
+      <fieldset disabled className="min-w-0 opacity-70">{children}</fieldset>
+    </div>
+  );
 }
 
 export function InspectionFormClientView({
@@ -25,6 +41,8 @@ export function InspectionFormClientView({
   qcActions,
   focusedShipmentId,
   forceNewForm = false,
+  locks,
+  returnHref,
 }: InspectionFormClientViewProps) {
   const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
   const item = order.returnItems?.[0];
@@ -74,11 +92,11 @@ export function InspectionFormClientView({
           RMA {order.rmaNumber} belum memiliki rincian SKU barang.
         </div>
         <Link
-          href="/inspection"
+          href={returnHref}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A66C2] hover:underline"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Kembali ke Antrean QC</span>
+          <span>Kembali</span>
         </Link>
       </div>
     );
@@ -90,9 +108,9 @@ export function InspectionFormClientView({
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Link
-            href="/inspection"
+            href={returnHref}
             className="p-2 rounded-md bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
-            title="Kembali ke Antrean QC"
+            title="Kembali"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
@@ -180,28 +198,32 @@ export function InspectionFormClientView({
       <div className="space-y-5">
         {visibleShipments.length > 0 ? (
           visibleShipments.map((sh) => (
+            <LockableForm key={`${order.id}-${sh.id}`} lock={locks[sh.id]}>
+              <ShipmentQcFormCard
+                order={order}
+                item={item}
+                shipment={sh}
+                qcCategories={qcCategories}
+                qcActions={qcActions}
+                forceNewForm={forceNewForm}
+                returnHref={returnHref}
+                onSaved={handleFormSaved}
+              />
+            </LockableForm>
+          ))
+        ) : (
+          <LockableForm lock={locks['']}>
             <ShipmentQcFormCard
-              key={`${order.id}-${sh.id}`}
               order={order}
               item={item}
-              shipment={sh}
+              shipment={null}
               qcCategories={qcCategories}
               qcActions={qcActions}
               forceNewForm={forceNewForm}
+              returnHref={returnHref}
               onSaved={handleFormSaved}
             />
-          ))
-        ) : (
-          <ShipmentQcFormCard
-            key={`${order.id}-legacy`}
-            order={order}
-            item={item}
-            shipment={null}
-            qcCategories={qcCategories}
-            qcActions={qcActions}
-            forceNewForm={forceNewForm}
-            onSaved={handleFormSaved}
-          />
+          </LockableForm>
         )}
       </div>
     </div>

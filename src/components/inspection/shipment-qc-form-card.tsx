@@ -129,7 +129,6 @@ export function getRecordForShipment(
   if (!item) return null;
   if (shipment) {
     const direct =
-      shipment.inspectionRecords?.[0] ||
       item.inspectionRecords?.find((r) => r.shipmentId === shipment.id);
     if (direct) return direct;
     if (shipment.shipmentSeq === 1) {
@@ -167,6 +166,8 @@ interface ShipmentQcFormCardProps {
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
   forceNewForm?: boolean;
+  /** Halaman tujuan setelah hasil disimpan. */
+  returnHref: string;
   onSaved: (
     orderId: string,
     itemId: string,
@@ -184,6 +185,7 @@ export function ShipmentQcFormCard({
   qcCategories,
   qcActions,
   forceNewForm = false,
+  returnHref,
   onSaved,
 }: ShipmentQcFormCardProps) {
   const router = useRouter();
@@ -499,7 +501,7 @@ export function ShipmentQcFormCard({
         savedRecord
       );
 
-      router.push('/inspection');
+      router.push(returnHref);
       router.refresh();
     } catch (err) {
       setFormError(errorMessage(err, 'Terjadi kesalahan sistem.'));
