@@ -42,7 +42,7 @@ export type CreateInboundPayload = z.infer<typeof createInboundPayloadSchema>;
  */
 export function detectCourierFromAwb(awb: string): string {
   const cleanAwb = awb.trim().toUpperCase();
-  if (cleanAwb.startsWith('BES') || cleanAwb.startsWith('BLI')) return 'Blibli Express Service (BES)';
+  if (cleanAwb.startsWith('INX')) return 'Internal Express (INX)';
   if (cleanAwb.startsWith('JNE') || /^\d{15,16}$/.test(cleanAwb)) return 'JNE Express';
   if (cleanAwb.startsWith('00') && cleanAwb.length === 12) return 'SiCepat';
   if (cleanAwb.startsWith('JT') || cleanAwb.startsWith('JP') || cleanAwb.startsWith('JX')) return 'J&T Express';

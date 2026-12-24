@@ -21,7 +21,7 @@ export function SuratJalanSheet({ doc }: { doc: SuratJalan }) {
 
       <main className="max-w-[190mm] mx-auto p-6 print:p-0 text-xs space-y-4">
         <header className="border-b-2 border-slate-900 pb-3">
-          <p className="text-[11px] text-slate-600">PT Global Digital Niaga (Blibli) · Warehouse Return Center</p>
+          <p className="text-[11px] text-slate-600">Warehouse Return Center</p>
           <h1 className="text-lg font-extrabold tracking-tight mt-1">SURAT JALAN — {doc.title}</h1>
           <p className="mt-1">
             <span className="font-mono font-bold">{doc.number}</span> · {dateTime.format(doc.createdAt)} WIB

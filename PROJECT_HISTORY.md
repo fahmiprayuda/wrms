@@ -1,7 +1,7 @@
 # 📦 WRMS (Warehouse Return Management System) — Project Memory & Architecture Decision Records (ADR)
 
 > Dedicated history and memory log for WRMS, built by **Fahmi** (Mentee) & **Mentor** (Principal Engineer / Software Architect).
-> Target: Enterprise-grade Reverse Logistics platform solving real-world warehouse bottlenecks inspired by Blibli's supply chain ecosystem.
+> Target: Enterprise-grade Reverse Logistics platform solving real-world warehouse bottlenecks.
 
 ---
 
@@ -9,7 +9,7 @@
 1. **Solve Real Reverse Logistics Pain Points**: Transform messy spreadsheet-based return handling into an automated, auditable, high-throughput system.
 2. **Enterprise Architecture Showcase**:
    - Clean Architecture & Domain-Driven Design (DDD).
-   - **Strategy Pattern** for diverse item ownership models (1P Blibli, 3P Merchant, FBB / Fulfillment by Blibli).
+   - **Strategy Pattern** for diverse item ownership models (1P, 3P Merchant, FBB / Fulfillment by Platform).
    - Finite State Machine (FSM) for strict inspection & grading lifecycle.
    - Idempotency & Concurrency control for inventory bin movements.
    - 100% Unit Test coverage on critical domain logic.
@@ -22,9 +22,9 @@
 
 | Model Code | Ownership Type | Definisi (Business Meaning) | Return Handling / Disposition Flow |
 |---|---|---|---|
-| **1P** | First-Party (Milik Gudang/Blibli Sendiri) | Barang yang dibeli & distok langsung oleh Blibli. | Grade A: Restock ke bin utama. Grade B: Clearance/Bazaar. Grade C/D: Scrap / Claim ke Principal/Vendor. |
+| **1P** | First-Party (Milik Gudang Sendiri) | Barang yang dibeli & distok langsung oleh perusahaan. | Grade A: Restock ke bin utama. Grade B: Clearance/Bazaar. Grade C/D: Scrap / Claim ke Principal/Vendor. |
 | **3P** | Pure Marketplace (Merchant Dropship) | Barang milik seller/toko luar, dikirim langsung oleh seller. | Retur masuk transit gudang -> Verifikasi resi & isi -> Return to Merchant (RTM) via kurir mitra / Dispute resolution. |
-| **FBB** | Fulfillment by Blibli (Konsinyasi Gudang) | Barang milik seller, tapi dititipkan dan disimpan di gudang Blibli. | Grade A: Restock balik ke dedicated merchant bin. Grade B/C/D: Karantina barang rusak & notifikasi seller untuk retur massal / pemusnahan. |
+| **FBB** | Fulfillment by Platform (Konsinyasi Gudang) | Barang milik seller, tapi dititipkan dan disimpan di gudang. | Grade A: Restock balik ke dedicated merchant bin. Grade B/C/D: Karantina barang rusak & notifikasi seller untuk retur massal / pemusnahan. |
 
 ---
 
@@ -83,7 +83,7 @@
     - Sinkronisasi kapasitas bin gudang (`currentOccupancy` di-*increment* otomatis).
     - Pencatatan event `INBOUND_REGISTERED` ke `AuditLog`.
   - **Smart AWB Courier Detection (`detectCourierFromAwb`)**:
-    - Deteksi otomatis ekspedisi BES (Blibli Express), JNE, SiCepat (awalan 00 12 digit), J&T (JT/JP), Anteraja.
+    - Deteksi otomatis ekspedisi INX (Internal Express), JNE, SiCepat (awalan 00 12 digit), J&T (JT/JP), Anteraja.
   - **API Route Handler (`/api/inbound`)**:
     - `GET`: Pencarian multi-parameter (RMA, AWB, SKU, pengirim) & filter ekspedisi.
     - `POST`: Validasi payload Zod + eksekusi transaksi database.
@@ -101,7 +101,7 @@
     - `tests/components/badge.test.tsx` (14 tests)
     - `tests/components/ui.test.tsx` (6 tests)
 
-- **[2026-11-24 16:40] Milestone 4 - Real Warehouse Inbound: Handover Manifest & Blibli Trade Types (TD/TC/CC)**:
+- **[2026-11-24 16:40] Milestone 4 - Real Warehouse Inbound: Handover Manifest & Trade Types (TD/TC/CC)**:
   - **Prisma Schema Refactor**:
     - Model `HandoverManifest` (`manifestNumber`, `logisticsPartner`, `driverName`, `vehiclePlate`, `totalKoli`, `totalPackages`).
     - Enum `TradeType`: **TD** (*Trade Discount* — 1P Beli Putus), **TC** (*Trade Consignment* — FBB Konsinyasi), **CC** (*Commission* — 3P Marketplace).
@@ -115,7 +115,7 @@
   - **New Inbound UI (`src/app/(dashboard)/inbound`)**:
     - Tab 1: **"Sesi Serah Terima Kurir (Tembak Barcode)"** dengan cell input AWB, RMA, jumlah koli fisik, live match preview, dan total koli counter.
     - Tab 2: **"Master Data Retur"** dengan **Kode RMA sebagai Primary Key**, filter TD/TC/CC, dan status serah terima kurir.
-    - **Modal Bukti Serah Terima Resmi (`HandoverManifestModal`)**: Format surat tanda terima PT Global Digital Niaga (Blibli) lengkap dengan kolom tanda tangan driver ekspedisi & admin inbound + print support.
+    - **Modal Bukti Serah Terima Resmi (`HandoverManifestModal`)**: Format surat tanda terima WRMS lengkap dengan kolom tanda tangan driver ekspedisi & admin inbound + print support.
     - **Ergonomics & Scanner Loop**: Input row sejajar 100% (label height `min-h-[22px]`, zero vertical skew). Alur keyboard otomatis: Scan AWB [Enter] ➔ Scan RMA [Enter] ➔ Isi Koli [Enter] ➔ Data masuk antrean & pointer cursor otomatis kembali ke input AWB!
   - **Production Build**: `npm run build` sukses (10 routes).
   - ✅ **117 Unit Tests** — ALL PASSING:

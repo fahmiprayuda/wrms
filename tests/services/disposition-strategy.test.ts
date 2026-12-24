@@ -94,7 +94,7 @@ describe('DispositionStrategy (Strategy Pattern — ADR-001)', () => {
     });
   });
 
-  // ─── FBB (Fulfillment by Blibli) ───
+  // ─── FBB (Fulfillment by Platform) ───
   describe('FbbDispositionStrategy', () => {
     const strategy = new FbbDispositionStrategy();
 

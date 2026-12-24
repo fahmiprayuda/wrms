@@ -5,7 +5,7 @@ import { classifyImport, parseMasterImport, type ImportOrder } from '@/lib/maste
 
 /**
  * MasterDataService
- * Adapter/Repository untuk mengakses Master Data RMA eksternal (OMS / ERP Blibli).
+ * Adapter/Repository untuk mengakses Master Data RMA eksternal (OMS / ERP).
  * Saat ini membaca dari tabel dummy `master_rma_orders` & `master_rma_items`.
  * Saat integrasi ke API Master Data produksi nanti, cukup ubah implementasi di file ini.
  */

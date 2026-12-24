@@ -241,7 +241,7 @@ export function MasterDataClientView() {
                 className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-md text-xs text-slate-700 focus:outline-none focus:border-[#0A66C2]"
               >
                 <option value="ALL">Semua (TD/TC/CC)</option>
-                <option value="TD">TD — 1P Blibli</option>
+                <option value="TD">TD — 1P</option>
                 <option value="TC">TC — FBB</option>
                 <option value="CC">CC — 3P Merchant</option>
               </select>

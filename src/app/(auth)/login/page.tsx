@@ -64,7 +64,7 @@ export default function LoginPage() {
             WRMS Login
           </h1>
           <p className="text-xs text-slate-500">
-            Warehouse Return Management System — Blibli Supply Chain
+            Warehouse Return Management System
           </p>
         </div>
 

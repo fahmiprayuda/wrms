@@ -97,7 +97,7 @@ export class MerchantDispositionStrategy implements DispositionStrategy {
 }
 
 /**
- * FBB (Fulfillment by Blibli / Consignment) — Barang milik seller, dititipkan di gudang
+ * FBB (Fulfillment by Platform / Consignment) — Barang milik seller, dititipkan di gudang
  */
 export class FbbDispositionStrategy implements DispositionStrategy {
   readonly ownershipType = 'FBB' as const;

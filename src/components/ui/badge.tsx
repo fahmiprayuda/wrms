@@ -2,7 +2,7 @@ import React from 'react';
 import { clsx } from 'clsx';
 import type { RmaStatus, ItemOwnership, InspectionGrade, DispositionType, TradeType } from '@/types/domain';
 
-// TradeType Badge (Istilah Asli Blibli: TD / TC / CC)
+// TradeType Badge (Istilah Bisnis: TD / TC / CC)
 export function TradeTypeBadge({ type, merchantName }: { type: TradeType | string; merchantName?: string | null }) {
   const configs: Record<string, { bg: string; code: string; full: string }> = {
     TD: {

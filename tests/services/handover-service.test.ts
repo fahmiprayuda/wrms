@@ -10,7 +10,7 @@ describe('HandoverService Unit Tests', () => {
     it('harus valid jika rmaNumber dan trackingNumber diisi dengan koli >= 1', () => {
       const res = scannedItemSchema.safeParse({
         rmaNumber: 'RMA100103',
-        trackingNumber: 'BES-JKT-88291',
+        trackingNumber: 'INX-JKT-88291',
         koliCount: 2,
       });
       expect(res.success).toBe(true);
@@ -19,7 +19,7 @@ describe('HandoverService Unit Tests', () => {
     it('harus default koliCount ke 1 jika tidak diisi', () => {
       const res = scannedItemSchema.safeParse({
         rmaNumber: 'RMA100103',
-        trackingNumber: 'BES-JKT-88291',
+        trackingNumber: 'INX-JKT-88291',
       });
       expect(res.success).toBe(true);
       if (res.success) {
@@ -30,7 +30,7 @@ describe('HandoverService Unit Tests', () => {
     it('harus menolak jika koliCount < 1', () => {
       const res = scannedItemSchema.safeParse({
         rmaNumber: 'RMA100103',
-        trackingNumber: 'BES-JKT-88291',
+        trackingNumber: 'INX-JKT-88291',
         koliCount: 0,
       });
       expect(res.success).toBe(false);
@@ -39,7 +39,7 @@ describe('HandoverService Unit Tests', () => {
     it('harus menolak jika rmaNumber kosong', () => {
       const res = scannedItemSchema.safeParse({
         rmaNumber: '',
-        trackingNumber: 'BES-JKT-88291',
+        trackingNumber: 'INX-JKT-88291',
       });
       expect(res.success).toBe(false);
     });
