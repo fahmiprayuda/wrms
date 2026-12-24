@@ -1,6 +1,7 @@
 /** Bentuk data server yang dipakai client component. Hanya tipe, tidak ikut ke bundle. */
 import type { Prisma } from '@prisma/client';
 import type { WarehouseHandoverService } from '@/services/warehouse-handover-service';
+import type { PutawayService } from '@/services/putaway-service';
 import type { HandoverService } from '@/services/handover-service';
 import type { OutboundHandoverService } from '@/services/outbound-handover-service';
 
@@ -8,7 +9,9 @@ type Row<T extends (...args: never[]) => Promise<readonly unknown[]>> = Awaited<
 
 export type ReadyScOrder = Row<typeof WarehouseHandoverService.getReadyForScHandover>;
 export type WarehouseManifestView = Row<typeof WarehouseHandoverService.getWarehouseManifests>;
+export type ScChecklistManifest = Row<typeof WarehouseHandoverService.getPendingChecklists>;
 export type ScDiscrepancyOrder = Row<typeof WarehouseHandoverService.getScDiscrepancies>;
+export type PutawayItem = Row<typeof PutawayService.getQueue>;
 export type OutboundHoldItem = Row<typeof OutboundHandoverService.getOutboundHolds>;
 export type InboundManifestResult = NonNullable<Awaited<ReturnType<typeof HandoverService.createManifest>>>;
 type LookupResult = NonNullable<Awaited<ReturnType<typeof HandoverService.lookupCode>>>;

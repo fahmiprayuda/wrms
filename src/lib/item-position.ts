@@ -3,6 +3,7 @@ export const POSITION_STAGES = {
     INBOUND: 'Inbound',
     QC: 'QC',
     WAITING_SC: 'Menunggu SC',
+    WAITING_PUTAWAY: 'Menunggu Putaway',
     STORED: 'Tersimpan di rak',
     PACKER: 'Packer',
     OUTBOUND: 'Outbound',
@@ -19,6 +20,8 @@ export interface PositionInput {
     graded: boolean;
     /** Kedatangan yang membawa barang ini sudah diserahkan Inbound ke QC. */
     sentToQc: boolean;
+    /** Sudah diterima SC tetapi belum di rak. */
+    waitingPutaway: boolean;
     investigationStatus: string | null;
     reQc: { sentToQcAt: Date | null; qcDoneAt: Date | null; returnedByQc: boolean } | null;
 }
@@ -49,6 +52,8 @@ export function getItemPosition(item: PositionInput): ItemPosition {
         if (!item.reQc.qcDoneAt) return at('QC', 'QC (QC ulang)');
         if (!item.reQc.returnedByQc) return at('QC', 'QC (menunggu diserahkan ke SC)');
     }
+
+    if (item.waitingPutaway) return at('WAITING_PUTAWAY');
 
     // Bin staging inbound bukan penyimpanan: posisinya tetap mengikuti tahap proses.
     if (item.bin && item.bin.binType !== 'INBOUND_STAGING') return at('STORED', item.bin.code);

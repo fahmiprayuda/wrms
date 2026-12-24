@@ -1,0 +1,493 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { clsx } from 'clsx';
+import { AlertTriangle, CheckCircle2, ScanBarcode } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PrintLink } from '@/components/surat-jalan/print-link';
+import { formatKg } from '@/lib/surat-jalan';
+import {
+    MISMATCH_REASON_LABELS,
+    MISMATCH_REASONS,
+    type ChecklistEntry,
+    type MismatchReason,
+} from '@/lib/sc-checklist';
+import type { ScChecklistManifest } from '@/types/views';
+
+type Entry = ScChecklistManifest['entries'][number];
+type Marks = Record<string, ChecklistEntry>;
+interface Message {
+    type: 'success' | 'error';
+    text: string;
+}
+
+const inputClass =
+    'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
+const draftKey = (manifestId: string) => `wrms_sc_checklist_${manifestId}`;
+
+function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: string[] } {
+    try {
+        const draft = JSON.parse(window.localStorage.getItem(draftKey(manifest.id)) ?? 'null');
+        const known = new Set(manifest.entries.map((e) => e.orderId));
+        return {
+            marks: Object.fromEntries(Object.entries((draft?.marks ?? {}) as Marks).filter(([id]) => known.has(id))),
+            unlisted: Array.isArray(draft?.unlisted) ? draft.unlisted : [],
+        };
+    } catch {
+        return { marks: {}, unlisted: [] };
+    }
+}
+
+function MessageBox({ message }: { message: Message }) {
+    const ok = message.type === 'success';
+    const Icon = ok ? CheckCircle2 : AlertTriangle;
+    return (
+        <div
+            role={ok ? 'status' : 'alert'}
+            className={clsx(
+                'flex items-start gap-2 px-3 py-2 rounded-md text-xs border',
+                ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+            )}
+        >
+            <Icon className="w-4 h-4 shrink-0" />
+            <span>{message.text}</span>
+        </div>
+    );
+}
+
+function QtyForm({ entry, onSubmit, onCancel }: { entry: Entry; onSubmit: (qty: number) => void; onCancel: () => void }) {
+    const [qty, setQty] = useState('');
+    return (
+        <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+                e.preventDefault();
+                onSubmit(Number(qty));
+            }}
+        >
+            <label className="font-semibold text-slate-700" htmlFor={`qty-${entry.orderId}`}>
+                Hitung qty fisik {entry.rmaNumber}:
+            </label>
+            <input
+                id={`qty-${entry.orderId}`}
+                autoFocus
+                required
+                type="number"
+                min={0}
+                step={1}
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                className={clsx(inputClass, 'w-24')}
+            />
+            <Button type="submit" size="sm">Simpan</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Batal</Button>
+        </form>
+    );
+}
+
+function MismatchForm({
+    entry,
+    initialQty,
+    onSubmit,
+    onCancel,
+}: {
+    entry: Entry;
+    initialQty?: number;
+    onSubmit: (mark: ChecklistEntry) => void;
+    onCancel: () => void;
+}) {
+    const [reasons, setReasons] = useState<MismatchReason[]>(initialQty === undefined ? [] : ['QTY']);
+    const [qty, setQty] = useState(initialQty === undefined ? '' : String(initialQty));
+    const [weight, setWeight] = useState('');
+    const [note, setNote] = useState('');
+    const toggle = (reason: MismatchReason) =>
+        setReasons((prev) => (prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason]));
+
+    return (
+        <form
+            className="space-y-2"
+            onSubmit={(e) => {
+                e.preventDefault();
+                onSubmit({
+                    result: 'MISMATCH',
+                    orderId: entry.orderId,
+                    reasons,
+                    ...(reasons.includes('QTY') ? { countedQty: Number(qty) } : {}),
+                    ...(reasons.includes('WEIGHT') ? { reweighedKg: Number(weight) } : {}),
+                    note: note.trim(),
+                });
+            }}
+        >
+            <fieldset className="flex flex-wrap items-center gap-4">
+                <legend className="sr-only">Jenis selisih {entry.rmaNumber}</legend>
+                {MISMATCH_REASONS.map((reason) => (
+                    <label key={reason} className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                        <input type="checkbox" checked={reasons.includes(reason)} onChange={() => toggle(reason)} />
+                        {MISMATCH_REASON_LABELS[reason]}
+                    </label>
+                ))}
+            </fieldset>
+            <div className="flex flex-wrap items-center gap-2">
+                {reasons.includes('QTY') && (
+                    <input
+                        required
+                        type="number"
+                        min={0}
+                        step={1}
+                        aria-label="Qty fisik"
+                        placeholder="Qty fisik"
+                        value={qty}
+                        onChange={(e) => setQty(e.target.value)}
+                        className={clsx(inputClass, 'w-28')}
+                    />
+                )}
+                {reasons.includes('WEIGHT') && (
+                    <input
+                        required
+                        type="number"
+                        min={0.001}
+                        step={0.001}
+                        aria-label="Timbang ulang (kg)"
+                        placeholder="Timbang ulang (kg)"
+                        value={weight}
+                        onChange={(e) => setWeight(e.target.value)}
+                        className={clsx(inputClass, 'w-40')}
+                    />
+                )}
+                <input
+                    required
+                    maxLength={500}
+                    aria-label="Catatan selisih"
+                    placeholder="Catatan selisih"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    className={clsx(inputClass, 'flex-1 min-w-48')}
+                />
+                <Button type="submit" size="sm" variant="danger" disabled={reasons.length === 0 || !note.trim()}>
+                    Simpan Selisih
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Batal</Button>
+            </div>
+        </form>
+    );
+}
+
+function Checklist({
+    manifest,
+    onFinished,
+}: {
+    manifest: ScChecklistManifest;
+    onFinished: (message: string) => void;
+}) {
+    // Tab ini baru dirender setelah diklik, jadi localStorage aman dibaca saat inisialisasi.
+    const [draft] = useState(() => readDraft(manifest));
+    const [marks, setMarks] = useState<Marks>(draft.marks);
+    const [unlisted, setUnlisted] = useState<string[]>(draft.unlisted);
+    const [open, setOpen] = useState<{ orderId: string; form: 'QTY' | 'MISMATCH'; qty?: number } | null>(null);
+    const [scan, setScan] = useState('');
+    const [message, setMessage] = useState<Message | null>(null);
+    const [confirming, setConfirming] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const scanRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        try {
+            window.localStorage.setItem(draftKey(manifest.id), JSON.stringify({ marks, unlisted }));
+        } catch {
+            // Penyimpanan penuh atau diblokir: checklist tetap jalan tanpa draft.
+        }
+    }, [manifest.id, marks, unlisted]);
+
+    const matched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MATCH').length;
+    const mismatched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MISMATCH').length;
+    const unchecked = manifest.entries.length - matched - mismatched;
+
+    const closeForm = () => {
+        setOpen(null);
+        scanRef.current?.focus();
+    };
+    const mark = (value: ChecklistEntry) => {
+        setMarks((prev) => ({ ...prev, [value.orderId]: value }));
+        setConfirming(false);
+        closeForm();
+    };
+    const unmark = (orderId: string) => {
+        setMarks((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== orderId)));
+        setConfirming(false);
+    };
+    const check = (entry: Entry) => {
+        if (entry.quantity > 1) setOpen({ orderId: entry.orderId, form: 'QTY' });
+        else mark({ result: 'MATCH', orderId: entry.orderId, countedQty: entry.quantity });
+    };
+
+    const handleScan = (e: React.FormEvent) => {
+        e.preventDefault();
+        const code = scan.trim().toUpperCase();
+        if (!code) return;
+        setScan('');
+        setConfirming(false);
+        const entry = manifest.entries.find((x) => [x.rmaNumber, ...x.awbs].some((c) => c.toUpperCase() === code));
+        if (!entry) {
+            setUnlisted((prev) => (prev.includes(code) ? prev : [...prev, code]));
+            setMessage({ type: 'error', text: `${code} tidak ada di manifest ini. Kembalikan ke QC untuk manifest baru.` });
+        } else if (marks[entry.orderId]) {
+            setMessage({ type: 'error', text: `${entry.rmaNumber} sudah dicek.` });
+        } else {
+            setMessage(null);
+            check(entry);
+        }
+    };
+
+    const submit = async () => {
+        setSubmitting(true);
+        setMessage(null);
+        try {
+            const res = await fetch('/api/warehouse-handover/checklist', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ manifestId: manifest.id, entries: Object.values(marks), unlistedCodes: unlisted }),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Gagal menyelesaikan checklist.');
+            try {
+                window.localStorage.removeItem(draftKey(manifest.id));
+            } catch {
+                // Draft yang tersisa tidak berpengaruh: manifestnya sudah selesai.
+            }
+            onFinished(json.message);
+        } catch (error) {
+            setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
+            setConfirming(false);
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <div className="space-y-4">
+            <form onSubmit={handleScan} className="bg-white rounded-lg border border-slate-200 p-4 space-y-2">
+                <label htmlFor="sc-scan" className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
+                    Scan No RMA / AWB di barang
+                </label>
+                <input
+                    id="sc-scan"
+                    ref={scanRef}
+                    autoFocus
+                    autoComplete="off"
+                    value={scan}
+                    onChange={(e) => setScan(e.target.value)}
+                    placeholder="Scan lalu Enter"
+                    className={clsx(inputClass, 'w-full h-10 font-mono text-sm')}
+                />
+                {message && <MessageBox message={message} />}
+            </form>
+
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-600">
+                        <strong className="font-mono text-[#0A66C2]">{manifest.manifestNumber}</strong> · QC:{' '}
+                        {manifest.handedOverBy.name} → SC: {manifest.receivedByScName}
+                    </span>
+                    <span className="flex items-center gap-3">
+                        <strong className="text-slate-900">
+                            {matched + mismatched}/{manifest.entries.length} RMA dicek
+                        </strong>
+                        <PrintLink type="qc-sc" id={manifest.id} />
+                    </span>
+                </div>
+                <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50/60 text-slate-600">
+                            <tr>
+                                {['Cocok', 'No RMA', 'Produk', 'Qty', 'Berat', 'Storage', 'Notes', ''].map((h) => (
+                                    <th key={h} className="py-2.5 px-3 font-semibold">{h}</th>
+                                ))}
+                            </tr>
+                        </thead>
+                        {manifest.entries.map((entry) => {
+                            const value = marks[entry.orderId];
+                            const isOpen = open?.orderId === entry.orderId;
+                            return (
+                                <tbody
+                                    key={entry.orderId}
+                                    className={clsx(
+                                        'border-t border-slate-200 text-slate-800',
+                                        value?.result === 'MATCH' && 'bg-emerald-50/70',
+                                        value?.result === 'MISMATCH' && 'bg-rose-50/70'
+                                    )}
+                                >
+                                    {entry.items.map((item, index) => (
+                                        <tr key={item.id} className="align-top">
+                                            {index === 0 && (
+                                                <>
+                                                    <td rowSpan={entry.items.length} className="py-2.5 px-3">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="w-4 h-4"
+                                                            aria-label={`${entry.rmaNumber} cocok`}
+                                                            checked={value?.result === 'MATCH'}
+                                                            onChange={() =>
+                                                                value?.result === 'MATCH' ? unmark(entry.orderId) : check(entry)
+                                                            }
+                                                        />
+                                                    </td>
+                                                    <td rowSpan={entry.items.length} className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
+                                                        {entry.rmaNumber}
+                                                    </td>
+                                                </>
+                                            )}
+                                            <td className="py-2.5 px-3">
+                                                <div className="font-medium">{item.productName}</div>
+                                                <div className="font-mono text-[10px] text-slate-500">{item.sku}</div>
+                                            </td>
+                                            <td className="py-2.5 px-3 font-bold text-sm">{item.quantity}</td>
+                                            {index === 0 && (
+                                                <td rowSpan={entry.items.length} className="py-2.5 px-3 whitespace-nowrap">
+                                                    {formatKg(entry.weightKg)}
+                                                </td>
+                                            )}
+                                            <td className="py-2.5 px-3 font-semibold whitespace-nowrap">{item.storage ?? '-'}</td>
+                                            <td className="py-2.5 px-3 max-w-56 break-words">{item.notes || '-'}</td>
+                                            {index === 0 && (
+                                                <td rowSpan={entry.items.length} className="py-2.5 px-3 text-right whitespace-nowrap">
+                                                    {value?.result === 'MISMATCH' ? (
+                                                        <Button size="sm" variant="ghost" onClick={() => unmark(entry.orderId)}>
+                                                            Batalkan selisih
+                                                        </Button>
+                                                    ) : (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            onClick={() => setOpen({ orderId: entry.orderId, form: 'MISMATCH' })}
+                                                        >
+                                                            Selisih
+                                                        </Button>
+                                                    )}
+                                                </td>
+                                            )}
+                                        </tr>
+                                    ))}
+                                    {value?.result === 'MISMATCH' && (
+                                        <tr>
+                                            <td colSpan={8} className="px-3 pb-2.5 text-rose-800">
+                                                {value.reasons.map((r) => MISMATCH_REASON_LABELS[r]).join(', ')}: {value.note}
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {isOpen && (
+                                        <tr>
+                                            <td colSpan={8} className="px-3 py-3 bg-slate-50 border-t border-slate-200">
+                                                {open.form === 'QTY' ? (
+                                                    <QtyForm
+                                                        entry={entry}
+                                                        onCancel={closeForm}
+                                                        onSubmit={(qty) =>
+                                                            qty === entry.quantity
+                                                                ? mark({ result: 'MATCH', orderId: entry.orderId, countedQty: qty })
+                                                                : setOpen({ orderId: entry.orderId, form: 'MISMATCH', qty })
+                                                        }
+                                                    />
+                                                ) : (
+                                                    <MismatchForm
+                                                        entry={entry}
+                                                        initialQty={open.qty}
+                                                        onSubmit={mark}
+                                                        onCancel={closeForm}
+                                                    />
+                                                )}
+                                            </td>
+                                        </tr>
+                                    )}
+                                </tbody>
+                            );
+                        })}
+                    </table>
+                </div>
+            </div>
+
+            {unlisted.length > 0 && (
+                <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+                    <p className="font-semibold">Ada fisik, tetapi tidak ada di manifest ini:</p>
+                    <ul className="flex flex-wrap gap-2">
+                        {unlisted.map((code) => (
+                            <li key={code} className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-amber-200">
+                                <span className="font-mono">{code}</span>
+                                <button
+                                    type="button"
+                                    aria-label={`Hapus ${code}`}
+                                    className="font-bold hover:text-rose-700"
+                                    onClick={() => setUnlisted((prev) => prev.filter((c) => c !== code))}
+                                >
+                                    ×
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
+                {confirming ? (
+                    <>
+                        <span className="text-slate-700">
+                            <strong>{matched}</strong> diterima, <strong>{mismatched + unchecked}</strong> masuk Discrepancy
+                            {unchecked > 0 && ` (${unchecked} belum dicentang)`}. Lanjut?
+                        </span>
+                        <Button size="md" variant="ghost" onClick={() => setConfirming(false)} disabled={submitting}>
+                            Batal
+                        </Button>
+                        <Button size="md" onClick={submit} isLoading={submitting}>Ya, Selesaikan</Button>
+                    </>
+                ) : (
+                    <Button size="md" onClick={() => setConfirming(true)} disabled={open !== null}>
+                        Selesai Checklist
+                    </Button>
+                )}
+            </div>
+        </div>
+    );
+}
+
+export function ScChecklistTab({ manifests, onDone }: { manifests: ScChecklistManifest[]; onDone: () => void }) {
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [finished, setFinished] = useState<{ id: string; text: string } | null>(null);
+    // Manifest yang baru selesai disembunyikan sambil menunggu data server diperbarui.
+    const pending = manifests.filter((m) => m.id !== finished?.id);
+    const selected = pending.find((m) => m.id === selectedId) ?? pending[0];
+
+    return (
+        <div className="space-y-4">
+            <p className="text-xs text-slate-600">
+                Cocokkan fisik dengan daftar QC di area QC, sebelum barang dibawa ke gudang. RMA yang tidak dicentang masuk
+                Discrepancy.
+            </p>
+            {finished && <MessageBox message={{ type: 'success', text: finished.text }} />}
+            {pending.length > 1 && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                    Manifest
+                    <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)} className={inputClass}>
+                        {pending.map((m) => (
+                            <option key={m.id} value={m.id}>
+                                {m.manifestNumber} ({m.entries.length} RMA)
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
+            {selected ? (
+                <Checklist
+                    key={selected.id}
+                    manifest={selected}
+                    onFinished={(text) => {
+                        setFinished({ id: selected.id, text });
+                        onDone();
+                    }}
+                />
+            ) : (
+                <div className="bg-white rounded-lg border border-slate-200 p-10 text-center text-xs text-slate-500">
+                    Tidak ada manifest yang menunggu checklist.
+                </div>
+            )}
+        </div>
+    );
+}

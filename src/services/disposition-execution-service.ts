@@ -4,15 +4,11 @@ import type { Prisma } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
-import {
-  createDispositionSchema,
-  type CreateDispositionInput,
-} from '@/lib/validators/schemas';
+import type { CreateDispositionInput } from '@/lib/validators/schemas';
 
 /**
- * Logic inti eksekusi disposisi, diekstrak dari executeDisposition supaya bisa
- * dipanggil dari DALAM transaksi lain (mis. WarehouseHandoverService.recordScValidationAndPutaway),
- * karena Prisma tidak mendukung nested $transaction (ADR-007, Issue #21).
+ * Logic inti eksekusi disposisi untuk satu barang, dipanggil dari dalam transaksi
+ * PutawayService (ADR-007, Issue #67).
  *
  * `tx` adalah Prisma transaction client (bukan `prisma` langsung) — WAJIB dipanggil
  * di dalam `prisma.$transaction(async (tx) => { ... })` milik si caller.
@@ -86,35 +82,22 @@ export async function executeDispositionWithinTx(
     throw new Error(`Bin tujuan dengan ID "${validated.destinationBinId}" tidak ditemukan.`);
   }
 
-  if (destBin.currentOccupancy + item.quantity > destBin.capacity) {
-    throw new Error(
-      `Kapasitas bin "${destBin.code}" penuh (${destBin.currentOccupancy}/${destBin.capacity}). ` +
-      `Tidak cukup untuk menampung ${item.quantity} unit.`
-    );
-  }
-
-  // 4. Update occupancy bin lama (jika ada dan berbeda dari bin tujuan)
-  if (item.currentBinId && item.currentBinId !== destBin.id && item.currentBin) {
-    const nextOccupancy = Math.max(0, item.currentBin.currentOccupancy - item.quantity);
-    await tx.inventoryBin.update({
-      where: { id: item.currentBinId },
-      data: { currentOccupancy: nextOccupancy },
-    });
-  }
-
-  // 5. Increment occupancy bin tujuan (jika berpindah bin)
+  // 4. Pindahkan okupansi. Kapasitas dicek di klausa WHERE supaya aman dari request bersamaan.
   if (item.currentBinId !== destBin.id) {
-    await tx.inventoryBin.update({
-      where: { id: destBin.id },
-      data: {
-        currentOccupancy: {
-          increment: item.quantity,
-        },
-      },
+    const reserved = await tx.inventoryBin.updateMany({
+      where: { id: destBin.id, currentOccupancy: { lte: destBin.capacity - item.quantity } },
+      data: { currentOccupancy: { increment: item.quantity } },
     });
+    if (reserved.count === 0) {
+      throw new Error(
+        `Kapasitas bin "${destBin.code}" tidak cukup untuk ${item.quantity} unit ` +
+        `(terisi ${destBin.currentOccupancy}/${destBin.capacity}).`
+      );
+    }
+    if (item.currentBinId) await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
   }
 
-  // 6. Catat DispositionAction
+  // 5. Catat DispositionAction
   const dispositionAction = await tx.dispositionAction.create({
     data: {
       returnItemId: item.id,
@@ -130,7 +113,7 @@ export async function executeDispositionWithinTx(
     },
   });
 
-  // 7. Update currentBinId pada ReturnItem
+  // 6. Update currentBinId pada ReturnItem
   const updatedItem = await tx.returnItem.update({
     where: { id: item.id },
     data: {
@@ -138,7 +121,7 @@ export async function executeDispositionWithinTx(
     },
   });
 
-  // 8. RMA baru SETTLED bila semua barangnya selesai (Issue #55)
+  // 7. RMA baru SETTLED bila semua barangnya selesai (Issue #55)
   await tx.returnOrder.update({
     where: { id: order.id },
     data: { status: RmaStatus.DISPOSITION_PENDING },
@@ -146,7 +129,7 @@ export async function executeDispositionWithinTx(
   const settled = await settleOrderIfComplete(tx, order.id, performedById, 'Semua barang selesai diproses');
   const orderStatus = settled ? RmaStatus.SETTLED : RmaStatus.DISPOSITION_PENDING;
 
-  // 9. Catat AuditLog
+  // 8. Catat AuditLog
   await tx.auditLog.create({
     data: {
       entityType: 'ReturnItem',
@@ -229,25 +212,6 @@ export async function releaseBinCapacityWithinTx(
 }
 
 export class DispositionExecutionService {
-  /**
-   * Eksekusi Disposisi Akhir & Pemindahan Bin Gudang dengan ACID Transaction (ADR-003)
-   *
-   * Transisi State Machine (ADR-002):
-   * GRADED -> DISPOSITION_PENDING -> SETTLED
-   *
-   * Method ini sekarang tipis: validasi input lalu delegasikan ke
-   * executeDispositionWithinTx di dalam transaksi barunya sendiri (Issue #21, ADR-007).
-   */
-  static async executeDisposition(
-    input: CreateDispositionInput,
-    performedById: string
-  ) {
-    const validated = createDispositionSchema.parse(input);
-    return await prisma.$transaction(async (tx) => {
-      return await executeDispositionWithinTx(tx, validated, performedById);
-    });
-  }
-
   /**
    * Ambil daftar RMA/Item yang sudah di-grade (GRADED / DISPOSITION_PENDING / SETTLED)
    */

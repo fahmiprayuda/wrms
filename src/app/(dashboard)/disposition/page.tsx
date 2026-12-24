@@ -1,6 +1,7 @@
 import React from 'react';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus } from '@/types/domain';
+import { PutawayService } from '@/services/putaway-service';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { DispositionClientView } from '@/components/disposition/disposition-client-view';
 
@@ -12,7 +13,7 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function DispositionPage() {
-  const [orders, bins, incomingManifests] = await Promise.all([
+  const [orders, bins, checklists, putawayItems] = await Promise.all([
     prisma.returnOrder.findMany({
       where: {
         status: {
@@ -22,29 +23,13 @@ export default async function DispositionPage() {
       },
       orderBy: { updatedAt: 'desc' },
       include: {
-        warehouseHandoverManifest: {
-          select: {
-            manifestNumber: true,
-            receivedByScName: true,
-          },
-        },
         returnItems: {
+          orderBy: { createdAt: 'asc' },
           include: {
-            currentBin: true,
-            inspectionRecords: {
-              orderBy: { inspectedAt: 'desc' },
-              take: 1,
-              include: {
-                inspector: { select: { name: true } },
-              },
-            },
             dispositionActions: {
               orderBy: { executedAt: 'desc' },
               take: 1,
-              include: {
-                destinationBin: true,
-                performedBy: { select: { name: true } },
-              },
+              include: { destinationBin: { select: { code: true } } },
             },
           },
         },
@@ -53,14 +38,16 @@ export default async function DispositionPage() {
     prisma.inventoryBin.findMany({
       orderBy: { code: 'asc' },
     }),
-    WarehouseHandoverService.getWarehouseManifests(),
+    WarehouseHandoverService.getPendingChecklists(),
+    PutawayService.getQueue(),
   ]);
 
   return (
     <DispositionClientView
-      initialOrders={orders}
+      orders={orders}
       bins={bins}
-      incomingManifests={incomingManifests}
+      putawayItems={putawayItems}
+      pendingChecklistCount={checklists.length}
     />
   );
 }

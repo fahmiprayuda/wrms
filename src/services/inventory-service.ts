@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { getItemPosition, POSITION_STAGES, type PositionStage } from '@/lib/item-position';
+import { isWaitingPutaway } from '@/lib/putaway';
 import { todayInWib } from '@/lib/wib';
 
 export const INVENTORY_PAGE_SIZE = 50;
@@ -18,6 +19,7 @@ export const positionInclude = {
             isHandoverComplete: true,
             handoverAt: true,
             qcHandoverAt: true,
+            warehouseReceivedAt: true,
             shipments: {
                 orderBy: { shipmentSeq: 'asc' },
                 select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true },
@@ -25,6 +27,12 @@ export const positionInclude = {
         },
     },
     currentBin: { select: { code: true, binType: true } },
+    inspectionRecords: {
+        orderBy: { inspectedAt: 'desc' },
+        take: 1,
+        select: { shipment: { select: { warehouseReceivedAt: true } } },
+    },
+    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true } },
     investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true } },
     instructions: {
         where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
@@ -51,6 +59,11 @@ export function positionOf(item: PositionedItem) {
         bin: item.currentBin,
         graded: Boolean(item.currentGrade),
         sentToQc: arrivalOf(item).sentToQc,
+        waitingPutaway: isWaitingPutaway({
+            ...item,
+            activeReQc: ticket?.type === 'RE_QC',
+            blocked: item.investigations.length > 0,
+        }),
         investigationStatus: item.investigations[0]?.status ?? null,
         reQc:
             ticket?.type === 'RE_QC'

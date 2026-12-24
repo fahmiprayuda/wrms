@@ -7,6 +7,7 @@ const base: PositionInput = {
     bin: null,
     graded: false,
     sentToQc: false,
+    waitingPutaway: false,
     investigationStatus: null,
     reQc: null,
 };
@@ -20,6 +21,7 @@ describe('getItemPosition', () => {
         expect(label({ bin: staging })).toBe('Inbound · BIN-IB-001');
         expect(label({ sentToQc: true })).toBe('QC');
         expect(label({ sentToQc: true, graded: true })).toBe('Menunggu SC');
+        expect(label({ sentToQc: true, graded: true, waitingPutaway: true })).toBe('Menunggu Putaway');
     });
 
     it('tidak menganggap bin staging inbound sebagai penyimpanan', () => {

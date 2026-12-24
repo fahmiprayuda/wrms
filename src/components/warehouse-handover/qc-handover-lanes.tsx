@@ -1,7 +1,6 @@
 'use client';
 
-import type { InventoryBin } from '@prisma/client';
-import type { ReadyScOrder, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
+import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { canReturnFromQc } from '@/lib/rl-instruction';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
@@ -26,7 +25,7 @@ interface QcHandoverLanesProps {
     initialReadyOrders: ReadyScOrder[];
     initialManifests: WarehouseManifestView[];
     staff: StaffOption[];
-    bins?: InventoryBin[];
+    checklists: ScChecklistManifest[];
     initialDiscrepancies?: ScDiscrepancyOrder[];
     // Jalur QC -> Packer
     packerPendingItems: React.ComponentProps<typeof QcPackerHandoverView>['pendingItems'];
@@ -43,14 +42,14 @@ type Lane = 'SC' | 'PACKER' | 'REQC';
 
 /**
  * /qc-handover memuat 2 jalur serah terima dari QC:
- *  - QC -> Stock Control : barang non-ship-out (timbang + manifest + validasi SC).
+ *  - QC -> Stock Control : barang non-ship-out (timbang + manifest + checklist SC).
  *  - QC -> Packer        : barang ship-out (Return to MP / Customer), manifest + validasi Packer di /packer.
  */
 export function QcHandoverLanes({
     initialReadyOrders,
     initialManifests,
     staff,
-    bins = [],
+    checklists,
     initialDiscrepancies = [],
     packerPendingItems,
     packerStaff,
@@ -108,7 +107,7 @@ export function QcHandoverLanes({
                     initialReadyOrders={initialReadyOrders}
                     initialManifests={initialManifests}
                     staff={staff}
-                    bins={bins}
+                    checklists={checklists}
                     initialDiscrepancies={initialDiscrepancies}
                 />
             ) : lane === 'REQC' ? (

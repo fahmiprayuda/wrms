@@ -1,5 +1,7 @@
 'use client';
 
+import { effectiveWeightKg } from '@/lib/sc-checklist';
+import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder } from '@/types/views';
 import React, { useState } from 'react';
 import Link from 'next/link';
@@ -165,7 +167,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
             sh.warehouseHandoverManifest?.receivedByScName || 'Stock Control'
           }`,
           extra: `${
-            sh.weightKg ? `Berat: ${Number(sh.weightKg).toFixed(2)} kg` : 'Berat: —'
+            `Berat: ${formatKg(effectiveWeightKg(sh))}`
           }${
             sh.warehouseHandoverManifest?.manifestNumber
               ? ` • ${sh.warehouseHandoverManifest.manifestNumber}`

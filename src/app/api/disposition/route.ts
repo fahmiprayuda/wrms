@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { errorResponse, requireUser } from '@/lib/api-session';
 import { DispositionExecutionService } from '@/services/disposition-execution-service';
+import { PutawayService } from '@/services/putaway-service';
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -29,30 +30,17 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Putaway: simpan barang yang sudah diterima SC ke bin. */
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
+  const user = await requireUser();
+  if (user.response) return user.response;
 
   try {
-    const body = await req.json();
-    const result = await DispositionExecutionService.executeDisposition(body, userId);
-
-    return NextResponse.json(
-      {
-        message: 'Disposisi berhasil dieksekusi dan barang dipindahkan ke bin tujuan.',
-        data: result,
-      },
-      { status: 201 }
-    );
+    const data = await PutawayService.putaway(await req.json(), user.userId);
+    const bins = [...new Set(data.map((d) => d.binCode))].join(', ');
+    return NextResponse.json({ message: `${data.length} barang disimpan ke ${bins}.`, data }, { status: 201 });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal mengeksekusi disposisi.';
     console.error('Error in /api/disposition POST:', error);
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(error, 'Gagal menyimpan barang ke bin.');
   }
 }

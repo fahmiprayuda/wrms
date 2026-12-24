@@ -1,109 +1,89 @@
 import { describe, it, expect } from 'vitest';
 import {
-    scValidationEntrySchema,
-    recordScValidationSchema,
-    resolveScDiscrepancySchema,
-} from '@/services/warehouse-handover-service';
-import { WEIGHT_DISCREPANCY_ABSOLUTE_KG, WEIGHT_DISCREPANCY_PERCENT } from '@/constants/rma';
+    completeChecklistSchema,
+    effectiveWeightKg,
+    isScPending,
+    judgeChecklistEntry,
+    resolveDiscrepancySchema,
+} from '@/lib/sc-checklist';
 
-const validItem = {
-    returnItemId: 'item-001',
-    actionType: 'RESTOCK',
-    destinationBinId: 'bin-rs-001',
-};
+const match = { result: 'MATCH' as const, orderId: 'o1', countedQty: 2 };
+const mismatch = { result: 'MISMATCH' as const, orderId: 'o1', reasons: ['ITEM' as const], note: 'warna beda' };
+const parses = (entry: unknown) => completeChecklistSchema.safeParse({ manifestId: 'm1', entries: [entry] }).success;
 
-const validEntry = {
-    orderId: 'order-001',
-    shipmentId: null,
-    actualWeightKg: 2.05,
-    actualQty: 3,
-    items: [validItem],
-};
-
-describe('SC Validation Schemas (Issue #21)', () => {
-    describe('scValidationEntrySchema', () => {
-        it('harus lolos validasi untuk entry lengkap', () => {
-            const res = scValidationEntrySchema.safeParse(validEntry);
-            expect(res.success).toBe(true);
-        });
-
-        it('harus menolak jika actualWeightKg bukan angka positif', () => {
-            const res = scValidationEntrySchema.safeParse({ ...validEntry, actualWeightKg: -1 });
-            expect(res.success).toBe(false);
-        });
-
-        it('harus menolak jika actualQty negatif', () => {
-            const res = scValidationEntrySchema.safeParse({ ...validEntry, actualQty: -1 });
-            expect(res.success).toBe(false);
-        });
-
-        it('harus menolak jika items kosong', () => {
-            const res = scValidationEntrySchema.safeParse({ ...validEntry, items: [] });
-            expect(res.success).toBe(false);
-        });
-
-        it('item di dalamnya mengikuti createDispositionSchema (actionType RETURN_TO_CUSTOMER valid)', () => {
-            const res = scValidationEntrySchema.safeParse({
-                ...validEntry,
-                items: [{ ...validItem, actionType: 'RETURN_TO_CUSTOMER' }],
-            });
-            expect(res.success).toBe(true);
-        });
+describe('schema checklist SC (Issue #67)', () => {
+    it('menerima RMA cocok tanpa berat', () => {
+        expect(parses(match)).toBe(true);
     });
 
-    describe('recordScValidationSchema', () => {
-        it('harus lolos validasi untuk manifestId + minimal 1 entry', () => {
-            const res = recordScValidationSchema.safeParse({
-                manifestId: 'manifest-001',
-                entries: [validEntry],
-            });
-            expect(res.success).toBe(true);
-        });
-
-        it('harus menolak jika entries kosong', () => {
-            const res = recordScValidationSchema.safeParse({ manifestId: 'manifest-001', entries: [] });
-            expect(res.success).toBe(false);
-        });
+    it('mewajibkan catatan, jenis selisih, dan angka yang sesuai jenisnya', () => {
+        expect(parses(mismatch)).toBe(true);
+        expect(parses({ ...mismatch, note: '  ' })).toBe(false);
+        expect(parses({ ...mismatch, reasons: [] })).toBe(false);
+        expect(parses({ ...mismatch, reasons: ['QTY'] })).toBe(false);
+        expect(parses({ ...mismatch, reasons: ['WEIGHT'] })).toBe(false);
+        expect(parses({ ...mismatch, reasons: ['WEIGHT'], reweighedKg: 0 })).toBe(false);
+        expect(parses({ ...mismatch, reasons: ['WEIGHT'], reweighedKg: 0.7 })).toBe(true);
     });
 
-    describe('resolveScDiscrepancySchema', () => {
-        it('harus lolos validasi jika discrepancyResolutionNote diisi', () => {
-            const res = resolveScDiscrepancySchema.safeParse({
-                ...validEntry,
-                discrepancyResolutionNote: 'Sudah hitung ulang manual.',
-            });
-            expect(res.success).toBe(true);
-        });
+    it('menolak RMA ganda dan menerima checklist tanpa centang sama sekali', () => {
+        expect(completeChecklistSchema.safeParse({ manifestId: 'm1', entries: [match, mismatch] }).success).toBe(false);
+        expect(completeChecklistSchema.parse({ manifestId: 'm1', entries: [] }).unlistedCodes).toEqual([]);
+    });
 
-        it('harus menolak jika discrepancyResolutionNote kosong', () => {
-            const res = resolveScDiscrepancySchema.safeParse({ ...validEntry, discrepancyResolutionNote: '' });
-            expect(res.success).toBe(false);
-        });
+    it('mewajibkan catatan saat selisih diselesaikan, berat boleh kosong', () => {
+        const base = { orderId: 'o1', countedQty: 2 };
+        expect(resolveDiscrepancySchema.safeParse({ ...base, note: 'ketemu di meja QC' }).success).toBe(true);
+        expect(resolveDiscrepancySchema.safeParse({ ...base, note: '' }).success).toBe(false);
     });
 });
 
-describe('Weight Discrepancy Tolerance Logic (ADR-008)', () => {
-    function isMatch(declaredWeightKg: number, actualWeightKg: number, expectedQty: number, actualQty: number) {
-        const weightDelta = Math.abs(actualWeightKg - declaredWeightKg);
-        const tolerance = Math.max(WEIGHT_DISCREPANCY_ABSOLUTE_KG, declaredWeightKg * WEIGHT_DISCREPANCY_PERCENT);
-        return actualQty === expectedQty && weightDelta <= tolerance;
-    }
+describe('judgeChecklistEntry', () => {
+    const expected = { quantity: 2, weightKg: 7 };
 
-    it('qty tidak cocok HARUS selalu DISCREPANCY walau berat pas', () => {
-        expect(isMatch(2.0, 2.0, 3, 2)).toBe(false);
+    it('RMA cocok diterima', () => {
+        expect(judgeChecklistEntry('RMA1', expected, match)).toMatchObject({ status: 'MATCHED', actualQty: 2, notes: null });
     });
 
-    it('selisih berat dalam toleransi absolut (0.1kg) harus MATCHED', () => {
-        expect(isMatch(2.0, 2.09, 3, 3)).toBe(true);
+    it('RMA yang tidak dicentang tidak pernah dianggap diterima', () => {
+        expect(judgeChecklistEntry('RMA1', expected, undefined)).toMatchObject({ status: 'DISCREPANCY', actualQty: 0 });
     });
 
-    it('selisih berat di luar toleransi absolut DAN persentase harus DISCREPANCY', () => {
-        expect(isMatch(2.0, 2.5, 3, 3)).toBe(false);
+    it('menolak klaim cocok bila qty beda dengan data', () => {
+        expect(() => judgeChecklistEntry('RMA1', expected, { ...match, countedQty: 1 })).toThrow(/qty fisik 1/);
     });
 
-    it('untuk berat besar, toleransi persentase (3%) lebih relevan dari toleransi absolut', () => {
-        // declared 10kg -> toleransi = max(0.1, 0.3) = 0.3kg
-        expect(isMatch(10, 10.25, 1, 1)).toBe(true);
-        expect(isMatch(10, 10.5, 1, 1)).toBe(false);
+    it('mencatat salah ketik berat sebagai selisih dengan hasil timbang ulang', () => {
+        const outcome = judgeChecklistEntry('RMA1', expected, {
+            ...mismatch,
+            reasons: ['WEIGHT'],
+            reweighedKg: 0.7,
+            note: 'typo',
+        });
+        expect(outcome).toMatchObject({ status: 'DISCREPANCY', actualWeightKg: 0.7, actualQty: null });
+        expect(outcome.notes).toBe('Berat: data 7 kg, timbang ulang 0.7 kg. Catatan: typo');
+        expect(effectiveWeightKg({ weightKg: 7, scActualWeightKg: outcome.actualWeightKg })).toBe(0.7);
+        expect(effectiveWeightKg({ weightKg: 7, scActualWeightKg: null })).toBe(7);
+    });
+});
+
+describe('isScPending', () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
+    const item = {
+        packingStatus: 'NOT_APPLICABLE',
+        currentBinId: null,
+        outboundReleasedAt: null,
+        dispositionActions: [],
+        inspectionRecords: [{ inspectedAt: at(1) }],
+    };
+
+    it('melewatkan barang ship-out, sudah keluar, hilang, dan sudah tersimpan', () => {
+        expect(isScPending(item)).toBe(true);
+        expect(isScPending({ ...item, packingStatus: 'PENDING_PACKING' })).toBe(false);
+        expect(isScPending({ ...item, outboundReleasedAt: at(2) })).toBe(false);
+        expect(isScPending({ ...item, investigations: [{ status: 'CLOSED_LOST' }] })).toBe(false);
+        const stored = { ...item, currentBinId: 'b1', dispositionActions: [{ actionType: 'RESTOCK', executedAt: at(2) }] };
+        expect(isScPending(stored)).toBe(false);
+        expect(isScPending({ ...stored, inspectionRecords: [{ inspectedAt: at(3) }] })).toBe(true);
     });
 });
