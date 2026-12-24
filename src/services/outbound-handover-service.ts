@@ -1,3 +1,4 @@
+import { lockSequence } from '@/lib/sequence-lock';
 import { evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -130,6 +131,7 @@ export class OutboundHandoverService {
             }
 
             const todayStart = startOfWibDay(now);
+            await lockSequence(tx, 'OTB');
             const countToday = await tx.outboundHandoverManifest.count({
                 where: { createdAt: { gte: todayStart } },
             });

@@ -235,7 +235,7 @@ export function DispositionClientView({
           if (ord.id !== selectedOrder.id) return ord;
           return {
             ...ord,
-            status: RmaStatus.SETTLED,
+            status: json.data.orderStatus,
             returnItems: ord.returnItems.map((it) =>
               it.id === selectedItem.id
                 ? {
@@ -250,7 +250,7 @@ export function DispositionClientView({
         })
       );
 
-      setSelectedOrder((prev) => (prev ? { ...prev, status: RmaStatus.SETTLED } : null));
+      setSelectedOrder((prev) => (prev ? { ...prev, status: json.data.orderStatus } : null));
       setSelectedItem((prev) =>
         prev
           ? {
@@ -263,7 +263,7 @@ export function DispositionClientView({
       );
 
       setSuccessMessage(
-        `RMA ${selectedOrder.rmaNumber} selesai diproses (${actionType}) dan dipindahkan ke bin ${json.data.destinationBinCode}.`
+        `Barang RMA ${selectedOrder.rmaNumber} diproses (${actionType}) dan dipindahkan ke bin ${json.data.destinationBinCode}.`
       );
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
@@ -297,6 +297,15 @@ export function DispositionClientView({
     selectedItem?.currentGrade
       ? DispositionService.determine(selectedItem.ownershipType, selectedItem.currentGrade)
       : null;
+
+  // Barang yang sudah disimpan tidak bisa didisposisi ulang kecuali ada hasil QC baru.
+  const lastAction = selectedItem?.dispositionActions?.[0];
+  const lastInspection = selectedItem?.inspectionRecords?.[0];
+  const itemStored =
+    !!selectedItem?.currentBin &&
+    !!lastAction &&
+    !isShipOutDisposition(lastAction.actionType) &&
+    (!lastInspection || new Date(lastInspection.inspectedAt) <= new Date(lastAction.executedAt));
 
   const pendingManifests = incomingManifests.filter((m) => !m.scConfirmedAt);
 
@@ -476,11 +485,11 @@ export function DispositionClientView({
               </div>
             )}
 
-            {selectedOrder.status === RmaStatus.SETTLED ? (
+            {selectedOrder.status === RmaStatus.SETTLED || itemStored ? (
               <div className="p-4 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 space-y-2">
                 <div className="flex items-center gap-2 font-bold">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Disposisi Sudah Selesai (SETTLED)</span>
+                  <span>Disposisi Barang Sudah Selesai</span>
                 </div>
                 {selectedItem.dispositionActions?.[0] && (
                   <div className="text-[11px] space-y-1 text-emerald-700">

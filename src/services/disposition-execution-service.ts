@@ -1,3 +1,4 @@
+import { isAlreadyStored, settleOrderIfComplete } from '@/lib/order-settlement';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
@@ -27,6 +28,8 @@ export async function executeDispositionWithinTx(
     include: {
       returnOrder: true,
       currentBin: true,
+      dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1 },
+      inspectionRecords: { orderBy: { inspectedAt: 'desc' }, take: 1 },
     },
   });
 
@@ -56,6 +59,10 @@ export async function executeDispositionWithinTx(
     );
   }
 
+  if (isAlreadyStored(item)) {
+    throw new Error(`Barang "${item.sku}" sudah disimpan. Perlu hasil QC baru untuk mengubah disposisinya.`);
+  }
+
   const order = item.returnOrder;
 
   // 2. Validasi transisi State Machine: GRADED -> DISPOSITION_PENDING -> SETTLED
@@ -66,7 +73,9 @@ export async function executeDispositionWithinTx(
     currentStatus = RmaStatus.DISPOSITION_PENDING;
   }
 
-  RmaStateMachine.validateTransition(currentStatus, RmaStatus.SETTLED);
+  if (currentStatus !== RmaStatus.DISPOSITION_PENDING) {
+    RmaStateMachine.validateTransition(currentStatus, RmaStatus.DISPOSITION_PENDING);
+  }
 
   // 3. Validasi Destination Bin & Kapasitasnya
   const destBin = await tx.inventoryBin.findUnique({
@@ -129,13 +138,13 @@ export async function executeDispositionWithinTx(
     },
   });
 
-  // 8. Update status ReturnOrder menjadi SETTLED
+  // 8. RMA baru SETTLED bila semua barangnya selesai (Issue #55)
   await tx.returnOrder.update({
     where: { id: order.id },
-    data: {
-      status: RmaStatus.SETTLED,
-    },
+    data: { status: RmaStatus.DISPOSITION_PENDING },
   });
+  const settled = await settleOrderIfComplete(tx, order.id, performedById, 'Semua barang selesai diproses');
+  const orderStatus = settled ? RmaStatus.SETTLED : RmaStatus.DISPOSITION_PENDING;
 
   // 9. Catat AuditLog
   await tx.auditLog.create({
@@ -149,7 +158,7 @@ export async function executeDispositionWithinTx(
         binCode: item.currentBin?.code ?? null,
       },
       newState: {
-        rmaStatus: RmaStatus.SETTLED,
+        rmaStatus: orderStatus,
         actionType: validated.actionType,
         binId: destBin.id,
         binCode: destBin.code,
@@ -164,6 +173,7 @@ export async function executeDispositionWithinTx(
     updatedItem,
     rmaNumber: order.rmaNumber,
     destinationBinCode: destBin.code,
+    orderStatus,
   };
 }
 

@@ -1,4 +1,6 @@
 /** Serah terima Outbound -> Kurir: titik barang benar-benar keluar dari gudang return (Issue #47). */
+import { settleOrderIfComplete } from '@/lib/order-settlement';
+import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
@@ -8,7 +10,6 @@ import { koliMixReason, resolveAwbs, sameText, type KoliItem } from '@/lib/koli'
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
 import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
 
-type Tx = Prisma.TransactionClient;
 
 export const courierHandoverSchema = z.object({
     logisticsPartner: z.string().trim().min(1, 'Logistik wajib diisi.').max(100),
@@ -49,31 +50,6 @@ export function koliBlockReason(koli: Koli): string | null {
         return 'Ada barang tanpa instruksi pengiriman aktif dari RL.';
     }
     return koliMixReason(koli.items.map(toKoliItem));
-}
-
-/**
- * Order ship-out baru SETTLED setelah SEMUA barangnya benar-benar keluar. Order campuran yang masih
- * punya barang jalur Stock Control (packingStatus NOT_APPLICABLE) diselesaikan oleh jalur SC.
- */
-async function settleOrderIfAllOut(tx: Tx, orderId: string, userId: string) {
-    const order = await tx.returnOrder.findUnique({
-        where: { id: orderId },
-        select: { status: true, returnItems: { select: { outboundReleasedAt: true } } },
-    });
-    if (!order || (order.status !== 'GRADED' && order.status !== 'DISPOSITION_PENDING')) return;
-    if (!order.returnItems.every((i) => i.outboundReleasedAt)) return;
-
-    await tx.returnOrder.update({ where: { id: orderId }, data: { status: 'SETTLED' } });
-    await tx.auditLog.create({
-        data: {
-            entityType: 'ReturnOrder',
-            entityId: orderId,
-            action: 'STATUS_CHANGE',
-            previousState: { rmaStatus: order.status },
-            newState: { rmaStatus: 'SETTLED', reason: 'Semua barang ship-out diserahkan ke kurir' },
-            performedById: userId,
-        },
-    });
 }
 
 export class CourierHandoverService {
@@ -148,6 +124,7 @@ export class CourierHandoverService {
                 if (clash) throw new Error(`AWB ${awb} sudah dipakai ${clash.returnOrder.rmaNumber}.`);
             }
 
+            await lockSequence(tx, 'KRR');
             const countToday = await tx.courierHandoverManifest.count({
                 where: { createdAt: { gte: startOfWibDay(now) } },
             });
@@ -215,7 +192,7 @@ export class CourierHandoverService {
             }
 
             for (const orderId of new Set(items.map((i) => i.returnOrderId))) {
-                await settleOrderIfAllOut(tx, orderId, userId);
+                await settleOrderIfComplete(tx, orderId, userId, 'Semua barang selesai diproses');
             }
 
             return { id: manifest.id, manifestNumber: manifest.manifestNumber, koliCount: codes.length, itemCount: items.length };

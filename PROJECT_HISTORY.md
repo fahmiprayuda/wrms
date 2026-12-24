@@ -229,3 +229,7 @@
   - **Jalur sementara** sampai ada API sistem return management: upload `.csv`/`.xlsx` di `/master-data` (Super Admin), preview lalu import.
   - **Keputusan**: RMA yang sudah ada diganti isinya (import idempoten); satu baris salah menolak seluruh RMA; AWB milik RMA lain ditolak; No RMA dan AWB disimpan huruf besar. Data operasional gudang tidak disentuh.
   - **Belum**: melengkapi barang pada RMA yang sudah diterima gudang sebelum datanya diimport.
+
+- **[2026-12-24] Perbaikan: Status `SETTLED` & Nomor Manifest (Issue #55)**:
+  - **ADR:** RMA `SETTLED` ditentukan di satu tempat (`src/lib/order-settlement.ts`): semua barang keluar gudang, tersimpan lewat Stock Control, atau hilang (BAC), tanpa QC ulang berjalan. Jalur SC, kurir, dan tiket RL memakai aturan yang sama.
+  - **ADR:** Penomoran `count() + 1` dikunci per prefix dengan `pg_advisory_xact_lock` (`src/lib/sequence-lock.ts`), tanpa migrasi.
