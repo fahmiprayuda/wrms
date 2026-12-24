@@ -225,3 +225,7 @@
   - **Keputusan**: posisi barang diturunkan dari tahap proses (`src/lib/item-position.ts`), bukan hanya dari `currentBinId`. Halaman RL memakai fungsi yang sama.
   - **Bin staging inbound** dilepas saat barang diserahkan ke QC (audit `BIN_RELEASED`). Data lama dirapikan dengan `prisma/release-inbound-staging.ts` (dry-run tanpa `--apply`).
   - **Batasan**: posisi dihitung di aplikasi, jadi `/inventory` memuat semua barang di gudang sebelum dipaginasi.
+- **[2026-12-24] Milestone: Import Data Retur ke Master Data (Issue #53)**:
+  - **Jalur sementara** sampai ada API sistem return management: upload `.csv`/`.xlsx` di `/master-data` (Super Admin), preview lalu import.
+  - **Keputusan**: RMA yang sudah ada diganti isinya (import idempoten); satu baris salah menolak seluruh RMA; AWB milik RMA lain ditolak; No RMA dan AWB disimpan huruf besar. Data operasional gudang tidak disentuh.
+  - **Belum**: melengkapi barang pada RMA yang sudah diterima gudang sebelum datanya diimport.
