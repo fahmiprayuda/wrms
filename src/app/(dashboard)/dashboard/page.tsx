@@ -10,6 +10,7 @@ import {
   Clock,
   Truck,
 } from 'lucide-react';
+import { summarizeByType } from '@/lib/storage';
 import { StatusBadge, OwnershipBadge, GradeBadge } from '@/components/ui/badge';
 import type { ItemOwnership, RmaStatus, InspectionGrade } from '@/types/domain';
 
@@ -180,17 +181,18 @@ export default async function DashboardPage() {
             style={{ width: `${Math.min(occupancyPercent, 100)}%` }}
           />
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2 pt-1">
-          {totalBins.slice(0, 7).map((bin) => (
-            <div
-              key={bin.id}
-              className="p-2 rounded bg-slate-50 border border-slate-200 text-xs"
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 pt-1">
+          {summarizeByType(totalBins).map((s) => (
+            <Link
+              key={s.binType}
+              href={`/storage?type=${s.binType}`}
+              className="p-2 rounded bg-slate-50 border border-slate-200 text-xs hover:border-[#0A66C2]"
             >
-              <div className="text-slate-500 font-mono text-[11px] truncate">{bin.code}</div>
+              <div className="text-slate-500 text-[11px] truncate">{s.label}</div>
               <div className="font-semibold text-slate-800 mt-0.5 text-xs">
-                {bin.currentOccupancy} / {bin.capacity}
+                {s.occupied} / {s.capacity}
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </div>

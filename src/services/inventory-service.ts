@@ -1,0 +1,132 @@
+/** Daftar barang yang masih di gudang beserta posisinya (Issue #51). Hanya membaca. */
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
+import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
+import { getItemPosition, POSITION_STAGES, type PositionStage } from '@/lib/item-position';
+import { todayInWib } from '@/lib/wib';
+
+export const INVENTORY_PAGE_SIZE = 50;
+
+/** Relasi yang dibutuhkan untuk menentukan posisi barang. Dipakai juga oleh halaman RL. */
+export const positionInclude = {
+    returnOrder: {
+        select: {
+            rmaNumber: true,
+            trackingNumber: true,
+            status: true,
+            isHandoverComplete: true,
+            handoverAt: true,
+            qcHandoverAt: true,
+            shipments: {
+                orderBy: { shipmentSeq: 'asc' },
+                select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true },
+            },
+        },
+    },
+    currentBin: { select: { code: true, binType: true } },
+    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true } },
+    instructions: {
+        where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+        select: { type: true, ticketNumber: true, sentToQcAt: true, qcDoneAt: true, reQcReturnManifestId: true },
+    },
+} satisfies Prisma.ReturnItemInclude;
+
+export type PositionedItem = Prisma.ReturnItemGetPayload<{ include: typeof positionInclude }>;
+
+/** Barang pengganti (datang lagi) mengikuti kedatangan terakhir, bukan kedatangan pertama. */
+function arrivalOf(item: PositionedItem) {
+    const latest = item.previousItemId ? item.returnOrder.shipments.at(-1) : undefined;
+    return {
+        arrivedAt: latest?.handoverAt ?? item.returnOrder.handoverAt,
+        sentToQc: Boolean(latest ? latest.qcHandoverAt : item.returnOrder.qcHandoverAt),
+    };
+}
+
+export function positionOf(item: PositionedItem) {
+    const ticket = item.instructions[0];
+    return getItemPosition({
+        packingStatus: item.packingStatus,
+        reconciliationStatus: item.outboundReconciliationStatus,
+        bin: item.currentBin,
+        graded: Boolean(item.currentGrade),
+        sentToQc: arrivalOf(item).sentToQc,
+        investigationStatus: item.investigations[0]?.status ?? null,
+        reQc:
+            ticket?.type === 'RE_QC'
+                ? { sentToQcAt: ticket.sentToQcAt, qcDoneAt: ticket.qcDoneAt, returnedByQc: Boolean(ticket.reQcReturnManifestId) }
+                : null,
+    });
+}
+
+/** Selisih hari kalender WIB. */
+export function daysInWarehouse(since: Date, now: Date = new Date()): number {
+    return Math.max(0, Math.round((Date.parse(todayInWib(now)) - Date.parse(todayInWib(since))) / 86_400_000));
+}
+
+export interface InventoryFilter {
+    query?: string;
+    stage?: string;
+    tradeType?: string;
+    page?: number;
+}
+
+export class InventoryService {
+    static async getInventory({ query, stage, tradeType, page = 1 }: InventoryFilter) {
+        const q = query?.trim();
+        const contains = q ? { contains: q, mode: 'insensitive' as const } : null;
+
+        const where: Prisma.ReturnItemWhereInput = {
+            outboundReleasedAt: null,
+            investigations: { none: { status: 'CLOSED_LOST' } },
+            returnOrder: { status: { not: 'CANCELLED' } },
+            // Registrasi manual belum punya bukti serah terima kurir, tapi barangnya sudah di bin staging.
+            AND: [{ OR: [{ returnOrder: { isHandoverComplete: true } }, { currentBinId: { not: null } }] }],
+            ...(tradeType === 'TD' || tradeType === 'TC' || tradeType === 'CC' ? { tradeType } : {}),
+            ...(contains
+                ? {
+                      OR: [
+                          { sku: contains },
+                          { productName: contains },
+                          { returnOrder: { rmaNumber: contains } },
+                          { returnOrder: { trackingNumber: contains } },
+                          { returnOrder: { shipments: { some: { trackingNumber: contains } } } },
+                      ],
+                  }
+                : {}),
+        };
+
+        // Posisi dihitung di aplikasi, jadi filter posisi dan paginasi dilakukan setelah query.
+        const items = await prisma.returnItem.findMany({ where, include: positionInclude });
+        const rows = items
+            .map((item) => {
+                const since = arrivalOf(item).arrivedAt ?? item.createdAt;
+                return {
+                    id: item.id,
+                    rmaNumber: item.returnOrder.rmaNumber,
+                    awb: item.returnOrder.trackingNumber,
+                    sku: item.sku,
+                    productName: item.productName,
+                    quantity: item.quantity,
+                    tradeType: item.tradeType,
+                    grade: item.currentGrade,
+                    position: positionOf(item),
+                    since,
+                    days: daysInWarehouse(since),
+                    ticketNumber: item.instructions[0]?.ticketNumber ?? null,
+                };
+            })
+            .filter((row) => !stage || !(stage in POSITION_STAGES) || row.position.stage === (stage as PositionStage))
+            .sort((a, b) => a.since.getTime() - b.since.getTime());
+
+        const pageCount = Math.max(1, Math.ceil(rows.length / INVENTORY_PAGE_SIZE));
+        const current = Math.min(Math.max(1, Math.trunc(page) || 1), pageCount);
+        return {
+            rows: rows.slice((current - 1) * INVENTORY_PAGE_SIZE, current * INVENTORY_PAGE_SIZE),
+            total: rows.length,
+            totalQty: rows.reduce((n, r) => n + r.quantity, 0),
+            page: current,
+            pageCount,
+        };
+    }
+}

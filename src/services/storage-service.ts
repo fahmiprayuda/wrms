@@ -1,0 +1,66 @@
+/** Tampilan storage per bin dan pelepasan bin staging inbound (Issue #51). */
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
+import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
+
+export class StorageService {
+    static async getBins() {
+        return await prisma.inventoryBin.findMany({ orderBy: [{ binType: 'asc' }, { code: 'asc' }] });
+    }
+
+    static async getBinContents(binId: string) {
+        return await prisma.returnItem.findMany({
+            where: { currentBinId: binId, outboundReleasedAt: null },
+            orderBy: { createdAt: 'asc' },
+            select: {
+                id: true,
+                sku: true,
+                productName: true,
+                quantity: true,
+                tradeType: true,
+                currentGrade: true,
+                returnOrder: { select: { rmaNumber: true } },
+                instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { ticketNumber: true } },
+            },
+        });
+    }
+}
+
+/**
+ * Barang meninggalkan bin staging inbound begitu diserahkan ke QC.
+ * Aman dipanggil berulang: barang yang sudah dilepas tidak ikut terambil lagi.
+ */
+export async function releaseInboundStagingWithinTx(
+    tx: Prisma.TransactionClient,
+    where: Prisma.ReturnItemWhereInput,
+    performedById: string
+) {
+    const items = await tx.returnItem.findMany({
+        where: { AND: [where, { currentBin: { is: { binType: 'INBOUND_STAGING' } }, outboundReleasedAt: null }] },
+        select: { id: true, quantity: true, currentBinId: true, currentBin: { select: { code: true } } },
+    });
+
+    let released = 0;
+    for (const item of items) {
+        // Syarat di klausa update supaya okupansi tidak berkurang dua kali.
+        const { count } = await tx.returnItem.updateMany({
+            where: { id: item.id, currentBinId: item.currentBinId },
+            data: { currentBinId: null },
+        });
+        if (count === 0) continue;
+        await releaseBinCapacityWithinTx(tx, item.currentBinId!, item.quantity);
+        await tx.auditLog.create({
+            data: {
+                entityType: 'ReturnItem',
+                entityId: item.id,
+                action: 'BIN_RELEASED',
+                previousState: { binCode: item.currentBin?.code ?? null },
+                newState: { binCode: null, reason: 'Sudah diserahkan ke QC' },
+                performedById,
+            },
+        });
+        released += 1;
+    }
+    return released;
+}
