@@ -16,8 +16,8 @@ export default async function InspectionPage() {
   ]);
   return (
     <InspectionClientView
-      initialOrders={orders as any}
-      initialManifests={manifests as any}
+      initialOrders={orders}
+      initialManifests={manifests}
     />
   );
 }

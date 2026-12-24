@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
@@ -65,10 +66,10 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error completing handover manifest:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal menyimpan bukti serah terima.' },
+      { error: errorMessage(error, 'Gagal menyimpan bukti serah terima.') },
       { status: 400 }
     );
   }

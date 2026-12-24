@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { qcReceiveSchema } from '@/lib/qc-receive';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
@@ -13,10 +14,10 @@ export async function GET() {
   try {
     const manifests = await InspectionService.getIncomingQcManifests();
     return NextResponse.json({ data: manifests });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/inspection/receive-manifest GET:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal mengambil daftar manifest serah terima QC.' },
+      { error: errorMessage(error, 'Gagal mengambil daftar manifest serah terima QC.') },
       { status: 500 }
     );
   }

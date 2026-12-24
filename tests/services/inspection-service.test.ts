@@ -50,7 +50,7 @@ describe('Inspection Module Unit Tests', () => {
     });
 
     it('harus menerima tanpa foto (photoUrls default array kosong)', () => {
-      const { photoUrls, ...withoutPhotos } = validPayload;
+      const withoutPhotos = { ...validPayload, photoUrls: undefined };
       const res = createInspectionSchema.safeParse(withoutPhotos);
       expect(res.success).toBe(true);
       if (res.success) {

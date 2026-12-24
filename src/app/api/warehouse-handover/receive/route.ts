@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
@@ -21,10 +22,10 @@ export async function POST(req: NextRequest) {
       message: `Validasi selesai: ${result.matchedCount} RMA cocok & langsung di-putaway, ${result.discrepancyCount} RMA discrepancy (ditahan).`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/warehouse-handover/receive POST:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal memvalidasi & memproses putaway manifest Stock Control.' },
+      { error: errorMessage(error, 'Gagal memvalidasi & memproses putaway manifest Stock Control.') },
       { status: 400 }
     );
   }

@@ -1,3 +1,4 @@
+import type { ReturnOrder } from '@prisma/client';
 import { lockSequence } from '@/lib/sequence-lock';
 import { releaseInboundStagingWithinTx } from '@/services/storage-service';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
@@ -5,7 +6,6 @@ import { prisma } from '@/lib/prisma';
 import { RmaStatus, ItemOwnership } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
 import { generateRmaNumber } from '@/constants/rma';
-import { createReturnOrderSchema, createReturnItemSchema } from '@/lib/validators/schemas';
 import { z } from 'zod';
 
 export const createInboundPayloadSchema = z.object({
@@ -194,7 +194,7 @@ export class InboundService {
       });
       const manifestNumber = `QC-MNF-${dateStr}-${String(countToday + 1).padStart(4, '0')}`;
 
-      const updatedOrders: any[] = [];
+      const updatedOrders: ReturnOrder[] = [];
 
       if (hasShipments) {
         const shipments = await tx.returnShipment.findMany({

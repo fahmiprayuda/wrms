@@ -56,9 +56,9 @@ export default async function QcResultsPage() {
 
   return (
     <QcResultsClientView
-      initialRecords={records as any}
-      categories={categories as any}
-      actions={actions as any}
+      initialRecords={records}
+      categories={categories}
+      actions={actions}
     />
   );
 }

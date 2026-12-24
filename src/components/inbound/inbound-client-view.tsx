@@ -1,12 +1,13 @@
 'use client';
 
+import type { RmaStatus } from '@/types/domain';
+import type { InboundManifestResult, LookupFeedback } from '@/types/views';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ScanBarcode,
   Search,
-  Filter,
   Plus,
   RefreshCw,
   Truck,
@@ -14,8 +15,6 @@ import {
   FileText,
   AlertCircle,
   Barcode,
-  Printer,
-  History,
   Pencil,
   Trash2,
   Check,
@@ -28,30 +27,6 @@ import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
 import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
 import { HandoverQcModal } from './handover-qc-modal';
-
-interface ManifestOrderItem {
-  id: string;
-  rmaNumber: string;
-  trackingNumber: string;
-  tradeType: string;
-  koliCount: number;
-}
-
-interface ManifestRecord {
-  id: string;
-  manifestNumber: string;
-  logisticsPartner: string;
-  driverName: string;
-  vehiclePlate?: string | null;
-  totalKoli: number;
-  totalPackages: number;
-  notes?: string | null;
-  createdAt: string | Date;
-  receivedBy: {
-    name: string;
-  };
-  returnOrders: ManifestOrderItem[];
-}
 
 interface ReceivedOrderRecord {
   id: string;
@@ -104,7 +79,7 @@ export function InboundClientView({
   const [scanAwb, setScanAwb] = useState('');
   const [scanRma, setScanRma] = useState('');
   const [scanKoli, setScanKoli] = useState<number>(1);
-  const [lookupFeedback, setLookupFeedback] = useState<any | null>(null);
+  const [lookupFeedback, setLookupFeedback] = useState<LookupFeedback | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lastScannedNotice, setLastScannedNotice] = useState<string | null>(null);
 
@@ -138,8 +113,7 @@ export function InboundClientView({
   } | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [generatedManifest, setGeneratedManifest] = useState<any | null>(null);
-  const [loadingManifestId, setLoadingManifestId] = useState<string | null>(null);
+  const [generatedManifest, setGeneratedManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
   const hasHydratedSessionRef = useRef(false);
 
   // Pulihkan draft sesi meja serah terima dari localStorage saat halaman dimuat
@@ -149,6 +123,7 @@ export function InboundClientView({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (typeof parsed.logisticsPartner === 'string' && parsed.logisticsPartner) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- draft localStorage hanya ada di browser, dipulihkan setelah mount
           setLogisticsPartner(parsed.logisticsPartner);
         }
         if (typeof parsed.driverName === 'string' && parsed.driverName) {
@@ -261,38 +236,16 @@ export function InboundClientView({
     setEditingIndex(null);
   };
 
-  const handleOpenManifest = async (manifestId: string) => {
-    setLoadingManifestId(manifestId);
-    try {
-      const res = await fetch(`/api/inbound/handover?id=${encodeURIComponent(manifestId)}`);
-      const json = await res.json();
-      if (res.ok && json.data) {
-        setGeneratedManifest(json.data);
-      } else {
-        alert(json.error || 'Gagal memuat bukti manifest.');
-      }
-    } catch (err) {
-      console.error(err);
-      alert('Gagal memuat bukti manifest.');
-    } finally {
-      setLoadingManifestId(null);
-    }
-  };
-
-  // ─── Filter History Bukti Manifest ───
-  const [search, setSearch] = useState('');
-  const [selectedLogistics, setSelectedLogistics] = useState('ALL');
-
   // ─── State Tab Paket Diterima (Modal Handover ke QC) ───
   const [isHandoverQcModalOpen, setIsHandoverQcModalOpen] = useState(false);
   const [receivedSearch, setReceivedSearch] = useState('');
   const [handoverQcNotice, setHandoverQcNotice] = useState<string | null>(null);
-  const [generatedQcManifest, setGeneratedQcManifest] = useState<any | null>(null);
+  const [generatedQcManifest, setGeneratedQcManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
 
   const handleHandoverQcSuccess = (
     handedOverIds: string[],
     message: string,
-    manifest?: any
+    manifest?: { id: string; manifestNumber: string; createdAt: string }
   ) => {
     const handoverTimestamp = manifest?.createdAt || new Date().toISOString();
     setReceivedOrders((prev) =>
@@ -562,7 +515,7 @@ export function InboundClientView({
       setGeneratedManifest(json.data);
       const sourceShipments =
         json.data.returnShipments && Array.isArray(json.data.returnShipments)
-          ? json.data.returnShipments.map((rs: any) => ({
+          ? json.data.returnShipments.map((rs: InboundManifestResult['returnShipments'][number]) => ({
               id: rs.id,
               orderId: rs.returnOrderId,
               shipmentId: rs.id,
@@ -585,7 +538,7 @@ export function InboundClientView({
                 driverName: json.data.driverName,
               },
             }))
-          : (json.data.returnOrders || []).map((ro: any) => ({
+          : (json.data.returnOrders || []).map((ro: InboundManifestResult['returnOrders'][number]) => ({
               id: ro.id,
               orderId: ro.id,
               shipmentId: null,
@@ -910,7 +863,7 @@ export function InboundClientView({
               {lookupFeedback?.notFound && (
                 <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-1.5">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Kode <strong>"{lookupFeedback.query}"</strong> tidak ditemukan di database master, namun tetap bisa dicatat sebagai titipan kurir.</span>
+                  <span>Kode <strong>&quot;{lookupFeedback.query}&quot;</strong> tidak ditemukan di database master, namun tetap bisa dicatat sebagai titipan kurir.</span>
                 </div>
               )}
             </form>
@@ -1231,7 +1184,7 @@ export function InboundClientView({
                             : '—'}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
-                          <StatusBadge status={order.status as any} />
+                          <StatusBadge status={order.status as RmaStatus} />
                         </td>
                       </tr>
                     ))

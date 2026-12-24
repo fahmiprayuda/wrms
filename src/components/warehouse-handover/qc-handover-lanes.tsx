@@ -1,5 +1,7 @@
 'use client';
 
+import type { InventoryBin } from '@prisma/client';
+import type { ReadyScOrder, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { canReturnFromQc } from '@/lib/rl-instruction';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
@@ -21,13 +23,13 @@ interface StaffOption {
 
 interface QcHandoverLanesProps {
     // Jalur QC -> Stock Control
-    initialReadyOrders: any[];
-    initialManifests: any[];
+    initialReadyOrders: ReadyScOrder[];
+    initialManifests: WarehouseManifestView[];
     staff: StaffOption[];
-    bins?: any[];
-    initialDiscrepancies?: any[];
+    bins?: InventoryBin[];
+    initialDiscrepancies?: ScDiscrepancyOrder[];
     // Jalur QC -> Packer
-    packerPendingItems: any[];
+    packerPendingItems: React.ComponentProps<typeof QcPackerHandoverView>['pendingItems'];
     packerStaff: StaffOption[];
     packerWaitingManifests: QcPackerManifest[];
     packerHistoryManifests: QcPackerManifest[];

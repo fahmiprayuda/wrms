@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
@@ -11,10 +12,10 @@ export async function GET() {
     try {
         const data = await WarehouseHandoverService.getScDiscrepancies();
         return NextResponse.json({ data });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error in /api/warehouse-handover/discrepancies GET:', error);
         return NextResponse.json(
-            { error: error?.message || 'Gagal mengambil daftar discrepancy.' },
+            { error: errorMessage(error, 'Gagal mengambil daftar discrepancy.') },
             { status: 500 }
         );
     }

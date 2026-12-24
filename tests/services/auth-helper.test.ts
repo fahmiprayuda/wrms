@@ -1,3 +1,4 @@
+import type { Session } from 'next-auth';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const findUniqueMock = vi.fn();
@@ -27,7 +28,7 @@ describe('resolveAuthenticatedUserId', () => {
     const id = await resolveAuthenticatedUserId({
       user: { id: 'user-valid', email: 'admin@wrms.id', name: 'Admin', role: 'SUPER_ADMIN' },
       expires: '2026-12-31',
-    } as any);
+    } as unknown as Session);
 
     expect(id).toBe('user-valid');
     expect(findUniqueMock).toHaveBeenCalledTimes(1);
@@ -41,7 +42,7 @@ describe('resolveAuthenticatedUserId', () => {
     const id = await resolveAuthenticatedUserId({
       user: { id: 'user-stale-id', email: 'admin@wrms.id', name: 'Admin', role: 'SUPER_ADMIN' },
       expires: '2026-12-31',
-    } as any);
+    } as unknown as Session);
 
     expect(id).toBe('user-fresh-cuid');
     expect(findUniqueMock).toHaveBeenCalledTimes(2);
@@ -53,7 +54,7 @@ describe('resolveAuthenticatedUserId', () => {
     const id = await resolveAuthenticatedUserId({
       user: { id: 'ghost', email: 'ghost@wrms.id', name: 'Ghost', role: 'OPERATOR' },
       expires: '2026-12-31',
-    } as any);
+    } as unknown as Session);
 
     expect(id).toBeNull();
   });

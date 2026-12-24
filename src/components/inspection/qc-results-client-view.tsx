@@ -1,5 +1,6 @@
 'use client';
 
+import type { QcResultRecord } from '@/types/views';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
@@ -22,7 +23,7 @@ interface QcOption {
 }
 
 interface QcResultsClientViewProps {
-  initialRecords: any[];
+  initialRecords: QcResultRecord[];
   categories: QcOption[];
   actions: QcOption[];
 }
@@ -38,7 +39,7 @@ function formatDateTime(val?: string | Date | null) {
   });
 }
 
-function getShipmentLabel(shipment?: any) {
+function getShipmentLabel(shipment?: QcResultRecord['shipment']) {
   if (!shipment) return 'Main';
   if (shipment.shipmentType === 'RETURN_FROM_SC') {
     return `Return from SC #${shipment.shipmentSeq}`;
@@ -52,7 +53,7 @@ function getShipmentLabel(shipment?: any) {
   return 'Main';
 }
 
-export function printQcResultSlip(record: any) {
+export function printQcResultSlip(record: QcResultRecord) {
   const order = record.returnItem?.returnOrder;
   const item = record.returnItem;
   if (!order || !item) return;
@@ -176,7 +177,7 @@ export function QcResultsClientView({
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [actionFilter, setActionFilter] = useState('ALL');
-  const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<QcResultRecord | null>(null);
 
   const filteredRecords = initialRecords.filter((rec) => {
     if (categoryFilter !== 'ALL' && rec.qcCategoryCode !== categoryFilter) {
@@ -524,6 +525,7 @@ export function QcResultsClientView({
                           rel="noopener noreferrer"
                           className="block rounded border border-slate-200 overflow-hidden hover:border-[#0A66C2]"
                         >
+                          {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
                           <img
                             src={url}
                             alt={`Foto QC ${i + 1}`}

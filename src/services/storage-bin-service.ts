@@ -1,3 +1,4 @@
+import type { BinType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { generateStorageBinCode } from '@/constants/rma';
@@ -18,7 +19,7 @@ export class StorageBinService {
      */
     static async getAllBins(binType?: string) {
         return await prisma.inventoryBin.findMany({
-            where: binType ? { binType: binType as any } : undefined,
+            where: binType ? { binType: binType as BinType } : undefined,
             orderBy: [{ binType: 'asc' }, { zone: 'asc' }, { rack: 'asc' }, { level: 'asc' }],
         });
     }
@@ -32,7 +33,7 @@ export class StorageBinService {
 
         const existingByCoordinate = await prisma.inventoryBin.findFirst({
             where: {
-                binType: validated.binType as any,
+                binType: validated.binType as BinType,
                 zone: validated.zone,
                 rack: validated.rack,
                 level: validated.level,
@@ -48,7 +49,7 @@ export class StorageBinService {
             data: {
                 code,
                 label: validated.label,
-                binType: validated.binType as any,
+                binType: validated.binType as BinType,
                 capacity: validated.capacity,
                 zone: validated.zone,
                 rack: validated.rack,

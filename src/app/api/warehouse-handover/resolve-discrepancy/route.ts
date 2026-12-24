@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
@@ -21,10 +22,10 @@ export async function POST(req: NextRequest) {
             message: `Discrepancy RMA berhasil diselesaikan dan barang sudah di-putaway.`,
             data: result,
         });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error in /api/warehouse-handover/resolve-discrepancy POST:', error);
         return NextResponse.json(
-            { error: error?.message || 'Gagal menyelesaikan discrepancy.' },
+            { error: errorMessage(error, 'Gagal menyelesaikan discrepancy.') },
             { status: 400 }
         );
     }

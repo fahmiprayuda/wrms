@@ -1,5 +1,7 @@
 'use client';
 
+import type { InventoryBin } from '@prisma/client';
+import type { ReadyScOrder, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
@@ -51,17 +53,17 @@ interface SessionHandoverItem extends ReadyQueueEntry {
 }
 
 interface QcScHandoverViewProps {
-  initialReadyOrders: any[];
-  initialManifests: any[];
+  initialReadyOrders: ReadyScOrder[];
+  initialManifests: WarehouseManifestView[];
   staff: StaffOption[];
-  bins?: any[];
-  initialDiscrepancies?: any[];
+  bins?: InventoryBin[];
+  initialDiscrepancies?: ScDiscrepancyOrder[];
 }
 
-function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
+function flattenReadyOrders(orders: ReadyScOrder[]): ReadyQueueEntry[] {
   return orders.flatMap((order) => {
     const firstItem = order.returnItems?.[0];
-    const shipments: any[] = order.shipments || [];
+    const shipments = order.shipments || [];
 
     const hasUnhandedShipments =
       shipments.length > 0
@@ -80,7 +82,7 @@ function flattenReadyOrders(orders: any[]): ReadyQueueEntry[] {
       shipments
         .flatMap((s) => s.inspectionRecords || [])
         .sort(
-          (a: any, b: any) =>
+          (a, b) =>
             new Date(b.inspectedAt).getTime() - new Date(a.inspectedAt).getTime()
         )[0];
 
@@ -157,6 +159,7 @@ export function QcScHandoverView({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed.selectedScId && staff.some((u) => u.id === parsed.selectedScId)) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- draft localStorage hanya ada di browser, dipulihkan setelah mount
           setSelectedScId(parsed.selectedScId);
         }
         if (typeof parsed.manifestNotes === 'string') {
@@ -849,7 +852,7 @@ export function QcScHandoverView({
             manifests.map((mnf) => {
               const items =
                 mnf.returnShipments?.length > 0
-                  ? mnf.returnShipments.map((sh: any) => ({
+                  ? mnf.returnShipments.map((sh) => ({
                     key: sh.id,
                     rmaNumber: sh.returnOrder?.rmaNumber,
                     productName: sh.returnOrder?.returnItems?.[0]?.productName || '—',
@@ -858,7 +861,7 @@ export function QcScHandoverView({
                     qcLabel: sh.inspectionRecords?.[0]?.qcCategoryLabel || '—',
                     receivedAt: sh.warehouseReceivedAt,
                   }))
-                  : (mnf.returnOrders || []).map((ord: any) => ({
+                  : (mnf.returnOrders || []).map((ord) => ({
                     key: ord.id,
                     rmaNumber: ord.rmaNumber,
                     productName: ord.returnItems?.[0]?.productName || '—',
@@ -920,7 +923,7 @@ export function QcScHandoverView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {items.map((it: any) => (
+                        {items.map((it) => (
                           <tr key={it.key}>
                             <td className="py-2 px-4 font-mono font-bold text-[#0A66C2]">
                               <Link

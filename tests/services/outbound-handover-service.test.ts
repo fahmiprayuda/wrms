@@ -28,7 +28,7 @@ describe('Outbound Handover Service Module Unit Tests', () => {
         });
 
         it('notes bersifat opsional, default ke string kosong', () => {
-            const { notes, ...withoutNotes } = validPayload;
+            const withoutNotes = { ...validPayload, notes: undefined };
             const res = createOutboundHandoverSchema.safeParse(withoutNotes);
             expect(res.success).toBe(true);
             if (res.success) {

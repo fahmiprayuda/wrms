@@ -1,11 +1,11 @@
 'use client';
 
+import type { RmaDetailOrder } from '@/types/views';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  CheckCircle2,
   ClipboardCheck,
   Clock,
   Eye,
@@ -25,8 +25,8 @@ import {
 } from '@/components/ui/badge';
 
 interface RmaDetailClientViewProps {
-  order: any;
-  auditLogs?: any[];
+  order: RmaDetailOrder;
+  auditLogs?: unknown[];
 }
 
 function formatDateTime(val?: string | Date | null) {
@@ -52,14 +52,14 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
     shipmentLabel: string;
-    record: any;
-    shipment: any;
+    record: RmaDetailOrder['returnItems'][number]['inspectionRecords'][number] | null;
+    shipment: RmaDetailOrder['shipments'][number] | null;
   } | null>(null);
 
   const firstItem = order.returnItems?.[0] || null;
-  const allInspectionRecords: any[] = firstItem?.inspectionRecords || [];
-  const dispositionActions: any[] = firstItem?.dispositionActions || [];
-  const shipments: any[] = order.shipments || [];
+  const allInspectionRecords = firstItem?.inspectionRecords || [];
+  const dispositionActions = firstItem?.dispositionActions || [];
+  const shipments = order.shipments || [];
 
   const getRecordForShipment = (shipmentId?: string | null) => {
     if (!shipmentId) return allInspectionRecords[0] || null;
@@ -369,7 +369,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
               <dt className="text-slate-500">Return Reason</dt>
               <dd className="col-span-2 text-slate-700">
-                {firstItem?.returnReason || order.notes || '—'}
+                {order.notes || '—'}
               </dd>
             </div>
             <div className="px-4 py-3 space-y-2">
@@ -596,7 +596,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Return Reason</dt>
                   <dd className="col-span-2 text-slate-700">
-                    {firstItem?.returnReason || order.notes || '—'}
+                    {order.notes || '—'}
                   </dd>
                 </div>
               </dl>
@@ -684,6 +684,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
                               rel="noopener noreferrer"
                               className="block rounded border border-slate-200 overflow-hidden hover:border-[#0A66C2]"
                             >
+                              {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
                               <img
                                 src={url}
                                 alt={`Foto QC ${i + 1}`}

@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   try {
     const order = await HandoverService.lookupCode(code);
     return NextResponse.json({ data: order });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error looking up RMA/AWB:', error);
     return NextResponse.json({ error: 'Gagal mencari kode' }, { status: 500 });
   }

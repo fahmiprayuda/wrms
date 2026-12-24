@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { StorageBinService } from '@/services/storage-bin-service';
@@ -13,9 +14,9 @@ export async function GET(req: NextRequest) {
         const binType = searchParams.get('binType') || undefined;
         const data = await StorageBinService.getAllBins(binType);
         return NextResponse.json({ data });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error fetching storage bins:', error);
-        return NextResponse.json({ error: error?.message || 'Gagal mengambil daftar bin.' }, { status: 500 });
+        return NextResponse.json({ error: errorMessage(error, 'Gagal mengambil daftar bin.') }, { status: 500 });
     }
 }
 
@@ -38,9 +39,9 @@ export async function POST(req: NextRequest) {
             { message: `Bin "${bin.code}" berhasil dibuat.`, data: bin },
             { status: 201 }
         );
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error creating storage bin:', error);
-        return NextResponse.json({ error: error?.message || 'Gagal membuat bin storage.' }, { status: 400 });
+        return NextResponse.json({ error: errorMessage(error, 'Gagal membuat bin storage.') }, { status: 400 });
     }
 }
 
@@ -63,9 +64,9 @@ export async function PATCH(req: NextRequest) {
         }
         const bin = await StorageBinService.updateBinCapacity(body.binId, body.capacity);
         return NextResponse.json({ message: `Kapasitas bin "${bin.code}" berhasil diubah.`, data: bin });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error updating storage bin capacity:', error);
-        return NextResponse.json({ error: error?.message || 'Gagal mengubah kapasitas bin.' }, { status: 400 });
+        return NextResponse.json({ error: errorMessage(error, 'Gagal mengubah kapasitas bin.') }, { status: 400 });
     }
 }
 
@@ -89,8 +90,8 @@ export async function DELETE(req: NextRequest) {
         }
         await StorageBinService.deleteBin(binId);
         return NextResponse.json({ message: 'Bin berhasil dihapus.' });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error deleting storage bin:', error);
-        return NextResponse.json({ error: error?.message || 'Gagal menghapus bin.' }, { status: 400 });
+        return NextResponse.json({ error: errorMessage(error, 'Gagal menghapus bin.') }, { status: 400 });
     }
 }

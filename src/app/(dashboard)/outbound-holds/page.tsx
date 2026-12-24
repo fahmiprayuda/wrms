@@ -12,5 +12,5 @@ export const dynamic = 'force-dynamic';
 export default async function OutboundHoldsPage() {
     const holds = await OutboundHandoverService.getOutboundHolds();
 
-    return <OutboundHoldsClientView initialHolds={holds as any} />;
+    return <OutboundHoldsClientView initialHolds={holds} />;
 }

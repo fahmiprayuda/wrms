@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
@@ -19,10 +20,10 @@ export async function GET() {
     return NextResponse.json({
       data: { readyOrders, manifests, staff },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/warehouse-handover GET:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal mengambil data serah terima QC ke Stock Control.' },
+      { error: errorMessage(error, 'Gagal mengambil data serah terima QC ke Stock Control.') },
       { status: 500 }
     );
   }
@@ -49,10 +50,10 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/warehouse-handover POST:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal membuat manifest serah terima QC ke Stock Control.' },
+      { error: errorMessage(error, 'Gagal membuat manifest serah terima QC ke Stock Control.') },
       { status: 400 }
     );
   }

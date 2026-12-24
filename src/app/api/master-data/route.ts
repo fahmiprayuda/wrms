@@ -1,3 +1,4 @@
+import type { Prisma, TradeType } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const where: any = {
+    const where: Prisma.MasterRmaOrderWhereInput = {
       createdAt: {
         gte: start,
         lte: end,
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
     };
 
     if (tradeType && tradeType !== 'ALL') {
-      where.tradeType = tradeType;
+      where.tradeType = tradeType as TradeType;
     }
 
     if (search) {

@@ -26,12 +26,12 @@ export default async function PackerPage() {
 
     return (
         <PackerClientView
-            initialIncomingManifests={incomingManifests as any}
+            initialIncomingManifests={incomingManifests}
             currentUserId={currentUserId}
             canConfirmAny={canConfirmAny}
-            initialReadyToPack={readyToPack as any}
-            initialPacked={packed as any}
-            outboundStaff={outboundStaff as any}
+            initialReadyToPack={readyToPack}
+            initialPacked={packed}
+            outboundStaff={outboundStaff}
         />
     );
 }

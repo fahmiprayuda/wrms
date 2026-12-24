@@ -58,9 +58,9 @@ export default async function DispositionPage() {
 
   return (
     <DispositionClientView
-      initialOrders={orders as any}
-      bins={bins as any}
-      incomingManifests={incomingManifests as any}
+      initialOrders={orders}
+      bins={bins}
+      incomingManifests={incomingManifests}
     />
   );
 }

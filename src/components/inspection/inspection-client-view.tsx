@@ -14,8 +14,6 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
-  StatusBadge,
-  GradeBadge,
 } from '@/components/ui/badge';
 import {
   getRecordForShipment,

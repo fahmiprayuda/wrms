@@ -1,5 +1,6 @@
 'use client';
 
+import type { WarehouseManifestView } from '@/types/views';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import {
@@ -92,7 +93,7 @@ interface DispositionOrder {
 interface DispositionClientViewProps {
   initialOrders: DispositionOrder[];
   bins: BinOption[];
-  incomingManifests?: any[];
+  incomingManifests?: WarehouseManifestView[];
 }
 
 const ACTION_OPTIONS: Array<{ value: DispositionType; label: string; binType: string }> = [
@@ -645,7 +646,7 @@ export function DispositionClientView({
               ].map((t) => (
                 <button
                   key={t.key}
-                  onClick={() => setStatusFilter(t.key as any)}
+                  onClick={() => setStatusFilter(t.key as typeof statusFilter)}
                   className={clsx(
                     'px-2.5 py-1 rounded font-medium transition-colors',
                     statusFilter === t.key
@@ -660,7 +661,7 @@ export function DispositionClientView({
 
             <select
               value={tradeTypeFilter}
-              onChange={(e) => setTradeTypeFilter(e.target.value as any)}
+              onChange={(e) => setTradeTypeFilter(e.target.value as typeof tradeTypeFilter)}
               className="text-xs px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700"
             >
               <option value="ALL">Semua Tipe Bisnis</option>

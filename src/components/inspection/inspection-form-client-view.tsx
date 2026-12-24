@@ -42,7 +42,7 @@ export function InspectionFormClientView({
     shipmentId: string | null,
     grade: InspectionGrade,
     physicalCondition: string,
-    savedRecord: any
+    savedRecord: NonNullable<ReturnOrderWithItems['returnItems'][number]['inspectionRecords']>[number]
   ) => {
     setOrder((prev) => ({
       ...prev,
