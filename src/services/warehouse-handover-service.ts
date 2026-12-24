@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
 import { createDispositionSchema } from '@/lib/validators/schemas';
+import { totalUnits } from '@/lib/units';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
 import { WEIGHT_DISCREPANCY_ABSOLUTE_KG, WEIGHT_DISCREPANCY_PERCENT } from '@/constants/rma';
 
@@ -19,7 +20,7 @@ async function getScRouteItems(
 ) {
   return await tx.returnItem.findMany({
     where: { returnOrderId: orderId, packingStatus: 'NOT_APPLICABLE' },
-    select: { id: true },
+    select: { id: true, quantity: true },
   });
 }
 
@@ -445,7 +446,7 @@ export class WarehouseHandoverService {
 
         // Hanya barang jalur-SC (bukan ship-out) yang dihitung & divalidasi di SC.
         const scItems = await getScRouteItems(tx, entry.orderId);
-        const expectedQty = scItems.length;
+        const expectedQty = totalUnits(scItems);
         const weightDelta = Math.abs(entry.actualWeightKg - declaredWeightKg);
         const tolerance = Math.max(
           WEIGHT_DISCREPANCY_ABSOLUTE_KG,
@@ -566,7 +567,7 @@ export class WarehouseHandoverService {
       }
 
       const scItems = await getScRouteItems(tx, validated.orderId);
-      const expectedQty = scItems.length;
+      const expectedQty = totalUnits(scItems);
       const weightDelta = Math.abs(validated.actualWeightKg - declaredWeightKg);
       const tolerance = Math.max(
         WEIGHT_DISCREPANCY_ABSOLUTE_KG,

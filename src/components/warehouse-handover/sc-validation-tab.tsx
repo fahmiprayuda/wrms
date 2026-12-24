@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReturnItem } from '@prisma/client';
+import { totalUnits } from '@/lib/units';
 import type { ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, AlertCircle, Loader2, Scale } from 'lucide-react';
@@ -78,7 +79,7 @@ function buildEntriesFromManifests(manifests: WarehouseManifestView[]) {
                 shipmentId: sh.id,
                 rmaNumber: sh.returnOrder?.rmaNumber || '—',
                 declaredWeightKg: sh.weightKg || 0,
-                expectedQty: items.length,
+                expectedQty: totalUnits(items),
                 items,
             });
         }
@@ -93,7 +94,7 @@ function buildEntriesFromManifests(manifests: WarehouseManifestView[]) {
                 shipmentId: null,
                 rmaNumber: ord.rmaNumber,
                 declaredWeightKg: ord.weightKg || 0,
-                expectedQty: items.length,
+                expectedQty: totalUnits(items),
                 items,
             });
         }
@@ -128,7 +129,7 @@ function ItemDispositionRow({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 py-2 border-t border-slate-100 first:border-t-0">
             <div className="text-xs">
                 <div className="font-medium text-slate-800">{item.productName}</div>
-                <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
+                <div className="text-[10px] text-slate-500 font-mono">{item.sku} · {item.quantity} unit</div>
                 {recommendation && (
                     <div className="text-[10px] text-blue-600 mt-0.5">
                         Rekomendasi Strategy: {recommendation.actionType} → {recommendation.targetBinType}
@@ -217,7 +218,7 @@ function EntryCard({
                 <div>
                     <span className="text-xs font-bold text-slate-800">{entry.rmaNumber}</span>
                     <span className="text-[10px] text-slate-500 ml-2">
-                        Deklarasi QC: {entry.declaredWeightKg} kg · Expected qty: {entry.expectedQty}
+                        Deklarasi QC: {entry.declaredWeightKg} kg · Expected qty: {entry.expectedQty} unit
                     </span>
                 </div>
                 {preview && (
@@ -441,7 +442,7 @@ export function DiscrepancyTab({
             ) : (
                 discrepancies.map((order) => {
                     const scItems = scRouteItems(order.returnItems);
-                    const expectedQty = scItems.length;
+                    const expectedQty = totalUnits(scItems);
                     const entry = {
                         orderId: order.id,
                         shipmentId: order.shipments?.[0]?.id || null,
