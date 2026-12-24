@@ -53,9 +53,9 @@ export default async function InspectionRmaPage({
 
   return (
     <InspectionFormClientView
-      initialOrder={order as any}
-      qcCategories={qcCategories as any}
-      qcActions={qcActions as any}
+      initialOrder={order}
+      qcCategories={qcCategories}
+      qcActions={qcActions}
       focusedShipmentId={shipmentId || null}
       forceNewForm={newForm === '1'}
     />

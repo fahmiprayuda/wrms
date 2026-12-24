@@ -1,5 +1,7 @@
 'use client';
 
+import type { InspectionSubmissionResult } from '@/services/inspection-service';
+import { errorMessage } from '@/lib/error-message';
 import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -171,7 +173,7 @@ interface ShipmentQcFormCardProps {
     shipmentId: string | null,
     grade: InspectionGrade,
     physicalCondition: string,
-    savedRecord: any
+    savedRecord: NonNullable<ReturnOrderWithItems['returnItems'][number]['inspectionRecords']>[number]
   ) => void;
 }
 
@@ -205,11 +207,11 @@ export function ShipmentQcFormCard({
   const [selectedActionCode, setSelectedActionCode] = useState<string>(
     existingRec?.qcActionCode || qcActions[0]?.code || 'RETURN_TO_WH'
   );
-  const [qcNotes, setQcNotes] = useState<string>(existingRec?.notes ?? '');
+  const [qcNotes] = useState<string>(existingRec?.notes ?? '');
   const [photoUrls, setPhotoUrls] = useState<string[]>(existingRec?.photoUrls ?? []);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitSuccess, setSubmitSuccess] = useState<any | null>(null);
+  const [submitSuccess, setSubmitSuccess] = useState<InspectionSubmissionResult | null>(null);
   const [formError, setFormError] = useState('');
 
   const handlePhotoUpload = async (files: FileList | null) => {
@@ -234,8 +236,8 @@ export function ShipmentQcFormCard({
         uploaded.push(json.url);
       }
       setPhotoUrls((prev) => [...prev, ...uploaded]);
-    } catch (err: any) {
-      setFormError(err.message || 'Gagal mengunggah foto.');
+    } catch (err) {
+      setFormError(errorMessage(err, 'Gagal mengunggah foto.'));
     } finally {
       setIsUploadingPhoto(false);
     }
@@ -499,8 +501,8 @@ export function ShipmentQcFormCard({
 
       router.push('/inspection');
       router.refresh();
-    } catch (err: any) {
-      setFormError(err.message || 'Terjadi kesalahan sistem.');
+    } catch (err) {
+      setFormError(errorMessage(err, 'Terjadi kesalahan sistem.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -789,6 +791,7 @@ export function ShipmentQcFormCard({
                 key={`${url}-${idx}`}
                 className="relative group rounded-md overflow-hidden border border-slate-200 bg-slate-100 aspect-square"
               >
+                {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
                 <img src={url} alt={`Foto QC ${idx + 1}`} className="w-full h-full object-cover" />
                 <button
                   type="button"

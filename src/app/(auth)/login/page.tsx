@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { Warehouse, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -15,7 +14,6 @@ const DEMO_PRESETS = [
 ];
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('operator@wrms.id');
   const [password, setPassword] = useState('Password123!');
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +32,8 @@ export default function LoginPage() {
       });
 
       if (!res?.error) {
+        // Muat ulang penuh disengaja supaya seluruh halaman memakai sesi baru.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = '/dashboard';
       } else {
         setError('Email atau password salah. Silakan coba lagi.');

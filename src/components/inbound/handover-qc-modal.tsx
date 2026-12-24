@@ -38,7 +38,7 @@ interface HandoverQcModalProps {
   isOpen: boolean;
   onClose: () => void;
   receivedOrders: QcHandoverCandidate[];
-  onHandoverSuccess: (handedOverIds: string[], message: string, manifest?: any) => void;
+  onHandoverSuccess: (handedOverIds: string[], message: string, manifest?: { id: string; manifestNumber: string; createdAt: string }) => void;
 }
 
 export function HandoverQcModal({
@@ -56,6 +56,7 @@ export function HandoverQcModal({
 
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset form saat modal dibuka
       setScanError(null);
       setScanSuccess(null);
       setTimeout(() => scannerRef.current?.focus(), 50);

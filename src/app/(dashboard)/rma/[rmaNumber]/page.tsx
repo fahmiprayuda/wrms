@@ -134,5 +134,5 @@ export default async function RmaDetailPage({
     },
   });
 
-  return <RmaDetailClientView order={order as any} auditLogs={auditLogs as any} />;
+  return <RmaDetailClientView order={order} auditLogs={auditLogs} />;
 }

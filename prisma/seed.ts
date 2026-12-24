@@ -1,4 +1,4 @@
-import { PrismaClient, UserRole, ItemOwnership, RmaStatus, InspectionGrade, DispositionType, BinType, TradeType } from '@prisma/client';
+import { PrismaClient, UserRole, ItemOwnership, RmaStatus, BinType, TradeType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { seedMasterData } from './seed-master-data';
 import { seedQcOptions } from './seed-qc-options';
@@ -30,7 +30,7 @@ async function main() {
   const hashedPassword = await bcrypt.hash('Password123!', 10);
 
   // 3. Seed Users
-  const superAdmin = await prisma.user.create({
+  await prisma.user.create({
     data: {
       email: 'admin@wrms.id',
       name: 'Super Admin WRMS',
@@ -39,7 +39,7 @@ async function main() {
     },
   });
 
-  const lead = await prisma.user.create({
+  await prisma.user.create({
     data: {
       email: 'lead@wrms.id',
       name: 'Hendra Lead Warehouse',
@@ -48,7 +48,7 @@ async function main() {
     },
   });
 
-  const inspector = await prisma.user.create({
+  await prisma.user.create({
     data: {
       email: 'qc@wrms.id',
       name: 'Dewi QC Specialist',

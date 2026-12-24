@@ -1,5 +1,6 @@
 'use client';
 
+import type { OutboundHoldItem } from '@/types/views';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { AlertTriangle, Loader2, CheckCircle2, RotateCw } from 'lucide-react';
@@ -14,7 +15,7 @@ function agingLabel(holdAt: string | Date | null) {
     return `${Math.floor(hours / 24)} hari`;
 }
 
-export function OutboundHoldsClientView({ initialHolds }: { initialHolds: any[] }) {
+export function OutboundHoldsClientView({ initialHolds }: { initialHolds: OutboundHoldItem[] }) {
     const [holds, setHolds] = useState(initialHolds);
     const [resolvingId, setResolvingId] = useState<string | null>(null);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);

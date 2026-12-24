@@ -43,5 +43,5 @@ export default async function QcSettingsPage() {
     orderBy: [{ optionType: 'asc' }, { sortOrder: 'asc' }, { label: 'asc' }],
   });
 
-  return <QcSettingsClientView initialOptions={options as any} />;
+  return <QcSettingsClientView initialOptions={options} />;
 }

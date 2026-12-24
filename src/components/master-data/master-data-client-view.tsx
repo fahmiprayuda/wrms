@@ -237,7 +237,7 @@ export function MasterDataClientView() {
               </label>
               <select
                 value={tradeTypeFilter}
-                onChange={(e) => setTradeTypeFilter(e.target.value as any)}
+                onChange={(e) => setTradeTypeFilter(e.target.value as typeof tradeTypeFilter)}
                 className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-md text-xs text-slate-700 focus:outline-none focus:border-[#0A66C2]"
               >
                 <option value="ALL">Semua (TD/TC/CC)</option>

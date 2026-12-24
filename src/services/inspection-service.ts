@@ -1,3 +1,4 @@
+import type { Prisma, TradeType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus, InspectionGrade, type ItemOwnership } from '@/types/domain';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
@@ -308,7 +309,7 @@ export class InspectionService {
     tradeType?: string;
     status?: string;
   }) {
-    const where: any = {
+    const where: Prisma.ReturnOrderWhereInput = {
       status: {
         in: [
           RmaStatus.UNBOXED,
@@ -320,7 +321,7 @@ export class InspectionService {
       },
     };
 
-    const andConditions: any[] = [
+    const andConditions: Prisma.ReturnOrderWhereInput[] = [
       {
         OR: [
           { shipments: { some: { qcReceivedAt: { not: null } } } },
@@ -344,11 +345,11 @@ export class InspectionService {
     where.AND = andConditions;
 
     if (params?.tradeType && params.tradeType !== 'ALL') {
-      where.tradeType = params.tradeType;
+      where.tradeType = params.tradeType as TradeType;
     }
 
     if (params?.status && params.status !== 'ALL') {
-      where.status = params.status;
+      where.status = params.status as RmaStatus;
     }
 
     const orders = await prisma.returnOrder.findMany({

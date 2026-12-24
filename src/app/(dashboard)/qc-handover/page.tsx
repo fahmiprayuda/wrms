@@ -44,17 +44,17 @@ export default async function QcHandoverPage() {
 
   return (
     <QcHandoverLanes
-      initialReadyOrders={readyOrders as any}
-      initialManifests={manifests as any}
-      staff={staff as any}
-      bins={bins as any}
-      initialDiscrepancies={discrepancies as any}
-      packerPendingItems={packerPending as any}
-      packerStaff={packerStaff as any}
-      packerWaitingManifests={packerManifests.waiting as any}
-      packerHistoryManifests={packerManifests.history as any}
-      investigationsActive={investigations.active as any}
-      investigationsClosed={investigations.closed as any}
+      initialReadyOrders={readyOrders}
+      initialManifests={manifests}
+      staff={staff}
+      bins={bins}
+      initialDiscrepancies={discrepancies}
+      packerPendingItems={packerPending}
+      packerStaff={packerStaff}
+      packerWaitingManifests={packerManifests.waiting}
+      packerHistoryManifests={packerManifests.history}
+      investigationsActive={investigations.active}
+      investigationsClosed={investigations.closed}
       currentRole={session?.user?.role ?? null}
       reQcTickets={reQcTickets}
     />

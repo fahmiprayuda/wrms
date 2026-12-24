@@ -1,16 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ScrollText, Search, User, Clock, ChevronDown, ChevronRight } from 'lucide-react';
-import { clsx } from 'clsx';
+import { Search, User, Clock, ChevronDown, ChevronRight } from 'lucide-react';
 
 interface AuditLogEntry {
   id: string;
   entityType: string;
   entityId: string;
   action: string;
-  previousState: Record<string, unknown> | null;
-  newState: Record<string, unknown> | null;
+  previousState: unknown;
+  newState: unknown;
   performedAt: string | Date;
   performedBy: {
     name: string;

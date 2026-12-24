@@ -1,5 +1,6 @@
 'use client';
 
+import type { DispositionType } from '@/types/domain';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -623,7 +624,7 @@ function IncomingItemTable({
                                 <td className="py-2 px-3">{item.quantity}</td>
                                 <td className="py-2 px-3">
                                     {item.dispositionActions?.[0] ? (
-                                        <DispositionBadge action={item.dispositionActions[0].actionType as any} />
+                                        <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />
                                     ) : (
                                         <span className="text-slate-400">—</span>
                                     )}
@@ -693,7 +694,7 @@ function ItemTable({
                             <td className="py-2 px-3">{item.quantity}</td>
                             <td className="py-2 px-3">
                                 {item.dispositionActions?.[0] ? (
-                                    <DispositionBadge action={item.dispositionActions[0].actionType as any} />
+                                    <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />
                                 ) : (
                                     <span className="text-slate-400">—</span>
                                 )}

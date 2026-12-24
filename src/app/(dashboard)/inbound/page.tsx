@@ -83,5 +83,5 @@ export default async function InboundPage() {
     })),
   ];
 
-  return <InboundClientView initialReceivedOrders={receivedEntries as any} />;
+  return <InboundClientView initialReceivedOrders={receivedEntries} />;
 }

@@ -1,7 +1,8 @@
 'use client';
 
+import { errorMessage } from '@/lib/error-message';
 import React, { useState } from 'react';
-import { X, ScanBarcode, ArrowRight, Sparkles, Building2, Package, Truck, User, MapPin } from 'lucide-react';
+import { X, ScanBarcode, ArrowRight, Sparkles, Package, Truck, } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { detectCourierFromAwb } from '@/services/inbound-service';
@@ -31,7 +32,7 @@ export function InboundRegistrationModal({
   const [courierName, setCourierName] = useState('');
   const [senderName, setSenderName] = useState('');
   const [senderContact, setSenderContact] = useState('');
-  const [notes, setNotes] = useState('');
+  const [notes] = useState('');
 
   // Item states
   const [sku, setSku] = useState('');
@@ -137,9 +138,9 @@ export function InboundRegistrationModal({
 
       onSuccess();
       onClose();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setError(err?.message || 'Terjadi kesalahan sistem.');
+      setError(errorMessage(err, 'Terjadi kesalahan sistem.'));
     } finally {
       setIsLoading(false);
     }

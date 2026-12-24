@@ -1,5 +1,7 @@
 'use client';
 
+import type { ReturnItem } from '@prisma/client';
+import type { ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, AlertCircle, Loader2, Scale } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -21,6 +23,25 @@ interface Bin {
     binType: string;
 }
 
+type ScItem = ReturnItem;
+
+interface ItemDecision {
+    actionType: string;
+    destinationBinId: string;
+    merchantDispatchTrackingNumber: string;
+}
+
+interface PutawayPayload {
+    orderId: string;
+    shipmentId: string | null;
+    actualWeightKg: number;
+    actualQty: number;
+    items: Array<Omit<ItemDecision, 'merchantDispatchTrackingNumber'> & {
+        returnItemId: string;
+        merchantDispatchTrackingNumber: string | null;
+    }>;
+}
+
 function computeMatch(declaredWeightKg: number, actualWeightKg: number, expectedQty: number, actualQty: number) {
     const weightDelta = Math.abs(actualWeightKg - declaredWeightKg);
     const tolerance = Math.max(WEIGHT_DISCREPANCY_ABSOLUTE_KG, declaredWeightKg * WEIGHT_DISCREPANCY_PERCENT);
@@ -29,11 +50,11 @@ function computeMatch(declaredWeightKg: number, actualWeightKg: number, expected
 }
 
 /** Barang ship-out (packingStatus != NOT_APPLICABLE) diputuskan di QC & lewat Packer, bukan SC. */
-function scRouteItems(items: any[] | undefined | null) {
+function scRouteItems<T extends { packingStatus?: string | null }>(items: T[] | undefined | null) {
     return (items || []).filter((i) => !i.packingStatus || i.packingStatus === 'NOT_APPLICABLE');
 }
 
-function buildEntriesFromManifests(manifests: any[]) {
+function buildEntriesFromManifests(manifests: WarehouseManifestView[]) {
     const entries: Array<{
         key: string;
         orderId: string;
@@ -41,7 +62,7 @@ function buildEntriesFromManifests(manifests: any[]) {
         rmaNumber: string;
         declaredWeightKg: number;
         expectedQty: number;
-        items: any[];
+        items: ScItem[];
     }> = [];
 
     for (const mnf of manifests || []) {
@@ -87,7 +108,7 @@ function ItemDispositionRow({
     value,
     onChange,
 }: {
-    item: any;
+    item: ScItem;
     bins: Bin[];
     value: { actionType: string; destinationBinId: string; merchantDispatchTrackingNumber: string };
     onChange: (v: { actionType: string; destinationBinId: string; merchantDispatchTrackingNumber: string }) => void;
@@ -150,13 +171,13 @@ function EntryCard({
 }: {
     entry: ReturnType<typeof buildEntriesFromManifests>[number];
     bins: Bin[];
-    onSubmit: (payload: any) => void;
+    onSubmit: (payload: PutawayPayload) => void;
     isSubmitting: boolean;
 }) {
     const [actualWeightKg, setActualWeightKg] = useState('');
     const [actualQty, setActualQty] = useState(String(entry.expectedQty));
-    const [itemDecisions, setItemDecisions] = useState<Record<string, any>>(() => {
-        const init: Record<string, any> = {};
+    const [itemDecisions, setItemDecisions] = useState<Record<string, ItemDecision>>(() => {
+        const init: Record<string, ItemDecision> = {};
         for (const item of entry.items) {
             init[item.id] = { actionType: '', destinationBinId: '', merchantDispatchTrackingNumber: '' };
         }
@@ -171,7 +192,7 @@ function EntryCard({
             : null;
 
     const allDecisionsFilled = entry.items.every(
-        (item: any) => itemDecisions[item.id]?.actionType && itemDecisions[item.id]?.destinationBinId
+        (item) => itemDecisions[item.id]?.actionType && itemDecisions[item.id]?.destinationBinId
     );
 
     function handleSubmit() {
@@ -181,7 +202,7 @@ function EntryCard({
             shipmentId: entry.shipmentId,
             actualWeightKg: weightNum,
             actualQty: qtyNum,
-            items: entry.items.map((item: any) => ({
+            items: entry.items.map((item) => ({
                 returnItemId: item.id,
                 actionType: itemDecisions[item.id].actionType,
                 destinationBinId: itemDecisions[item.id].destinationBinId,
@@ -240,7 +261,7 @@ function EntryCard({
             {preview?.isMatch && (
                 <div className="space-y-1">
                     <div className="text-[10px] font-semibold text-slate-600 uppercase">Keputusan Disposisi per Barang</div>
-                    {entry.items.map((item: any) => (
+                    {entry.items.map((item) => (
                         <ItemDispositionRow
                             key={item.id}
                             item={item}
@@ -268,9 +289,9 @@ export function ScValidationTab({
     bins,
     onDone,
 }: {
-    manifests: any[];
+    manifests: WarehouseManifestView[];
     bins: Bin[];
-    scStaff?: any[];
+    scStaff?: { id: string; name: string }[];
     onDone: () => void;
 }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -291,7 +312,7 @@ export function ScValidationTab({
         return map;
     }, [manifests]);
 
-    async function handleSubmit(entryKey: string, payload: any) {
+    async function handleSubmit(entryKey: string, payload: PutawayPayload) {
         const manifestId = manifestIdByOrderId[entryKey];
         if (!manifestId) {
             setMessage({ type: 'error', text: 'Manifest untuk entry ini tidak ditemukan.' });
@@ -369,15 +390,15 @@ export function DiscrepancyTab({
     bins,
     onDone,
 }: {
-    discrepancies: any[];
+    discrepancies: ScDiscrepancyOrder[];
     bins: Bin[];
-    scStaff?: any[];
+    scStaff?: { id: string; name: string }[];
     onDone: () => void;
 }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-    async function handleResolve(order: any, payload: any, note: string) {
+    async function handleResolve(order: ScDiscrepancyOrder, payload: PutawayPayload, note: string) {
         setIsSubmitting(true);
         setMessage(null);
         try {
@@ -418,7 +439,7 @@ export function DiscrepancyTab({
                     Tidak ada discrepancy yang perlu diselesaikan. 🎉
                 </div>
             ) : (
-                discrepancies.map((order: any) => {
+                discrepancies.map((order) => {
                     const scItems = scRouteItems(order.returnItems);
                     const expectedQty = scItems.length;
                     const entry = {
@@ -449,16 +470,16 @@ function ResolveForm({
     isSubmitting,
     onSubmit,
 }: {
-    entry: { orderId: string; shipmentId: string | null; expectedQty: number; declaredWeightKg: number; items: any[] };
+    entry: { orderId: string; shipmentId: string | null; expectedQty: number; declaredWeightKg: number; items: ScItem[] };
     bins: Bin[];
     isSubmitting: boolean;
-    onSubmit: (payload: any, note: string) => void;
+    onSubmit: (payload: PutawayPayload, note: string) => void;
 }) {
     const [actualWeightKg, setActualWeightKg] = useState('');
     const [actualQty, setActualQty] = useState(String(entry.expectedQty));
     const [note, setNote] = useState('');
-    const [itemDecisions, setItemDecisions] = useState<Record<string, any>>(() => {
-        const init: Record<string, any> = {};
+    const [itemDecisions, setItemDecisions] = useState<Record<string, ItemDecision>>(() => {
+        const init: Record<string, ItemDecision> = {};
         for (const item of entry.items) {
             init[item.id] = { actionType: '', destinationBinId: '', merchantDispatchTrackingNumber: '' };
         }
@@ -473,7 +494,7 @@ function ResolveForm({
             : null;
 
     const allDecisionsFilled = entry.items.every(
-        (item: any) => itemDecisions[item.id]?.actionType && itemDecisions[item.id]?.destinationBinId
+        (item) => itemDecisions[item.id]?.actionType && itemDecisions[item.id]?.destinationBinId
     );
 
     return (
@@ -503,7 +524,7 @@ function ResolveForm({
             />
 
             {preview?.isMatch &&
-                entry.items.map((item: any) => (
+                entry.items.map((item) => (
                     <ItemDispositionRow
                         key={item.id}
                         item={item}
@@ -524,7 +545,7 @@ function ResolveForm({
                             shipmentId: entry.shipmentId,
                             actualWeightKg: weightNum,
                             actualQty: qtyNum,
-                            items: entry.items.map((item: any) => ({
+                            items: entry.items.map((item) => ({
                                 returnItemId: item.id,
                                 actionType: itemDecisions[item.id].actionType,
                                 destinationBinId: itemDecisions[item.id].destinationBinId,

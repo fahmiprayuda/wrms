@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -125,10 +126,10 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ data: created }, { status: 201 });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error creating QC option:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal menambah opsi QC.' },
+      { error: errorMessage(error, 'Gagal menambah opsi QC.') },
       { status: 400 }
     );
   }
@@ -162,10 +163,10 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({ data: updated });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error updating QC option:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal memperbarui opsi QC.' },
+      { error: errorMessage(error, 'Gagal memperbarui opsi QC.') },
       { status: 400 }
     );
   }

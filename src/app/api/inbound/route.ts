@@ -1,7 +1,9 @@
+import type { Prisma } from '@prisma/client';
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
-import { InboundService, createInboundPayloadSchema } from '@/services/inbound-service';
+import { InboundService } from '@/services/inbound-service';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus } from '@/types/domain';
 
@@ -17,7 +19,7 @@ export async function GET(req: NextRequest) {
     const courier = searchParams.get('courier') || '';
     const status = searchParams.get('status') || '';
 
-    const whereClause: any = {};
+    const whereClause: Prisma.ReturnOrderWhereInput = {};
 
     if (search) {
       whereClause.OR = [
@@ -80,10 +82,10 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error creating inbound order:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal menyimpan data inbound.' },
+      { error: errorMessage(error, 'Gagal menyimpan data inbound.') },
       { status: 400 }
     );
   }
@@ -120,10 +122,10 @@ export async function PATCH(req: NextRequest) {
       message: `Status RMA berhasil diubah ke ${targetStatus}.`,
       data: updated,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error transitioning order status:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal memperbarui status order.' },
+      { error: errorMessage(error, 'Gagal memperbarui status order.') },
       { status: 400 }
     );
   }

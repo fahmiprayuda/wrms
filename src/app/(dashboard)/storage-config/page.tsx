@@ -41,5 +41,5 @@ export default async function StorageConfigPage() {
 
     const bins = await StorageBinService.getAllBins();
 
-    return <StorageConfigClientView initialBins={bins as any} />;
+    return <StorageConfigClientView initialBins={bins} />;
 }

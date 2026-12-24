@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
@@ -31,10 +32,10 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({ data: queue });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/inspection GET:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal mengambil data antrean inspeksi' },
+      { error: errorMessage(error, 'Gagal mengambil data antrean inspeksi') },
       { status: 500 }
     );
   }
@@ -61,10 +62,10 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in /api/inspection POST:', error);
     return NextResponse.json(
-      { error: error?.message || 'Gagal menyimpan hasil inspeksi QC.' },
+      { error: errorMessage(error, 'Gagal menyimpan hasil inspeksi QC.') },
       { status: 400 }
     );
   }

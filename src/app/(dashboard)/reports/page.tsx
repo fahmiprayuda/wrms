@@ -22,5 +22,5 @@ export default async function ReportsPage() {
     },
   });
 
-  return <ReportsClientView logs={logs as any} />;
+  return <ReportsClientView logs={logs} />;
 }
