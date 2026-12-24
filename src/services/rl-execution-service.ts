@@ -1,4 +1,6 @@
 /** Eksekusi fisik tiket instruksi RL oleh Stock Control (Issue #45). */
+import { settleOrderIfComplete } from '@/lib/order-settlement';
+import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
@@ -77,21 +79,6 @@ async function closeTicket(tx: Tx, ticket: Ticket, userId: string) {
     await audit(tx, ticket.returnItemId, 'RL_INSTRUCTION_DONE', { ticketNumber: ticket.ticketNumber }, userId);
 }
 
-/** Setelah QC ulang dan barang tersimpan, order kembali SETTLED bila tidak ada yang masih berjalan. */
-async function restoreOrderStatus(tx: Tx, orderId: string) {
-    const openReQc = await tx.rlInstruction.count({
-        where: { type: 'RE_QC', activeKey: { not: null }, returnItem: { returnOrderId: orderId } },
-    });
-    const unstored = await tx.returnItem.count({
-        where: { returnOrderId: orderId, packingStatus: 'NOT_APPLICABLE', currentBinId: null, outboundReleasedAt: null },
-    });
-    if (openReQc > 0 || unstored > 0) return;
-    await tx.returnOrder.updateMany({
-        where: { id: orderId, status: 'GRADED', needsReQc: false },
-        data: { status: 'SETTLED' },
-    });
-}
-
 export class RlExecutionService {
     static async execute(ticketId: string, input: unknown, userId: string, role?: string | null) {
         if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
@@ -112,7 +99,7 @@ export class RlExecutionService {
                 assertStep(ticket, 'RECEIVE_FROM_QC');
                 await moveToBin(tx, ticket, command.binCode, userId);
                 await closeTicket(tx, ticket, userId);
-                await restoreOrderStatus(tx, item.returnOrderId);
+                await settleOrderIfComplete(tx, item.returnOrderId, userId, 'QC ulang selesai dan barang tersimpan');
             }
             return ticket.ticketNumber;
         });
@@ -168,6 +155,7 @@ export class RlExecutionService {
                 tickets.push(ticket);
             }
 
+            await lockSequence(tx, 'RQC');
             const countToday = await tx.reQcManifest.count({ where: { createdAt: { gte: startOfWibDay(now) } } });
             const manifest = await tx.reQcManifest.create({
                 data: {

@@ -1,3 +1,4 @@
+import { lockSequence } from '@/lib/sequence-lock';
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
 import { koliMixReason } from '@/lib/koli';
 import type { Prisma } from '@prisma/client';
@@ -116,6 +117,7 @@ export async function createPackerHandoverWithinTx(
             }
 
             const todayStart = startOfWibDay(now);
+            await lockSequence(tx, 'PCK');
             const countToday = await tx.packerHandoverManifest.count({
                 where: { createdAt: { gte: todayStart } },
             });

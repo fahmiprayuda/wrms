@@ -1,3 +1,4 @@
+import { lockSequence } from '@/lib/sequence-lock';
 import { releaseInboundStagingWithinTx } from '@/services/storage-service';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -59,6 +60,7 @@ export class InboundService {
     return await prisma.$transaction(async (tx) => {
       // 1. Generate RMA Number secara sequential
       const todayStart = startOfWibDay();
+      await lockSequence(tx, 'RMA');
       const todayCount = await tx.returnOrder.count({
         where: {
           createdAt: { gte: todayStart },
@@ -186,6 +188,7 @@ export class InboundService {
       const dateStr = wibDateStamp(handoverTime);
       const todayStart = startOfWibDay(handoverTime);
 
+      await lockSequence(tx, 'QC-MNF');
       const countToday = await tx.qcHandoverManifest.count({
         where: { createdAt: { gte: todayStart } },
       });

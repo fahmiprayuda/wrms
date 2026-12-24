@@ -58,6 +58,16 @@ export class InspectionService {
 
       const order = item.returnOrder;
 
+      // Barang yang sedang diinvestigasi (dikembalikan Packer) hanya boleh di-QC ulang bila QC
+      // sudah membukanya untuk revisi (kasus 2: salah input Action). Barang yang dinyatakan
+      // hilang (BAC) tidak bisa di-QC lagi.
+      const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
+      if (activeInvestigation && !allowsReQc(activeInvestigation)) {
+        throw new Error(
+          `Barang "${item.sku}" sedang diinvestigasi (${activeInvestigation.status}). ` +
+          'Revisi hasil QC hanya bisa dilakukan setelah QC memilih "Salah input Action — revisi QC" di room Investigasi.'
+        );
+      }
       // 2. Transisi status RMA via State Machine
       // Dari RECEIVED -> UNBOXED -> UNDER_INSPECTION -> GRADED
       // Khusus Re-QC (needsReQc === true), izinkan inspeksi ulang dari GRADED / DISPOSITION_PENDING
@@ -76,6 +86,8 @@ export class InspectionService {
         RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
       } else if (
         currentStatus === RmaStatus.GRADED ||
+        // Barang dikembalikan Packer, sementara barang lain di RMA ini sudah disimpan.
+        (activeInvestigation && currentStatus === RmaStatus.DISPOSITION_PENDING) ||
         ((isReQc || Boolean(validated.shipmentId)) &&
           (currentStatus === RmaStatus.DISPOSITION_PENDING ||
             currentStatus === RmaStatus.SETTLED))
@@ -96,16 +108,6 @@ export class InspectionService {
       const shipOutAction = resolveShipOutDispositionFromQcAction(validated.qcActionCode);
       let disposition: DispositionResult = strategyRecommendation;
 
-      // Barang yang sedang diinvestigasi (dikembalikan Packer) hanya boleh di-QC ulang bila QC
-      // sudah membukanya untuk revisi (kasus 2: salah input Action). Barang yang dinyatakan
-      // hilang (BAC) tidak bisa di-QC lagi.
-      const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
-      if (activeInvestigation && !allowsReQc(activeInvestigation)) {
-        throw new Error(
-          `Barang "${item.sku}" sedang diinvestigasi (${activeInvestigation.status}). ` +
-          'Revisi hasil QC hanya bisa dilakukan setelah QC memilih "Salah input Action — revisi QC" di room Investigasi.'
-        );
-      }
       const lostInvestigation = await tx.itemInvestigation.findFirst({
         where: { returnItemId: item.id, status: 'CLOSED_LOST' },
         select: { id: true },

@@ -1,3 +1,4 @@
+import { lockSequence } from '@/lib/sequence-lock';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
@@ -243,6 +244,7 @@ export class WarehouseHandoverService {
       const dateStr = wibDateStamp(now);
       const todayStart = startOfWibDay(now);
 
+      await lockSequence(tx, 'SC-MNF');
       const countToday = await tx.warehouseHandoverManifest.count({
         where: { createdAt: { gte: todayStart } },
       });
