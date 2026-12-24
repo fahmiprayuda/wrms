@@ -255,3 +255,7 @@
 - **[2026-12-24] Milestone: Penyederhanaan Halaman Inbound (Issue #73)**:
   - Data dummy, tombol contoh, dan teks bantuan dihapus; data kurir dan scan digabung dalam satu kartu.
   - Logistik mengikuti pilihan petugas dan tidak lagi diganti oleh hasil scan. Perbedaan dengan data master hanya diperingatkan (`src/lib/courier-match.ts`).
+
+- **[2026-12-24] Perbaikan: Scan Masuk ke Kolom Koli (Issue #75)**:
+  - Pop-up kedatangan ulang memakai `<dialog>` modal, jadi form di belakangnya tidak menerima ketikan scanner. Jenis kedatangan wajib dipilih petugas, dan scan saat pop-up terbuka ditolak (`src/lib/scan-detector.ts`).
+  - Koli dibatasi 1–99 di halaman dan server (`src/constants/koli.ts`).

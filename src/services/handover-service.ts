@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
+import { isValidKoli, KOLI_RANGE_MESSAGE } from '@/constants/koli';
 import { z } from 'zod';
 
 export const REPEAT_SHIPMENT_TYPES = [
@@ -28,7 +29,7 @@ export interface SuggestedReturnContext {
 export const scannedItemSchema = z.object({
   rmaNumber: z.string().min(1, 'Kode RMA wajib diisi.').trim(),
   trackingNumber: z.string().min(1, 'Nomor resi (AWB) wajib diisi.').trim(),
-  koliCount: z.number().int().min(1, 'Koli minimal 1.').default(1),
+  koliCount: z.number().refine(isValidKoli, KOLI_RANGE_MESSAGE).default(1),
   isSupplementary: z.boolean().optional().default(false),
   shipmentType: z.enum(REPEAT_SHIPMENT_TYPES).optional(),
   supplementaryNotes: z.string().optional().default(''),
@@ -207,7 +208,9 @@ export class HandoverService {
    * Selesaikan Sesi Serah Terima Kurir & Buat Bukti Handover Manifest
    */
   static async createManifest(input: CreateHandoverInput, receivedById: string) {
-    const validated = createHandoverSchema.parse(input);
+    const parsed = createHandoverSchema.safeParse(input);
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+    const validated = parsed.data;
 
     return await prisma.$transaction(async (tx) => {
       // 1. Generate Manifest Number: MNF-YYYYMMDD-XXXX

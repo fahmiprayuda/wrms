@@ -25,7 +25,9 @@ import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
 import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
 import { courierMismatch } from '@/lib/courier-match';
+import { isValidKoli, KOLI_RANGE_MESSAGE, MAX_KOLI, MIN_KOLI } from '@/constants/koli';
 import { HandoverQcModal } from './handover-qc-modal';
+import { RepeatArrivalDialog, type RepeatArrival } from './repeat-arrival-dialog';
 
 interface ReceivedOrderRecord {
   id: string;
@@ -81,6 +83,7 @@ export function InboundClientView({
   const [scanAwb, setScanAwb] = useState('');
   const [scanRma, setScanRma] = useState('');
   const [scanKoli, setScanKoli] = useState<number>(1);
+  const [koliInvalid, setKoliInvalid] = useState(false);
   const [lookupFeedback, setLookupFeedback] = useState<LookupFeedback | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lastScannedNotice, setLastScannedNotice] = useState<string | null>(null);
@@ -102,19 +105,7 @@ export function InboundClientView({
     }>
   >([]);
 
-  const [repeatAlertModal, setRepeatAlertModal] = useState<{
-    rmaNumber: string;
-    trackingNumber: string;
-    koliCount: number;
-    productName: string;
-    tradeType: string;
-    merchantName?: string | null;
-    alertTitle: string;
-    alertDescription: string;
-    lastActionLabel?: string | null;
-    selectedType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
-    notes: string;
-  } | null>(null);
+  const [repeatArrival, setRepeatArrival] = useState<RepeatArrival | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [generatedManifest, setGeneratedManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
@@ -213,6 +204,10 @@ export function InboundClientView({
       alert('Kode RMA dan No. Resi (AWB) tidak boleh kosong.');
       return;
     }
+    if (!isValidKoli(editKoli)) {
+      alert(KOLI_RANGE_MESSAGE);
+      return;
+    }
     const isDuplicate = sessionItems.some(
       (it, i) => i !== idx && it.rmaNumber.toLowerCase() === cleanRma.toLowerCase()
     );
@@ -229,7 +224,7 @@ export function InboundClientView({
             masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
             rmaNumber: cleanRma,
             trackingNumber: cleanAwb,
-            koliCount: Math.max(1, Number(editKoli) || 1),
+            koliCount: editKoli,
           }
           : it
       )
@@ -423,7 +418,14 @@ export function InboundClientView({
       return;
     }
 
-    const addedKoli = Number(scanKoli) || 1;
+    if (!isValidKoli(scanKoli)) {
+      setKoliInvalid(true);
+      koliInputRef.current?.focus();
+      koliInputRef.current?.select();
+      return;
+    }
+
+    const addedKoli = scanKoli;
     const productName = lookupFeedback?.returnItems?.[0]?.productName || 'Barang Retur Terdaftar';
     const tradeType = lookupFeedback?.tradeType || 'TD';
     const merchantName = lookupFeedback?.returnItems?.[0]?.merchantName;
@@ -431,16 +433,7 @@ export function InboundClientView({
     // Cek apakah RMA sudah pernah diterima sebelumnya di gudang (Susulan / Balikan SC / Balikan MP)
     if (lookupFeedback?.isAlreadyInWarehouse) {
       const ctx = lookupFeedback.suggestedReturnContext;
-      const defaultType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT' =
-        ctx?.suggestedShipmentType || 'SUPPLEMENTARY';
-      const defaultNotesMap = {
-        SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
-        RETURN_FROM_SC: 'Balikan dari Service Center',
-        RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
-        EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
-      };
-
-      setRepeatAlertModal({
+      setRepeatArrival({
         rmaNumber: rma,
         trackingNumber: awb,
         koliCount: addedKoli,
@@ -451,9 +444,7 @@ export function InboundClientView({
         alertDescription:
           ctx?.alertDescription ||
           `Paket ${rma} sudah tercatat di gudang. Pilih jenis kedatangan ulang ini.`,
-        lastActionLabel: ctx?.lastActionLabel || null,
-        selectedType: defaultType,
-        notes: defaultNotesMap[defaultType],
+        suggestedType: ctx?.suggestedShipmentType || 'SUPPLEMENTARY',
       });
       return;
     }
@@ -734,9 +725,9 @@ export function InboundClientView({
               />
             </div>
 
-            <form onSubmit={handleAddScannedItem} className="space-y-3 pt-4 border-t border-slate-100">
+            <form noValidate onSubmit={handleAddScannedItem} className="space-y-3 pt-4 border-t border-slate-100">
               {/* Perfectly Aligned Input Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                 {/* Input AWB */}
                 <div className="sm:col-span-5">
                   <Input
@@ -771,17 +762,21 @@ export function InboundClientView({
                     ref={koliInputRef}
                     label="Koli"
                     type="number"
-                    min="1"
-                    max="99"
+                    min={MIN_KOLI}
+                    max={MAX_KOLI}
                     value={scanKoli}
-                    onChange={(e) => setScanKoli(Math.max(1, parseInt(e.target.value) || 1))}
+                    onChange={(e) => {
+                      setScanKoli(Math.max(1, parseInt(e.target.value) || 1));
+                      setKoliInvalid(false);
+                    }}
                     onKeyDown={handleKoliKeyDown}
+                    error={koliInvalid ? KOLI_RANGE_MESSAGE : undefined}
                     required
                   />
                 </div>
 
                 {/* Tombol Add (Tepat Sejajar) */}
-                <div className="sm:col-span-1">
+                <div className="sm:col-span-1 sm:pt-7">
                   <Button
                     type="submit"
                     variant="primary"
@@ -1163,165 +1158,29 @@ export function InboundClientView({
       <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />
 
       {/* Pop-up Alert Deteksi Kedatangan Ulang (Susulan / Balikan SC / Balikan MP) */}
-      {repeatAlertModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 shadow-xl overflow-hidden">
-            <div className="px-5 py-4 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {repeatAlertModal.alertTitle}
-                </h3>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  {repeatAlertModal.alertDescription}
-                </p>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              <div className="p-3 rounded bg-slate-50 border border-slate-200 grid grid-cols-2 gap-2">
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500 block">No. RMA</span>
-                  <span className="font-mono font-bold text-[#0A66C2]">
-                    {repeatAlertModal.rmaNumber}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500 block">No. Resi</span>
-                  <span className="font-mono font-medium text-slate-800">
-                    {repeatAlertModal.trackingNumber}
-                  </span>
-                </div>
-                <div className="col-span-2">
-                  <span className="text-[10px] uppercase text-slate-500 block">Produk</span>
-                  <span className="font-medium text-slate-900">
-                    {repeatAlertModal.productName} ({repeatAlertModal.koliCount} Koli)
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
-                  Jenis Kedatangan Ulang
-                </label>
-                <div className="space-y-2">
-                  {(
-                    [
-                      {
-                        value: 'SUPPLEMENTARY',
-                        label: 'Paket Susulan (Kelengkapan / Koli Tertinggal)',
-                        badge: 'SUSULAN',
-                      },
-                      {
-                        value: 'RETURN_FROM_SC',
-                        label: 'Balikan dari Service Center',
-                        badge: 'BALIKAN SC',
-                      },
-                      {
-                        value: 'RETURN_FROM_MP',
-                        label: 'Balikan Gagal Kirim MP / Alamat Tidak Ketemu',
-                        badge: 'BALIKAN MP',
-                      },
-                      {
-                        value: 'EXCHANGE_REPLACEMENT',
-                        label: 'Barang Pengganti Tukar Guling',
-                        badge: 'PENGGANTI',
-                      },
-                    ] as const
-                  ).map((opt) => (
-                    <label
-                      key={opt.value}
-                      className={`flex items-center justify-between p-2.5 rounded border cursor-pointer transition-colors ${
-                        repeatAlertModal.selectedType === opt.value
-                          ? 'border-[#0A66C2] bg-blue-50/50'
-                          : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 font-medium text-slate-800">
-                        <input
-                          type="radio"
-                          name="repeatShipmentType"
-                          checked={repeatAlertModal.selectedType === opt.value}
-                          onChange={() => {
-                            const defaultNotesMap = {
-                              SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
-                              RETURN_FROM_SC: 'Balikan dari Service Center',
-                              RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
-                              EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
-                            };
-                            setRepeatAlertModal((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    selectedType: opt.value,
-                                    notes: defaultNotesMap[opt.value],
-                                  }
-                                : null
-                            );
-                          }}
-                          className="text-[#0A66C2] focus:ring-[#0A66C2]"
-                        />
-                        {opt.label}
-                      </span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                        {opt.badge}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
-                  Catatan Kedatangan (Opsional)
-                </label>
-                <input
-                  type="text"
-                  value={repeatAlertModal.notes}
-                  onChange={(e) =>
-                    setRepeatAlertModal((prev) =>
-                      prev ? { ...prev, notes: e.target.value } : null
-                    )
-                  }
-                  className="w-full px-3 py-2 rounded border border-slate-300 text-xs focus:outline-hidden focus:ring-1 focus:ring-[#0A66C2]"
-                />
-              </div>
-            </div>
-
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setRepeatAlertModal(null);
-                  setTimeout(() => awbInputRef.current?.focus(), 30);
-                }}
-              >
-                Batal
-              </Button>
-              <Button
-                type="button"
-                onClick={() => {
-                  const m = repeatAlertModal;
-                  setRepeatAlertModal(null);
-                  finalizeAddScannedItem({
-                    rmaNumber: m.rmaNumber,
-                    trackingNumber: m.trackingNumber,
-                    koliCount: m.koliCount,
-                    productName: m.productName,
-                    tradeType: m.tradeType,
-                    merchantName: m.merchantName,
-                    isSupplementary: true,
-                    shipmentType: m.selectedType,
-                    supplementaryNotes: m.notes,
-                  });
-                }}
-              >
-                Konfirmasi &amp; Masukkan ke List Scan
-              </Button>
-            </div>
-          </div>
-        </div>
+      {repeatArrival && (
+        <RepeatArrivalDialog
+          arrival={repeatArrival}
+          onCancel={() => {
+            setRepeatArrival(null);
+            setTimeout(() => awbInputRef.current?.focus(), 30);
+          }}
+          onConfirm={(shipmentType, supplementaryNotes) => {
+            const { rmaNumber, trackingNumber, koliCount, productName, tradeType, merchantName } = repeatArrival;
+            setRepeatArrival(null);
+            finalizeAddScannedItem({
+              rmaNumber,
+              trackingNumber,
+              koliCount,
+              productName,
+              tradeType,
+              merchantName,
+              isSupplementary: true,
+              shipmentType,
+              supplementaryNotes,
+            });
+          }}
+        />
       )}
     </div>
   );
