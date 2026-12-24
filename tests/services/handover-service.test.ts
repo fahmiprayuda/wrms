@@ -36,6 +36,15 @@ describe('HandoverService Unit Tests', () => {
       expect(res.success).toBe(false);
     });
 
+    it('membatasi koli 1–99 bilangan bulat dengan pesan yang jelas', () => {
+      const parse = (koliCount: number) =>
+        scannedItemSchema.safeParse({ rmaNumber: 'RMA100103', trackingNumber: 'INX-JKT-88291', koliCount });
+      expect(parse(99).success).toBe(true);
+      for (const koli of [0, 100, 1.5, 19928172635]) {
+        expect(parse(koli).error?.issues[0].message).toBe('Koli harus 1–99.');
+      }
+    });
+
     it('harus menolak jika rmaNumber kosong', () => {
       const res = scannedItemSchema.safeParse({
         rmaNumber: '',
