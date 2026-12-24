@@ -72,7 +72,7 @@ export function InboundClientView({
   // ─── State Sesi Serah Terima Kurir ───
   const [logisticsPartner, setLogisticsPartner] = useState('Internal Express');
   const [driverName, setDriverName] = useState('Pak Supardi');
-  const [vehiclePlate, setVehiclePlate] = useState('B 9821 BES');
+  const [vehiclePlate, setVehiclePlate] = useState('B 9821 XYZ');
   const [notes, setNotes] = useState('');
 
   // Cell Tembak Barcode
