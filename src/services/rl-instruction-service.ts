@@ -1,3 +1,4 @@
+import { positionInclude, positionOf, type PositionedItem } from '@/services/inventory-service';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -17,16 +18,9 @@ import {
 import type { ImportRow } from '@/lib/rl-instruction-xlsx';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 
-const itemInclude = {
-    returnOrder: {
-        select: { rmaNumber: true, trackingNumber: true, status: true, isHandoverComplete: true, handoverAt: true },
-    },
-    currentBin: { select: { code: true } },
-    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true } },
-    instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { type: true, ticketNumber: true } },
-} satisfies Prisma.ReturnItemInclude;
+const itemInclude = positionInclude;
 
-type ItemWithContext = Prisma.ReturnItemGetPayload<{ include: typeof itemInclude }>;
+type ItemWithContext = PositionedItem;
 
 function reasonFor(item: ItemWithContext) {
     return ineligibleReason({
@@ -38,15 +32,6 @@ function reasonFor(item: ItemWithContext) {
     });
 }
 
-/** Perkiraan posisi fisik barang untuk ditampilkan ke RL. */
-function locationLabel(item: ItemWithContext) {
-    if (item.currentBin) return item.currentBin.code;
-    if (item.packingStatus === 'PACKED') return 'Packer (sudah dikemas)';
-    if (item.packingStatus === 'READY_TO_PACK') return 'Packer';
-    if (item.packingStatus === 'PENDING_PACKING') return 'Antrean QC → Packer';
-    return item.returnOrder.status === 'RECEIVED' ? 'Inbound' : 'QC / belum di rak';
-}
-
 function toItemRow(item: ItemWithContext) {
     return {
         returnItemId: item.id,
@@ -55,7 +40,7 @@ function toItemRow(item: ItemWithContext) {
         sku: item.sku,
         productName: item.productName,
         quantity: item.quantity,
-        location: locationLabel(item),
+        location: positionOf(item).label,
         receivedAt: item.returnOrder.handoverAt?.toISOString() ?? null,
         activeTicket: item.instructions[0]?.ticketNumber ?? null,
         ineligibleReason: reasonFor(item),

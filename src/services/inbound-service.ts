@@ -1,3 +1,4 @@
+import { releaseInboundStagingWithinTx } from '@/services/storage-service';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus, ItemOwnership } from '@/types/domain';
@@ -269,6 +270,12 @@ export class InboundService {
           updatedOrders.push(updated);
         }
 
+        await releaseInboundStagingWithinTx(
+          tx,
+          { returnOrderId: { in: shipments.map((s) => s.returnOrderId) } },
+          performedById
+        );
+
         const fullManifest = await tx.qcHandoverManifest.findUnique({
           where: { id: qcManifest.id },
           include: {
@@ -361,6 +368,8 @@ export class InboundService {
 
         updatedOrders.push(updated);
       }
+
+      await releaseInboundStagingWithinTx(tx, { returnOrderId: { in: orders.map((o) => o.id) } }, performedById);
 
       const fullManifest = await tx.qcHandoverManifest.findUnique({
         where: { id: qcManifest.id },

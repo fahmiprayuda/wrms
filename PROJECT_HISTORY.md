@@ -220,3 +220,8 @@
   - **Cetak ulang = isi saat diserahkan**: manifest Packer dibaca dari audit log; manifest QC→SC disaring dengan `wasOnScRoute`.
   - **QC ulang** punya manifest dua arah (`ReQcManifest`), bisa banyak tiket. QC → SC adalah langkah baru di `/qc-handover`; SC baru bisa menerima kembali setelahnya.
   - **Manifest History** menampilkan semua jenis (300 terbaru per jenis).
+- **[2026-12-24] Milestone: Halaman Storage & Rombak Inventory (Issue #51)**:
+  - **Pembagian**: `/storage` dari sisi tempat (tipe bin → bin → isi), `/inventory` dari sisi barang (semua barang di gudang, termasuk yang belum masuk rak).
+  - **Keputusan**: posisi barang diturunkan dari tahap proses (`src/lib/item-position.ts`), bukan hanya dari `currentBinId`. Halaman RL memakai fungsi yang sama.
+  - **Bin staging inbound** dilepas saat barang diserahkan ke QC (audit `BIN_RELEASED`). Data lama dirapikan dengan `prisma/release-inbound-staging.ts` (dry-run tanpa `--apply`).
+  - **Batasan**: posisi dihitung di aplikasi, jadi `/inventory` memuat semua barang di gudang sebelum dipaginasi.
