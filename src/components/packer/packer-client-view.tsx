@@ -516,7 +516,7 @@ export function PackerClientView({
                     {reconciliationResults.length > 0 && (
                         <div className="space-y-1.5 pt-3 border-t border-slate-200">
                             <p className="text-[11px] font-semibold text-slate-600 uppercase">
-                                Hasil Reconciliation vs Jadwal RL
+                                Hasil Reconciliation vs Instruksi RL
                             </p>
                             {reconciliationResults.map((r) => (
                                 <div

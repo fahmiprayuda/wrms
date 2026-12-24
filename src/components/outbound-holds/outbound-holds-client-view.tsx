@@ -48,7 +48,7 @@ export function OutboundHoldsClientView({ initialHolds }: { initialHolds: any[] 
                     Outbound Holds
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                    Barang yang di-HOLD karena tidak cocok dengan jadwal RL (belum ada jadwal, atau tujuan tidak sesuai disposisi)
+                    Barang yang di-HOLD karena belum ada instruksi pengiriman dari tim Reverse Logistic
                 </p>
             </div>
 

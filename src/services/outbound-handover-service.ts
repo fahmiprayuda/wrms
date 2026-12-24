@@ -1,3 +1,4 @@
+import { evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
@@ -23,42 +24,39 @@ async function checkReconciliation(
 ) {
     const now = new Date();
 
-    const schedule = await tx.outboundSchedule.findUnique({
-        where: { returnItemId: item.id },
+    const ticket = await tx.rlInstruction.findUnique({
+        where: { activeKey: item.id },
     });
+    const decision = evaluateOutboundRelease(ticket?.type ?? null);
 
-    const lastAction = await tx.dispositionAction.findFirst({
-        where: { returnItemId: item.id },
-        orderBy: { executedAt: 'desc' },
-    });
-    const expectedDestType = lastAction?.actionType === 'RETURN_TO_CUSTOMER' ? 'CUSTOMER' : 'MERCHANT';
-
-    if (!schedule) {
-        const reason = `Barang fisik diterima Outbound tapi TIDAK ADA jadwal dari RL${manifestNumberForContext ? ` (manifest ${manifestNumberForContext})` : ''
-            }.`;
+    if (decision.outcome !== 'OK') {
+        const reason = manifestNumberForContext
+            ? `${decision.reason} (manifest ${manifestNumberForContext})`
+            : decision.reason;
         await tx.returnItem.update({
             where: { id: item.id },
             data: {
-                outboundReconciliationStatus: 'HOLD_UNSCHEDULED',
+                outboundReconciliationStatus: decision.outcome,
                 outboundHoldReason: reason,
                 outboundHoldAt: now,
             },
         });
-        return { returnItemId: item.id, outcome: 'HOLD_UNSCHEDULED' as const, reason };
+        return { returnItemId: item.id, outcome: decision.outcome, reason };
     }
 
-    if (schedule.destinationType !== expectedDestType) {
-        const reason = `Jadwal RL: ${schedule.destinationType} (${schedule.destinationName}), tapi disposisi sistem: ${expectedDestType}.`;
-        await tx.returnItem.update({
-            where: { id: item.id },
-            data: {
-                outboundReconciliationStatus: 'HOLD_MISMATCH',
-                outboundHoldReason: reason,
-                outboundHoldAt: now,
-            },
-        });
-        return { returnItemId: item.id, outcome: 'HOLD_MISMATCH' as const, reason };
-    }
+    await tx.rlInstruction.update({
+        where: { id: ticket!.id },
+        data: { status: 'DONE', activeKey: null, closedById: outboundUserId, closedAt: now },
+    });
+    await tx.auditLog.create({
+        data: {
+            entityType: 'ReturnItem',
+            entityId: item.id,
+            action: 'RL_INSTRUCTION_DONE',
+            newState: { ticketNumber: ticket!.ticketNumber },
+            performedById: outboundUserId,
+        },
+    });
 
     await tx.returnItem.update({
         where: { id: item.id },
@@ -291,7 +289,7 @@ export class OutboundHandoverService {
 
             if (result.outcome !== 'RELEASED') {
                 throw new Error(
-                    `Barang "${item.sku}" masih "${result.outcome}" — data jadwal RL masih belum sesuai. Tidak bisa dirilis.`
+                    `Barang "${item.sku}" masih "${result.outcome}" — instruksi RL belum sesuai. Tidak bisa dirilis.`
                 );
             }
 

@@ -201,3 +201,8 @@
   - **`StorageBinService`** (baru): `createStorageBin` (generate kode otomatis dari koordinat Zona-Rak-Level via `generateStorageBinCode`, format `{PREFIX}-{Zona}-{Rak}-{Level}`), `updateBinCapacity`, `deleteBin` (ditolak kalau bin masih berisi).
   - **UI `/storage-config`** (Super Admin only, pola auth-guard sama seperti `/qc-settings`): tabel bin dengan filter kategori, live preview kode sebelum submit, progress bar occupancy.
   - ✅ Unit test baru untuk `StorageBinService` & `generateStorageBinCode`.
+- **[2026-12-24] Milestone: Page Reverse Logistic & Tiket Instruksi (Issue #43)**:
+  - **Keputusan**: instruksi RL adalah satu-satunya acuan pergerakan barang. `OutboundSchedule` dilebur ke `RlInstruction` (data lama disalin lewat migrasi). Outbound tidak lagi membandingkan tujuan dengan keputusan QC; HOLD hanya bila tidak ada instruksi pengiriman aktif.
+  - **Satu tiket aktif per barang** dijamin kolom unik `activeKey` (diisi selama OPEN/IN_PROGRESS, NULL setelah ditutup).
+  - **UI**: `/reverse-logistic` (belum ada instruksi, cari & pilih, upload Excel, daftar tiket) dan `/sc-tickets` (terima/tolak). Role baru `REVERSE_LOGISTIC`.
+  - **Belum**: eksekusi fisik tiket (SC → QC, SC → Packer, pindah bin), dan penanganan barang yang datang lagi setelah pernah keluar.

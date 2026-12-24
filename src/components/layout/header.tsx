@@ -23,6 +23,8 @@ export function Header({ user }: HeaderProps) {
         return { label: 'QC SPECIALIST', color: 'bg-amber-50 text-amber-800 border-amber-200' };
       case 'OPERATOR':
         return { label: 'INBOUND OP', color: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+      case 'REVERSE_LOGISTIC':
+        return { label: 'REVERSE LOGISTIC', color: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
       default:
         return { label: role || 'USER', color: 'bg-slate-100 text-slate-700 border-slate-200' };
     }

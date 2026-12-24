@@ -1,0 +1,318 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { wibDateStamp } from '@/lib/wib';
+import {
+    ACTIVE_INSTRUCTION_STATUSES,
+    SHIPPING_TYPES,
+    canHandleInstruction,
+    canManageInstruction,
+    createInstructionsSchema,
+    ineligibleReason,
+    instructionActionSchema,
+    instructionInputSchema,
+} from '@/lib/rl-instruction';
+import type { ImportRow } from '@/lib/rl-instruction-xlsx';
+import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
+
+const itemInclude = {
+    returnOrder: {
+        select: { rmaNumber: true, trackingNumber: true, status: true, isHandoverComplete: true, handoverAt: true },
+    },
+    currentBin: { select: { code: true } },
+    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true } },
+    instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { type: true, ticketNumber: true } },
+} satisfies Prisma.ReturnItemInclude;
+
+type ItemWithContext = Prisma.ReturnItemGetPayload<{ include: typeof itemInclude }>;
+
+function reasonFor(item: ItemWithContext) {
+    return ineligibleReason({
+        handoverComplete: item.returnOrder.isHandoverComplete,
+        orderCancelled: item.returnOrder.status === 'CANCELLED',
+        released: Boolean(item.outboundReleasedAt),
+        underInvestigation: item.investigations.length > 0,
+        hasActiveTicket: item.instructions.length > 0,
+    });
+}
+
+/** Perkiraan posisi fisik barang untuk ditampilkan ke RL. */
+function locationLabel(item: ItemWithContext) {
+    if (item.currentBin) return item.currentBin.code;
+    if (item.packingStatus === 'PACKED') return 'Packer (sudah dikemas)';
+    if (item.packingStatus === 'READY_TO_PACK') return 'Packer';
+    if (item.packingStatus === 'PENDING_PACKING') return 'Antrean QC → Packer';
+    return item.returnOrder.status === 'RECEIVED' ? 'Inbound' : 'QC / belum di rak';
+}
+
+function toItemRow(item: ItemWithContext) {
+    return {
+        returnItemId: item.id,
+        rmaNumber: item.returnOrder.rmaNumber,
+        trackingNumber: item.returnOrder.trackingNumber,
+        sku: item.sku,
+        productName: item.productName,
+        quantity: item.quantity,
+        location: locationLabel(item),
+        receivedAt: item.returnOrder.handoverAt?.toISOString() ?? null,
+        activeTicket: item.instructions[0]?.ticketNumber ?? null,
+        ineligibleReason: reasonFor(item),
+    };
+}
+export type InstructionItemRow = ReturnType<typeof toItemRow>;
+
+const waitingWhere: Prisma.ReturnItemWhereInput = {
+    outboundReleasedAt: null,
+    returnOrder: { isHandoverComplete: true, status: { not: 'CANCELLED' } },
+    investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
+    instructions: { none: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+};
+
+const ticketInclude = {
+    returnItem: {
+        select: {
+            sku: true,
+            productName: true,
+            quantity: true,
+            packingStatus: true,
+            currentBin: { select: { code: true } },
+            returnOrder: { select: { rmaNumber: true } },
+        },
+    },
+    destinationBin: { select: { code: true } },
+    createdBy: { select: { name: true } },
+    handledBy: { select: { name: true } },
+} satisfies Prisma.RlInstructionInclude;
+
+export class RlInstructionService {
+    /** Cari barang berdasarkan No RMA atau AWB. */
+    static async searchItems(query: string) {
+        const q = query.trim();
+        if (q.length < 3) return [];
+        const items = await prisma.returnItem.findMany({
+            where: {
+                returnOrder: {
+                    OR: [
+                        { rmaNumber: { contains: q, mode: 'insensitive' } },
+                        { trackingNumber: { contains: q, mode: 'insensitive' } },
+                        { shipments: { some: { trackingNumber: { contains: q, mode: 'insensitive' } } } },
+                    ],
+                },
+            },
+            take: 100,
+            orderBy: { createdAt: 'asc' },
+            include: itemInclude,
+        });
+        return items.map(toItemRow);
+    }
+
+    /** Barang di gudang yang belum punya instruksi, paling lama mengendap di atas. */
+    static async getWaitingItems(take = 200) {
+        const [items, total] = await Promise.all([
+            prisma.returnItem.findMany({
+                where: waitingWhere,
+                take,
+                orderBy: [{ returnOrder: { handoverAt: 'asc' } }, { createdAt: 'asc' }],
+                include: itemInclude,
+            }),
+            prisma.returnItem.count({ where: waitingWhere }),
+        ]);
+        return { items: items.map(toItemRow), total };
+    }
+
+    static async getTickets(take = 500) {
+        return await prisma.rlInstruction.findMany({ orderBy: { createdAt: 'desc' }, take, include: ticketInclude });
+    }
+
+    /**
+     * Antrean kerja SC. Izin keluar untuk barang yang sudah di jalur Packer tidak butuh tugas SC.
+     */
+    static async getScQueue() {
+        return await prisma.rlInstruction.findMany({
+            where: {
+                status: { in: ACTIVE_INSTRUCTION_STATUSES },
+                NOT: { type: { in: [...SHIPPING_TYPES] }, returnItem: { packingStatus: { not: 'NOT_APPLICABLE' } } },
+            },
+            orderBy: [{ scheduledDate: 'asc' }, { createdAt: 'asc' }],
+            include: ticketInclude,
+        });
+    }
+
+    /** Buat tiket. Semua berhasil atau semua batal. */
+    static async createInstructions(input: unknown, userId: string, role?: string | null) {
+        if (!canManageInstruction(role)) throw new Error('Hanya tim Reverse Logistic yang dapat membuat instruksi.');
+        const { instructions } = createInstructionsSchema.parse(input);
+
+        const ids = instructions.map((i) => i.returnItemId);
+        if (new Set(ids).size !== ids.length) throw new Error('Satu barang tidak boleh muncul dua kali.');
+
+        try {
+            return await prisma.$transaction(async (tx) => {
+                const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: itemInclude });
+                const byId = new Map(items.map((i) => [i.id, i]));
+                const created: string[] = [];
+
+                for (const data of instructions) {
+                    const item = byId.get(data.returnItemId);
+                    if (!item) throw new Error('Barang tidak ditemukan.');
+                    const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
+                    const reason = reasonFor(item);
+                    if (reason) throw new Error(`${label}: ${reason}`);
+
+                    let destinationBinId: string | null = null;
+                    if (data.type === 'RELOCATION') {
+                        const bin = await tx.inventoryBin.findFirst({
+                            where: { code: { equals: data.destinationBinCode, mode: 'insensitive' } },
+                        });
+                        if (!bin) throw new Error(`${label}: bin "${data.destinationBinCode}" tidak ditemukan.`);
+                        if (bin.id === item.currentBinId) throw new Error(`${label}: barang sudah ada di bin ${bin.code}.`);
+                        destinationBinId = bin.id;
+                    }
+
+                    const ticketNumber = `TKT-${wibDateStamp()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+                    const ticket = await tx.rlInstruction.create({
+                        data: {
+                            ticketNumber,
+                            returnItemId: item.id,
+                            activeKey: item.id,
+                            type: data.type,
+                            destinationName: data.destinationName || null,
+                            scheduledDate: data.scheduledDate ? new Date(data.scheduledDate) : null,
+                            destinationBinId,
+                            reason: data.reason || null,
+                            logisticsPartner: data.logisticsPartner || null,
+                            outboundAwb: data.outboundAwb || null,
+                            createdById: userId,
+                        },
+                    });
+                    await tx.auditLog.create({
+                        data: {
+                            entityType: 'ReturnItem',
+                            entityId: item.id,
+                            action: 'RL_INSTRUCTION_CREATED',
+                            newState: { ticketNumber, type: data.type },
+                            performedById: userId,
+                        },
+                    });
+                    created.push(ticket.ticketNumber);
+                }
+                return created;
+            }, { timeout: 60_000 });
+        } catch (error) {
+            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+                throw new Error('Ada barang yang baru saja diberi tiket oleh user lain. Muat ulang lalu coba lagi.');
+            }
+            throw error;
+        }
+    }
+
+    /** Cocokkan baris file upload dengan barang. Tidak menulis apa pun. */
+    static async previewImport(rows: ImportRow[]) {
+        const rmaNumbers = [...new Set(rows.filter((r) => !r.error).map((r) => r.rmaNumber))];
+        const [items, bins] = await Promise.all([
+            prisma.returnItem.findMany({
+                where: { returnOrder: { OR: rmaNumbers.map((n) => ({ rmaNumber: { equals: n, mode: 'insensitive' as const } })) } },
+                include: itemInclude,
+            }),
+            prisma.inventoryBin.findMany({ select: { id: true, code: true } }),
+        ]);
+
+        const valid: { row: number; label: string; instruction: unknown }[] = [];
+        const errors: { row: number; rmaNumber: string; message: string }[] = [];
+        const taken = new Set<string>();
+
+        for (const r of rows) {
+            const fail = (message: string) => errors.push({ row: r.row, rmaNumber: r.rmaNumber, message });
+            if (r.error) {
+                fail(r.error);
+                continue;
+            }
+            const matches = items.filter(
+                (i) =>
+                    i.returnOrder.rmaNumber.toLowerCase() === r.rmaNumber.toLowerCase() &&
+                    (!r.sku || i.sku.toLowerCase() === r.sku.toLowerCase())
+            );
+            if (matches.length === 0) {
+                fail(r.sku ? `SKU ${r.sku} tidak ada di RMA ini.` : 'RMA tidak ditemukan atau belum punya data barang.');
+                continue;
+            }
+            for (const item of matches) {
+                const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
+                const parsed = instructionInputSchema.safeParse({
+                    returnItemId: item.id,
+                    type: r.type,
+                    destinationName: r.destinationName,
+                    scheduledDate: r.scheduledDate,
+                    destinationBinCode: r.destinationBinCode,
+                    reason: r.reason,
+                    logisticsPartner: r.logisticsPartner,
+                    outboundAwb: r.outboundAwb,
+                });
+                const bin = bins.find((b) => b.code.toLowerCase() === r.destinationBinCode.toLowerCase());
+                const problem = taken.has(item.id)
+                    ? 'Barang ini sudah ada di baris sebelumnya.'
+                    : reasonFor(item) ??
+                      (!parsed.success
+                          ? parsed.error.issues[0].message
+                          : r.type === 'RELOCATION' && !bin
+                            ? `Bin "${r.destinationBinCode}" tidak ditemukan.`
+                            : r.type === 'RELOCATION' && bin?.id === item.currentBinId
+                              ? 'Barang sudah ada di bin tujuan.'
+                              : null);
+                if (problem || !parsed.success) {
+                    fail(`${item.sku}: ${problem}`);
+                    continue;
+                }
+                taken.add(item.id);
+                valid.push({ row: r.row, label, instruction: parsed.data });
+            }
+        }
+        return { valid, errors };
+    }
+
+    /** RL membatalkan tiket, atau SC menerima/menolaknya. */
+    static async performAction(ticketId: string, input: unknown, userId: string, role?: string | null) {
+        const action = instructionActionSchema.parse(input);
+        const allowed = action.action === 'CANCEL' ? canManageInstruction(role) : canHandleInstruction(role);
+        if (!allowed) throw new Error('Peran Anda tidak diizinkan melakukan aksi ini.');
+
+        const now = new Date();
+        const change = {
+            CANCEL: { from: ACTIVE_INSTRUCTION_STATUSES, data: { status: 'CANCELLED' as const, activeKey: null, closedById: userId, closedAt: now } },
+            ACCEPT: { from: ['OPEN' as const], data: { status: 'IN_PROGRESS' as const, handledById: userId, handledAt: now } },
+            REJECT: {
+                from: ['OPEN' as const],
+                data: {
+                    status: 'REJECTED' as const,
+                    activeKey: null,
+                    handledById: userId,
+                    handledAt: now,
+                    closedById: userId,
+                    closedAt: now,
+                    rejectReason: action.action === 'REJECT' ? action.reason : null,
+                },
+            },
+        }[action.action];
+
+        return await prisma.$transaction(async (tx) => {
+            // Syarat status ada di klausa update supaya dua user tidak saling menimpa.
+            const { count } = await tx.rlInstruction.updateMany({
+                where: { id: ticketId, status: { in: change.from } },
+                data: change.data,
+            });
+            if (count === 0) throw new Error('Tiket tidak ditemukan atau statusnya sudah berubah. Muat ulang halaman.');
+
+            const ticket = await tx.rlInstruction.findUniqueOrThrow({ where: { id: ticketId } });
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'ReturnItem',
+                    entityId: ticket.returnItemId,
+                    action: `RL_INSTRUCTION_${change.data.status}`,
+                    newState: { ticketNumber: ticket.ticketNumber, reason: ticket.rejectReason },
+                    performedById: userId,
+                },
+            });
+            return ticket;
+        });
+    }
+}
