@@ -1,6 +1,7 @@
 import { lockSequence } from '@/lib/sequence-lock';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
+import { lockOrders } from '@/lib/row-lock';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
@@ -146,6 +147,44 @@ async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: 
 
 const STALE_CHECKLIST = 'Data checklist sudah berubah atau sudah diproses. Muat ulang halaman.';
 
+/**
+ * Sesuaikan status selisih setelah hasil QC diubah (Issue #69). Selisih selesai bila semua barangnya
+ * beralih ke ship-out, dan dibuka lagi bila barangnya kembali ke jalur SC tanpa pernah diterima.
+ */
+export async function syncDiscrepancyAfterQcEdit(tx: Prisma.TransactionClient, orderId: string, userId: string) {
+  const order = await tx.returnOrder.findUniqueOrThrow({ where: { id: orderId }, select: scOrderSelect });
+  const hasScItems = order.returnItems.some(isScPending);
+  const from = hasScItems
+    ? { scValidationStatus: 'RESOLVED' as const, warehouseReceivedAt: null }
+    : { scValidationStatus: 'DISCREPANCY' as const };
+  const data = hasScItems
+    ? {
+        scValidationStatus: 'DISCREPANCY' as const,
+        scDiscrepancyNotes: 'Action QC diubah kembali ke jalur Stock Control. Cek ulang fisiknya.',
+        scResolvedAt: null,
+        scResolvedById: null,
+      }
+    : { scValidationStatus: 'RESOLVED' as const, scResolvedAt: new Date(), scResolvedById: userId };
+
+  const shipments = await tx.returnShipment.updateMany({ where: { returnOrderId: orderId, ...from }, data });
+  const orders = await tx.returnOrder.updateMany({
+    where: { id: orderId, ...(shipments.count === 0 ? { ...from, shipments: { none: {} } } : {}) },
+    data,
+  });
+  if (orders.count === 0) return;
+
+  await tx.auditLog.create({
+    data: {
+      entityType: 'ReturnOrder',
+      entityId: orderId,
+      action: hasScItems ? 'SC_DISCREPANCY_REOPENED' : 'SC_DISCREPANCY_RESOLVED',
+      previousState: { notes: order.scDiscrepancyNotes },
+      newState: { note: hasScItems ? 'Action QC kembali ke jalur Stock Control' : 'Action QC diubah menjadi ship-out' },
+      performedById: userId,
+    },
+  });
+}
+
 export class WarehouseHandoverService {
   /**
    * Ambil daftar user aktif untuk dropdown Petugas Stock Control penerima
@@ -281,9 +320,12 @@ export class WarehouseHandoverService {
     handedOverById: string
   ) {
     const validated = createScHandoverSchema.parse(input);
-    const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
+      await lockOrders(tx, validated.items.map((i) => i.orderId));
+      // Diambil setelah kunci didapat: surat jalan memuat hasil QC sampai waktu ini.
+      const now = new Date();
+
       const scUser = await tx.user.findUnique({
         where: { id: validated.receivedByScId },
         select: { id: true, name: true },
@@ -309,6 +351,7 @@ export class WarehouseHandoverService {
       const manifest = await tx.warehouseHandoverManifest.create({
         data: {
           manifestNumber,
+          createdAt: now,
           totalPackages: validated.items.length,
           totalWeightKg,
           notes: validated.notes?.trim() || null,

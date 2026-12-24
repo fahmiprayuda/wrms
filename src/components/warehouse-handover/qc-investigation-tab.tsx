@@ -324,9 +324,12 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
 
                                 {awaitingReQc && (
                                     <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded bg-blue-50 border border-blue-200 text-xs text-blue-800">
-                                        <span>Menunggu revisi data QC. Lakukan QC ulang barang ini; investigasi tertutup otomatis setelah disimpan.</span>
-                                        <Link href="/inspection" className="font-semibold underline">
-                                            Buka halaman Inspection
+                                        <span>Menunggu revisi data QC. Edit hasil QC barang ini; investigasi tertutup otomatis setelah disimpan.</span>
+                                        <Link
+                                            href={`/qc-results?q=${encodeURIComponent(inv.returnItem.returnOrder.rmaNumber)}`}
+                                            className="font-semibold underline"
+                                        >
+                                            Edit di QC Result
                                         </Link>
                                     </div>
                                 )}
