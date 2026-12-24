@@ -10,6 +10,7 @@ async function main() {
 
   // 1. Clean existing records in dependency order
   await prisma.auditLog.deleteMany();
+  await prisma.rlInstruction.deleteMany();
   await prisma.dispositionAction.deleteMany();
   await prisma.inspectionRecord.deleteMany();
   await prisma.returnShipment.deleteMany();
@@ -65,7 +66,16 @@ async function main() {
     },
   });
 
-  console.log('👤 Seeded 4 users (Password: Password123!).');
+  await prisma.user.create({
+    data: {
+      email: 'rl@wrms.id',
+      name: 'Rani Reverse Logistic',
+      password: hashedPassword,
+      role: UserRole.REVERSE_LOGISTIC,
+    },
+  });
+
+  console.log('👤 Seeded 5 users (Password: Password123!).');
 
   // 4. Seed Inventory Bins
   const binsData = [

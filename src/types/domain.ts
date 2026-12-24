@@ -39,6 +39,7 @@ export const UserRole = {
   WAREHOUSE_LEAD: 'WAREHOUSE_LEAD',
   QC_INSPECTOR: 'QC_INSPECTOR',
   OPERATOR: 'OPERATOR',
+  REVERSE_LOGISTIC: 'REVERSE_LOGISTIC',
 } as const;
 export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 

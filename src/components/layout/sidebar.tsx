@@ -21,6 +21,7 @@ import {
   CalendarClock,
   AlertTriangle,
   Table2,
+  ListChecks,
 } from 'lucide-react';
 import type { UserRole } from '@/types/domain';
 
@@ -41,7 +42,8 @@ const navItems: NavItem[] = [
   { name: 'QC Handover', href: '/qc-handover', icon: Scale },
   { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
   { name: 'Packer & Outbound', href: '/packer', icon: PackageCheck },
-  { name: 'Jadwal RL', href: '/rl-schedule', icon: CalendarClock },
+  { name: 'Reverse Logistic', href: '/reverse-logistic', icon: CalendarClock },
+  { name: 'Antrean Tiket SC', href: '/sc-tickets', icon: ListChecks },
   { name: 'Outbound Holds', href: '/outbound-holds', icon: AlertTriangle },
   { name: 'Manifest History', href: '/manifests', icon: FileText },
   { name: 'Inventory Bins', href: '/inventory', icon: Boxes },

@@ -56,7 +56,8 @@ Kurir datang (AWB/Resi)
 | QC Result | `/qc-results` | Daftar hasil pemeriksaan QC & cetak label/form hasil QC |
 | Stock Control & Disposition | `/disposition` | Eksekusi keputusan disposisi & penyimpanan bin gudang |
 | Packer & Outbound | `/packer` | Serah terima barang ship-out: QC → Packer → Outbound |
-| Jadwal RL | `/rl-schedule` | Dashboard penjadwalan pengeluaran barang oleh tim Reverse Logistics |
+| Reverse Logistic | `/reverse-logistic` | Tiket instruksi RL (cari atau upload Excel) dan daftar barang yang belum ada instruksi |
+| Antrean Tiket SC | `/sc-tickets` | SC menerima atau menolak tiket instruksi RL |
 | Outbound Holds | `/outbound-holds` | Monitoring barang yang di-HOLD karena tidak cocok jadwal RL |
 | Inventory Bins | `/inventory` | Monitoring kapasitas rak & daftar barang per bin |
 | Manifest History | `/manifests` | Arsip surat jalan & bukti serah terima antar checkpoint |
@@ -132,6 +133,7 @@ Buka [http://localhost:3000](http://localhost:3000).
 | Warehouse Lead | `lead@wrms.id` | `Password123!` |
 | QC Inspector | `qc@wrms.id` | `Password123!` |
 | Operator | `operator@wrms.id` | `Password123!` |
+| Reverse Logistic | `rl@wrms.id` | `Password123!` |
 
 ---
 

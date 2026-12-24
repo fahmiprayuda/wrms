@@ -1,0 +1,122 @@
+/**
+ * Aturan tiket instruksi RL (Issue #43). Murni tanpa dependensi server,
+ * sehingga aman dipakai di client component dan mudah dites.
+ */
+import { z } from 'zod';
+
+export const INSTRUCTION_TYPES = [
+    'SEND_TO_MERCHANT',
+    'SEND_TO_CUSTOMER',
+    'SEND_TO_SERVICE_CENTER',
+    'EXCHANGE_SUPPLIER',
+    'SEND_TO_WAREHOUSE_IR',
+    'RE_QC',
+    'RELOCATION',
+] as const;
+export type InstructionType = (typeof INSTRUCTION_TYPES)[number];
+
+export const INSTRUCTION_TYPE_LABELS: Record<InstructionType, string> = {
+    SEND_TO_MERCHANT: 'Kirim ke Merchant',
+    SEND_TO_CUSTOMER: 'Kirim ke Customer',
+    SEND_TO_SERVICE_CENTER: 'Kirim ke Service Center',
+    EXCHANGE_SUPPLIER: 'Tukar Guling (Supplier)',
+    SEND_TO_WAREHOUSE_IR: 'IR (Inventory Request)',
+    RE_QC: 'QC Ulang',
+    RELOCATION: 'Relokasi',
+};
+
+/** Jenis yang membuat barang keluar dari gudang return. */
+export const SHIPPING_TYPES: readonly InstructionType[] = [
+    'SEND_TO_MERCHANT',
+    'SEND_TO_CUSTOMER',
+    'SEND_TO_SERVICE_CENTER',
+    'EXCHANGE_SUPPLIER',
+    'SEND_TO_WAREHOUSE_IR',
+];
+export const isShippingType = (type: InstructionType) => SHIPPING_TYPES.includes(type);
+
+export type InstructionStatus = 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'REJECTED' | 'CANCELLED';
+export const ACTIVE_INSTRUCTION_STATUSES: InstructionStatus[] = ['OPEN', 'IN_PROGRESS'];
+export const INSTRUCTION_STATUS_LABELS: Record<InstructionStatus, string> = {
+    OPEN: 'Menunggu SC',
+    IN_PROGRESS: 'Dikerjakan',
+    DONE: 'Selesai',
+    REJECTED: 'Ditolak',
+    CANCELLED: 'Dibatalkan',
+};
+
+export const canManageInstruction = (role?: string | null) => role === 'REVERSE_LOGISTIC' || role === 'SUPER_ADMIN';
+export const canHandleInstruction = (role?: string | null) =>
+    role === 'OPERATOR' || role === 'WAREHOUSE_LEAD' || role === 'SUPER_ADMIN';
+
+const optionalText = z.string().trim().max(500).optional().default('');
+
+export const instructionInputSchema = z
+    .object({
+        returnItemId: z.string().min(1, 'Barang wajib dipilih.'),
+        type: z.enum(INSTRUCTION_TYPES, { error: 'Jenis instruksi tidak dikenal.' }),
+        destinationName: optionalText,
+        scheduledDate: z.union([z.iso.date('Tanggal pickup harus YYYY-MM-DD.'), z.literal('')]).optional().default(''),
+        destinationBinCode: optionalText,
+        reason: optionalText,
+        logisticsPartner: optionalText,
+        outboundAwb: optionalText,
+    })
+    .superRefine((v, ctx) => {
+        const require = (ok: string, message: string) => {
+            if (!ok) ctx.addIssue({ code: 'custom', message });
+        };
+        if (isShippingType(v.type)) {
+            require(v.destinationName, 'Tujuan wajib diisi.');
+            require(v.scheduledDate, 'Tanggal pickup wajib diisi.');
+        } else {
+            require(v.reason, 'Alasan wajib diisi.');
+            if (v.type === 'RELOCATION') require(v.destinationBinCode, 'Bin tujuan wajib diisi.');
+        }
+    });
+export type InstructionInput = z.input<typeof instructionInputSchema>;
+export type ParsedInstruction = z.output<typeof instructionInputSchema>;
+
+export const createInstructionsSchema = z.object({
+    instructions: z.array(instructionInputSchema).min(1, 'Minimal 1 barang.').max(1000, 'Maksimal 1000 barang sekali kirim.'),
+});
+
+export const instructionActionSchema = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('CANCEL') }),
+    z.object({ action: z.literal('ACCEPT') }),
+    z.object({ action: z.literal('REJECT'), reason: z.string().trim().min(5, 'Alasan penolakan minimal 5 karakter.') }),
+]);
+export type InstructionAction = z.infer<typeof instructionActionSchema>;
+
+export interface EligibilityItem {
+    handoverComplete: boolean;
+    orderCancelled: boolean;
+    released: boolean;
+    underInvestigation: boolean;
+    hasActiveTicket: boolean;
+}
+
+/** Alasan barang tidak bisa diberi instruksi, atau null bila bisa. */
+export function ineligibleReason(item: EligibilityItem): string | null {
+    if (!item.handoverComplete) return 'Barang belum diterima di gudang.';
+    if (item.orderCancelled) return 'RMA sudah dibatalkan.';
+    if (item.released) return 'Barang sudah keluar dari gudang.';
+    if (item.underInvestigation) return 'Barang sedang diinvestigasi atau dinyatakan hilang.';
+    if (item.hasActiveTicket) return 'Sudah punya tiket instruksi aktif.';
+    return null;
+}
+
+/**
+ * Keputusan outbound: instruksi RL adalah satu-satunya acuan.
+ * `ticketType` adalah jenis tiket aktif barang, null bila tidak ada.
+ */
+export function evaluateOutboundRelease(ticketType: InstructionType | null) {
+    if (!ticketType) return { outcome: 'HOLD_UNSCHEDULED' as const, reason: 'TIDAK ADA instruksi pengiriman dari RL.' };
+    if (!isShippingType(ticketType)) {
+        return {
+            outcome: 'HOLD_MISMATCH' as const,
+            reason: `Instruksi RL yang aktif adalah "${INSTRUCTION_TYPE_LABELS[ticketType]}", bukan pengiriman.`,
+        };
+    }
+    return { outcome: 'OK' as const, reason: null };
+}

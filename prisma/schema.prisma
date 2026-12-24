@@ -21,6 +21,7 @@ enum UserRole {
   WAREHOUSE_LEAD
   QC_INSPECTOR
   OPERATOR
+  REVERSE_LOGISTIC
 }
 
 /// Status investigasi barang yang tidak diterima Packer (Issue #36)
@@ -185,7 +186,9 @@ model User {
   scShipmentValidationsPerformed  ReturnShipment[] @relation("ShipmentScValidatedByUser")
   scShipmentDiscrepanciesResolved ReturnShipment[] @relation("ShipmentScResolvedByUser")
 
-  outboundSchedulesCreated OutboundSchedule[] @relation("OutboundScheduleCreatedByUser")
+  instructionsCreated      RlInstruction[]    @relation("InstructionCreatedByUser")
+  instructionsHandled      RlInstruction[]    @relation("InstructionHandledByUser")
+  instructionsClosed       RlInstruction[]    @relation("InstructionClosedByUser")
   itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
 
   // Investigasi barang yang tidak diterima Packer (Issue #36)
@@ -443,7 +446,7 @@ model ReturnItem {
   packerReceivedBy         User?                     @relation("ItemPackerReceivedByUser", fields: [packerReceivedById], references: [id], onDelete: SetNull)
   packedBy                 User?                     @relation("ItemPackedByUser", fields: [packedById], references: [id], onDelete: SetNull)
   outboundHandoverManifest OutboundHandoverManifest? @relation(fields: [outboundHandoverManifestId], references: [id], onDelete: SetNull)
-  outboundSchedule         OutboundSchedule?
+  instructions             RlInstruction[]
   outboundReleasedBy       User?                     @relation("ItemOutboundReleasedByUser", fields: [outboundReleasedById], references: [id], onDelete: SetNull)
   investigations           ItemInvestigation[]
 
@@ -457,24 +460,60 @@ model ReturnItem {
   @@map("return_items")
 }
 
-/// OutboundSchedule - Jadwal pengeluaran barang harian yang dibuat tim RL (Issue #22, ADR-009)
-model OutboundSchedule {
-  id              String                  @id @default(cuid())
-  returnItemId    String                  @unique
-  scheduledDate   DateTime
-  destinationType OutboundDestinationType
-  destinationName String
-  createdById     String
-  notes           String?
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
+/// Jenis instruksi dari tim Reverse Logistic (Issue #43)
+enum InstructionType {
+  SEND_TO_MERCHANT
+  SEND_TO_CUSTOMER
+  SEND_TO_SERVICE_CENTER
+  EXCHANGE_SUPPLIER
+  SEND_TO_WAREHOUSE_IR
+  RE_QC
+  RELOCATION
+}
 
-  returnItem ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
-  createdBy  User       @relation("OutboundScheduleCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+enum InstructionStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  REJECTED
+  CANCELLED
+}
 
-  @@index([scheduledDate])
-  @@index([destinationType])
-  @@map("outbound_schedules")
+/// RlInstruction - Tiket instruksi RL per barang. Barang tidak bergerak tanpa instruksi.
+model RlInstruction {
+  id               String            @id @default(cuid())
+  ticketNumber     String            @unique /// Format: "TKT-YYYYMMDD-XXXXXX"
+  returnItemId     String
+  /// Berisi returnItemId selama tiket OPEN/IN_PROGRESS, NULL setelah ditutup.
+  /// Unique index-nya menjamin satu barang hanya punya satu tiket aktif.
+  activeKey        String?           @unique
+  type             InstructionType
+  status           InstructionStatus @default(OPEN)
+  destinationName  String?
+  scheduledDate    DateTime?
+  destinationBinId String?
+  reason           String?
+  logisticsPartner String?
+  outboundAwb      String?
+  createdById      String
+  handledById      String?
+  handledAt        DateTime?
+  rejectReason     String?
+  closedById       String?
+  closedAt         DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  returnItem     ReturnItem    @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  destinationBin InventoryBin? @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
+  createdBy      User          @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  handledBy      User?         @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
+  closedBy       User?         @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
+
+  @@index([returnItemId])
+  @@index([status])
+  @@index([type])
+  @@map("rl_instructions")
 }
 
 /// ItemInvestigation - Investigasi barang yang dikembalikan Packer karena fisik tidak diterima (Issue #36).
@@ -649,6 +688,7 @@ model InventoryBin {
   // Relations
   currentItems       ReturnItem[]
   dispositionActions DispositionAction[]
+  instructions       RlInstruction[]
 
   @@unique([binType, zone, rack, level])
   @@index([binType])
