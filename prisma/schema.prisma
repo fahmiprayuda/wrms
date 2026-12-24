@@ -1,6 +1,6 @@
 // ============================================================================
 // WRMS - Warehouse Return Management System
-// Prisma Schema for Reverse Logistics (Blibli Supply Chain Model)
+// Prisma Schema for Reverse Logistics
 // ============================================================================
 
 generator client {
@@ -45,9 +45,9 @@ enum ReceiveMethod {
   MANUAL
 }
 
-/// Tipe Bisnis / Kepemilikan Barang Blibli
+/// Tipe Bisnis / Kepemilikan Barang
 enum TradeType {
-  TD /// Trade Discount (Beli Putus / 1P Gudang Blibli)
+  TD /// Trade Discount (Beli Putus / 1P Gudang)
   TC /// Trade Consignment (Konsinyasi / FBB Titip Gudang)
   CC /// Commission (Pure Marketplace / 3P Drop-ship)
 }
@@ -795,7 +795,7 @@ model AuditLog {
 }
 
 // ============================================================================
-// Dummy Master Data (Simulasi Data Referensi Eksternal OMS / ERP Blibli)
+// Dummy Master Data (Simulasi Data Referensi Eksternal OMS / ERP)
 // ============================================================================
 
 /// MasterRmaOrder - Data referensi RMA dari sistem pusat sebelum paket tiba di gudang

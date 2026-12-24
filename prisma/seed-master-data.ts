@@ -23,7 +23,7 @@ interface MasterSeedOrder {
 }
 
 const COURIERS = [
-  { name: 'Blibli Express Service', prefix: 'BES-JKT-' },
+  { name: 'Internal Express', prefix: 'INX-JKT-' },
   { name: 'JNE Express', prefix: 'JNE' },
   { name: 'SiCepat', prefix: '0042' },
   { name: 'J&T Express', prefix: 'JT-CRG-' },
@@ -66,17 +66,17 @@ const PRODUCT_CATALOG: Array<{
   merchantName: string | null;
   reason: string;
 }> = [
-  // TD (1P Blibli)
-  { sku: 'BLI-ELEC-101', productName: 'Samsung Galaxy A55 5G 8/256GB Awesome Navy', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Segel dus penyok saat pengiriman' },
-  { sku: 'BLI-ELEC-102', productName: 'Sony WH-1000XM5 Wireless Noise Cancelling Headphones', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Customer salah pilih warna' },
-  { sku: 'BLI-ELEC-103', productName: 'LG UltraGear 24GN65R Gaming Monitor 24 Inch 144Hz', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Klaim dead pixel di sudut layar' },
-  { sku: 'BLI-APPL-104', productName: 'Sharp Air Purifier FP-J30Y-B Plasmacluster', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Tombol power macet saat dicoba' },
-  { sku: 'BLI-APPL-105', productName: 'Cosmos Rice Cooker CRJ-323S 1.8 Liter', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Unit tidak memanas sempurna' },
-  { sku: 'BLI-GADG-106', productName: 'Apple iPad 10th Gen Wi-Fi 64GB Silver', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Customer batal beli (COD ditolak)' },
-  { sku: 'BLI-APPL-107', productName: 'Philips Steam Iron GC1418/35 Setrika Uap', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Tangki air bocor halus' },
-  { sku: 'BLI-ELEC-108', productName: 'Logitech MX Master 3S Wireless Mouse Graphite', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Scroll wheel terasa seret' },
-  { sku: 'BLI-GROC-109', productName: 'Dyson V8 Slim Fluffy Cordless Vacuum Cleaner', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Aksesoris nozzle tidak lengkap' },
-  { sku: 'BLI-ELEC-110', productName: 'ASUS Vivobook Go 14 E1404FA Ryzen 5 16/512GB', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Pengiriman gagal, alamat tidak ditemukan' },
+  // TD (1P)
+  { sku: 'SKU-ELEC-101', productName: 'Samsung Galaxy A55 5G 8/256GB Awesome Navy', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Segel dus penyok saat pengiriman' },
+  { sku: 'SKU-ELEC-102', productName: 'Sony WH-1000XM5 Wireless Noise Cancelling Headphones', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Customer salah pilih warna' },
+  { sku: 'SKU-ELEC-103', productName: 'LG UltraGear 24GN65R Gaming Monitor 24 Inch 144Hz', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Klaim dead pixel di sudut layar' },
+  { sku: 'SKU-APPL-104', productName: 'Sharp Air Purifier FP-J30Y-B Plasmacluster', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Tombol power macet saat dicoba' },
+  { sku: 'SKU-APPL-105', productName: 'Cosmos Rice Cooker CRJ-323S 1.8 Liter', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Unit tidak memanas sempurna' },
+  { sku: 'SKU-GADG-106', productName: 'Apple iPad 10th Gen Wi-Fi 64GB Silver', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Customer batal beli (COD ditolak)' },
+  { sku: 'SKU-APPL-107', productName: 'Philips Steam Iron GC1418/35 Setrika Uap', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Tangki air bocor halus' },
+  { sku: 'SKU-ELEC-108', productName: 'Logitech MX Master 3S Wireless Mouse Graphite', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Scroll wheel terasa seret' },
+  { sku: 'SKU-GROC-109', productName: 'Dyson V8 Slim Fluffy Cordless Vacuum Cleaner', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Aksesoris nozzle tidak lengkap' },
+  { sku: 'SKU-ELEC-110', productName: 'ASUS Vivobook Go 14 E1404FA Ryzen 5 16/512GB', tradeType: TradeType.TD, ownershipType: ItemOwnership.FIRST_PARTY, merchantName: null, reason: 'Pengiriman gagal, alamat tidak ditemukan' },
 
   // TC (FBB Konsinyasi)
   { sku: 'FBB-GADG-201', productName: 'Anker Soundcore R50i True Wireless Earbuds', tradeType: TradeType.TC, ownershipType: ItemOwnership.FBB, merchantName: 'Anker Indonesia Official', reason: 'Earbud kiri tidak keluar suara' },

@@ -6,7 +6,7 @@ import { seedQcOptions } from './seed-qc-options';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Starting WRMS database seeding (Blibli Trade Types: TD, TC, CC)...');
+  console.log('🌱 Starting WRMS database seeding (Trade Types: TD, TC, CC)...');
 
   // 1. Clean existing records in dependency order
   await prisma.auditLog.deleteMany();
@@ -114,9 +114,9 @@ async function main() {
     },
   });
 
-  // 6. Master Data Return Orders (sudah ada di database pusat Blibli)
+  // 6. Master Data Return Orders (sudah ada di database pusat)
 
-  // Paket 1: TD (Trade Discount - 1P Blibli) - SUDAH serah terima (dari manifest di atas)
+  // Paket 1: TD (Trade Discount - 1P) - SUDAH serah terima (dari manifest di atas)
   await prisma.returnOrder.create({
     data: {
       rmaNumber: 'RMA100101',
@@ -135,7 +135,7 @@ async function main() {
       returnItems: {
         create: [
           {
-            sku: 'BLI-ELEC-001',
+            sku: 'SKU-ELEC-001',
             productName: 'Xiaomi Smart TV A2 32 Inch HD',
             quantity: 1,
             tradeType: TradeType.TD,
@@ -185,8 +185,8 @@ async function main() {
   await prisma.returnOrder.create({
     data: {
       rmaNumber: 'RMA100103',
-      trackingNumber: 'BES-JKT-88291',
-      courierName: 'Blibli Express Service',
+      trackingNumber: 'INX-JKT-88291',
+      courierName: 'Internal Express',
       senderName: 'Kevin Pratama',
       senderContact: '081377889900',
       tradeType: TradeType.TC,
@@ -231,7 +231,7 @@ async function main() {
       returnItems: {
         create: [
           {
-            sku: 'BLI-APPL-004',
+            sku: 'SKU-APPL-004',
             productName: 'Philips Daily Collection Blender HR2221',
             quantity: 1,
             tradeType: TradeType.TD,

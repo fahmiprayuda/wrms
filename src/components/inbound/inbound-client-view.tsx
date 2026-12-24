@@ -70,7 +70,7 @@ export function InboundClientView({
   const koliInputRef = useRef<HTMLInputElement>(null);
 
   // ─── State Sesi Serah Terima Kurir ───
-  const [logisticsPartner, setLogisticsPartner] = useState('Blibli Express Service');
+  const [logisticsPartner, setLogisticsPartner] = useState('Internal Express');
   const [driverName, setDriverName] = useState('Pak Supardi');
   const [vehiclePlate, setVehiclePlate] = useState('B 9821 BES');
   const [notes, setNotes] = useState('');
@@ -702,7 +702,7 @@ export function InboundClientView({
                   required
                   className="w-full h-9 px-3 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]"
                 >
-                  <option value="Blibli Express Service">Blibli Express Service (BES)</option>
+                  <option value="Internal Express">Internal Express (INX)</option>
                   <option value="JNE Express">JNE Express</option>
                   <option value="SiCepat">SiCepat</option>
                   <option value="J&T Express">J&T Express</option>
@@ -741,7 +741,7 @@ export function InboundClientView({
                 <span className="text-[11px] text-slate-500 font-medium">Contoh Paket Master:</span>
                 <button
                   type="button"
-                  onClick={() => quickScanSample('RMA100103', 'BES-JKT-88291')}
+                  onClick={() => quickScanSample('RMA100103', 'INX-JKT-88291')}
                   className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-[#0A66C2] border border-blue-200 font-mono font-medium hover:bg-blue-100"
                 >
                   Tembak RMA100103 (TC)
@@ -839,7 +839,7 @@ export function InboundClientView({
               {/* Real-time Match Feedback */}
               {isLookingUp && (
                 <div className="text-xs text-[#0A66C2] font-mono flex items-center gap-1.5 animate-pulse">
-                  <span>Mencocokkan kode dengan database master Blibli...</span>
+                  <span>Mencocokkan kode dengan database master...</span>
                 </div>
               )}
 
@@ -847,7 +847,7 @@ export function InboundClientView({
                 <div className="p-3 rounded-md bg-blue-50 border border-blue-200 text-xs flex items-center justify-between">
                   <div className="space-y-0.5">
                     <div className="font-semibold text-slate-900 flex items-center gap-2">
-                      <span>✓ MATCH DATABASE BLIBLI:</span>
+                      <span>✓ MATCH DATABASE MASTER:</span>
                       <span className="font-mono text-[#0A66C2]">{lookupFeedback.rmaNumber}</span>
                     </div>
                     <div className="text-slate-600 font-mono">

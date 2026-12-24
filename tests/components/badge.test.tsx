@@ -27,7 +27,7 @@ describe('UI Badges', () => {
     });
   });
 
-  describe('TradeTypeBadge (Istilah Blibli: TD / TC / CC)', () => {
+  describe('TradeTypeBadge (Istilah Bisnis: TD / TC / CC)', () => {
     it('harus render badge TD untuk Trade Discount', () => {
       render(<TradeTypeBadge type="TD" />);
       expect(screen.getByText('TD')).toBeInTheDocument();

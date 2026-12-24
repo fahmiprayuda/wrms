@@ -7,9 +7,9 @@ import {
 
 describe('InboundService Unit Tests', () => {
   describe('detectCourierFromAwb()', () => {
-    it('harus mengenali Blibli Express Service (BES)', () => {
-      expect(detectCourierFromAwb('BES-JKT-12345')).toBe('Blibli Express Service (BES)');
-      expect(detectCourierFromAwb('BLI-RETURN-99')).toBe('Blibli Express Service (BES)');
+    it('harus mengenali Internal Express (INX)', () => {
+      expect(detectCourierFromAwb('INX-JKT-12345')).toBe('Internal Express (INX)');
+      expect(detectCourierFromAwb('INX-RETURN-99')).toBe('Internal Express (INX)');
     });
 
     it('harus mengenali JNE Express', () => {
@@ -38,8 +38,8 @@ describe('InboundService Unit Tests', () => {
 
   describe('createInboundPayloadSchema', () => {
     const baseValid = {
-      trackingNumber: 'BES-12345',
-      courierName: 'Blibli Express Service',
+      trackingNumber: 'INX-12345',
+      courierName: 'Internal Express',
       senderName: 'Budi Santoso',
       senderContact: '08123456789',
       sku: 'SKU-TEST-001',

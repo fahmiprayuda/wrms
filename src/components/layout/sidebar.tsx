@@ -102,7 +102,7 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 font-medium">
-                Blibli Reverse Logistics
+                Reverse Logistics
               </p>
             </div>
           </Link>

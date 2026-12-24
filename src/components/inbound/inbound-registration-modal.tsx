@@ -62,11 +62,11 @@ export function InboundRegistrationModal({
   // Quick fill demo scenarios
   const applyDemoScenario = (type: '1P' | '3P' | 'FBB') => {
     if (type === '1P') {
-      setTrackingNumber('BES-RET-' + Math.floor(100000 + Math.random() * 900000));
-      setCourierName('Blibli Express Service (BES)');
+      setTrackingNumber('INX-RET-' + Math.floor(100000 + Math.random() * 900000));
+      setCourierName('Internal Express (INX)');
       setSenderName('Dian Kusuma');
       setSenderContact('081288990011');
-      setSku('BLI-GADG-088');
+      setSku('SKU-GADG-088');
       setProductName('Samsung Galaxy Buds2 Pro Graphite');
       setQuantity(1);
       setOwnershipType('FIRST_PARTY');
@@ -186,7 +186,7 @@ export function InboundRegistrationModal({
                 onClick={() => applyDemoScenario('1P')}
                 className="px-2.5 py-1 text-[11px] rounded bg-white border border-slate-300 text-slate-700 hover:border-[#0A66C2] hover:text-[#0A66C2] font-semibold transition-colors"
               >
-                1P (Gudang Blibli)
+                1P (Gudang)
               </button>
               <button
                 type="button"
@@ -221,7 +221,7 @@ export function InboundRegistrationModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="Nomor Resi / AWB Paket"
-                placeholder="Contoh: BES-12345 atau 00428819..."
+                placeholder="Contoh: INX-12345 atau 00428819..."
                 value={trackingNumber}
                 onChange={(e) => handleAwbChange(e.target.value)}
                 isBarcodeScanner
@@ -279,7 +279,7 @@ export function InboundRegistrationModal({
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">1P — Gudang</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Milik Blibli sendiri</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Milik gudang sendiri</div>
                 </button>
 
                 <button

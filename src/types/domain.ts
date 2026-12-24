@@ -3,7 +3,7 @@
  * Shared TypeScript types mirroring Prisma enums and domain concepts.
  */
 
-// ─── TradeType (Istilah Asli Bisnis Blibli) ───
+// ─── TradeType (Istilah Bisnis) ───
 export const TradeType = {
   TD: 'TD',
   TC: 'TC',
@@ -18,12 +18,12 @@ export const TRADE_TYPE_LABELS: Record<
   TD: {
     code: 'TD',
     label: 'Trade Discount (1P)',
-    desc: 'Beli Putus / Stok Gudang Blibli Sendiri',
+    desc: 'Beli Putus / Stok Gudang Sendiri',
   },
   TC: {
     code: 'TC',
     label: 'Trade Consignment (FBB)',
-    desc: 'Konsinyasi / Barang Seller Dititip di Gudang Blibli',
+    desc: 'Konsinyasi / Barang Seller Dititip di Gudang',
   },
   CC: {
     code: 'CC',
@@ -131,7 +131,7 @@ export const GRADE_LABELS: Record<
 // ─── Ownership Labels (Legacy support) ───
 
 export const OWNERSHIP_LABELS: Record<ItemOwnership, { label: string; description: string }> = {
-  FIRST_PARTY: { label: '1P (TD) — Gudang Sendiri', description: 'Barang milik dan distok langsung oleh Blibli.' },
+  FIRST_PARTY: { label: '1P (TD) — Gudang Sendiri', description: 'Barang milik dan distok langsung oleh perusahaan.' },
   MERCHANT: { label: '3P (CC) — Merchant Direct', description: 'Barang milik seller/toko, dikirim langsung oleh seller.' },
-  FBB: { label: 'FBB (TC) — Titip Gudang', description: 'Barang milik seller, dititipkan di gudang Blibli.' },
+  FBB: { label: 'FBB (TC) — Titip Gudang', description: 'Barang milik seller, dititipkan di gudang.' },
 };

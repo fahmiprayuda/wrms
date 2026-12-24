@@ -87,7 +87,7 @@ describe('Inspection Module Unit Tests', () => {
   });
 
   describe('Auto-Disposition Recommendation per Trade Type (Strategy Pattern - ADR-001)', () => {
-    describe('TD / First Party (1P Stok Gudang Blibli)', () => {
+    describe('TD / First Party (1P Stok Gudang)', () => {
       it('Grade A -> RESTOCK ke bin normal', () => {
         const result = DispositionService.determine(ItemOwnership.FIRST_PARTY, InspectionGrade.GRADE_A);
         expect(result.actionType).toBe('RESTOCK');
