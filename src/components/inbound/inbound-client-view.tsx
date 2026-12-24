@@ -10,11 +10,9 @@ import {
   Search,
   Plus,
   RefreshCw,
-  Truck,
   CheckCircle2,
   FileText,
   AlertCircle,
-  Barcode,
   Pencil,
   Trash2,
   Check,
@@ -26,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
 import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
+import { courierMismatch } from '@/lib/courier-match';
 import { HandoverQcModal } from './handover-qc-modal';
 
 interface ReceivedOrderRecord {
@@ -51,6 +50,7 @@ interface ReceivedOrderRecord {
   } | null;
 }
 
+const SCAN_INPUT_CLASS = 'font-mono text-[#0A66C2] font-semibold tracking-wide';
 const INBOUND_SESSION_STORAGE_KEY = 'wrms_inbound_handover_session_v1';
 
 interface InboundClientViewProps {
@@ -65,14 +65,16 @@ export function InboundClientView({
   const [receivedOrders, setReceivedOrders] = useState<ReceivedOrderRecord[]>(initialReceivedOrders);
 
   // ─── Input References (Auto-focus Scanner Loop) ───
+  const driverInputRef = useRef<HTMLInputElement>(null);
   const awbInputRef = useRef<HTMLInputElement>(null);
   const rmaInputRef = useRef<HTMLInputElement>(null);
   const koliInputRef = useRef<HTMLInputElement>(null);
 
   // ─── State Sesi Serah Terima Kurir ───
   const [logisticsPartner, setLogisticsPartner] = useState('Internal Express');
-  const [driverName, setDriverName] = useState('Pak Supardi');
-  const [vehiclePlate, setVehiclePlate] = useState('B 9821 XYZ');
+  const [driverName, setDriverName] = useState('');
+  const [driverMissing, setDriverMissing] = useState(false);
+  const [vehiclePlate, setVehiclePlate] = useState('');
   const [notes, setNotes] = useState('');
 
   // Cell Tembak Barcode
@@ -92,6 +94,8 @@ export function InboundClientView({
       productName?: string;
       tradeType?: string;
       merchantName?: string | null;
+      /** Ekspedisi di data master, hanya untuk kedatangan pertama. */
+      masterCourier?: string | null;
       isSupplementary?: boolean;
       shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
       supplementaryNotes?: string;
@@ -222,6 +226,7 @@ export function InboundClientView({
         i === idx
           ? {
             ...it,
+            masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
             rmaNumber: cleanRma,
             trackingNumber: cleanAwb,
             koliCount: Math.max(1, Number(editKoli) || 1),
@@ -267,11 +272,17 @@ export function InboundClientView({
     router.refresh();
   };
 
-  // Auto focus ke AWB input saat tab serah terima aktif
+  // Data kurir diisi dulu; kalau sudah ada (termasuk dari draft), langsung siap scan AWB.
+  const focusNextInput = () =>
+    setTimeout(() => {
+      const driver = driverInputRef.current;
+      (driver && !driver.value.trim() ? driver : awbInputRef.current)?.focus();
+    }, 30);
+
   useEffect(() => {
-    if (activeTab === 'handover') {
-      awbInputRef.current?.focus();
-    }
+    if (activeTab !== 'handover') return;
+    const timer = focusNextInput();
+    return () => clearTimeout(timer);
   }, [activeTab]);
 
   // Fungsi Lookup Database Master
@@ -290,9 +301,6 @@ export function InboundClientView({
         }
         if (json.data.rmaNumber && !scanRma) {
           setScanRma(json.data.rmaNumber);
-        }
-        if (json.data.courierName && json.data.courierName !== logisticsPartner) {
-          setLogisticsPartner(json.data.courierName);
         }
         return json.data;
       } else {
@@ -362,6 +370,7 @@ export function InboundClientView({
     productName: string;
     tradeType: string;
     merchantName?: string | null;
+    masterCourier?: string | null;
     isSupplementary: boolean;
     shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
     supplementaryNotes: string;
@@ -456,20 +465,10 @@ export function InboundClientView({
       productName,
       tradeType,
       merchantName,
+      masterCourier: lookupFeedback?.courierName,
       isSupplementary: false,
       supplementaryNotes: '',
     });
-  };
-
-  // Quick Demo: Tembak paket sampel yang ada di database
-  const quickScanSample = async (sampleRma: string, sampleAwb: string) => {
-    setScanRma(sampleRma);
-    setScanAwb(sampleAwb);
-    await performLookup(sampleRma);
-    setTimeout(() => {
-      koliInputRef.current?.focus();
-      koliInputRef.current?.select();
-    }, 30);
   };
 
   // Selesaikan Sesi Serah Terima & Cetak Bukti Manifest
@@ -479,8 +478,9 @@ export function InboundClientView({
       return;
     }
 
-    if (!logisticsPartner || !driverName) {
-      alert('Nama logistik dan nama kurir/driver wajib diisi.');
+    if (!driverName.trim()) {
+      setDriverMissing(true);
+      driverInputRef.current?.focus();
       return;
     }
 
@@ -571,6 +571,8 @@ export function InboundClientView({
         });
       }
       setSessionItems([]);
+      setDriverName('');
+      setVehiclePlate('');
       setNotes('');
       setLastScannedNotice(null);
       try {
@@ -586,6 +588,11 @@ export function InboundClientView({
       setIsSubmitting(false);
     }
   };
+
+  // Kedatangan ulang wajar memakai ekspedisi lain, jadi tidak diperingatkan.
+  const scanMismatch = lookupFeedback?.isAlreadyInWarehouse
+    ? null
+    : courierMismatch(logisticsPartner, lookupFeedback?.courierName);
 
   // Total koli di sesi kurir saat ini
   const currentTotalKoli = sessionItems.reduce((acc, it) => acc + it.koliCount, 0);
@@ -612,16 +619,11 @@ export function InboundClientView({
       <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                Inbound & Serah Terima Kurir
-              </h1>
-              <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-[#0A66C2] border border-blue-200">
-                Dock Gate Warehouse
-              </span>
-            </div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              Inbound & Serah Terima Kurir
+            </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Pendataan serah terima kurir logistik, tembak barcode resi & RMA, verifikasi koli fisik, dan penerbitan bukti manifest.
+              Scan paket dari kurir, lalu terbitkan manifest.
             </p>
           </div>
 
@@ -678,25 +680,21 @@ export function InboundClientView({
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: Sesi Serah Terima Kurir (High-Speed Barcode Tembak)      */}
+      {/* TAB 1: Sesi Serah Terima Kurir                                  */}
       {/* ═══════════════════════════════════════════════════════════════ */}
       {activeTab === 'handover' && (
         <div className="space-y-6">
-          {/* Form Header Sesi Serah Terima */}
+          {/* Data kurir dan scan paket */}
           <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
-            <div className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2 border-b border-slate-100 pb-2">
-              <Truck className="w-4 h-4 text-[#0A66C2]" />
-              <span>1. Informasi Kurir & Mitra Ekspedisi yang Hadir</span>
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <div className="min-h-[22px] flex items-center">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Nama Logistik / Ekspedisi<span className="text-rose-500 ml-0.5">*</span>
+                  <label htmlFor="logistics-partner" className="block text-xs font-semibold text-slate-700">
+                    Logistik<span className="text-rose-500 ml-0.5">*</span>
                   </label>
                 </div>
                 <select
+                  id="logistics-partner"
                   value={logisticsPartner}
                   onChange={(e) => setLogisticsPartner(e.target.value)}
                   required
@@ -712,70 +710,43 @@ export function InboundClientView({
               </div>
 
               <Input
-                label="Nama Kurir / Driver"
-                placeholder="Contoh: Pak Supardi / Hendra"
+                ref={driverInputRef}
+                label="Nama Kurir"
                 value={driverName}
-                onChange={(e) => setDriverName(e.target.value)}
+                onChange={(e) => {
+                  setDriverName(e.target.value);
+                  setDriverMissing(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') focusNextInput();
+                }}
+                error={driverMissing ? 'Nama Kurir wajib diisi sebelum manifest terbit.' : undefined}
                 required
               />
 
               <Input
-                label="No. Polisi Kendaraan (Opsional)"
-                placeholder="Contoh: B 1234 ABC"
+                label="No. Polisi (opsional)"
                 value={vehiclePlate}
                 onChange={(e) => setVehiclePlate(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') focusNextInput();
+                }}
               />
             </div>
-          </div>
 
-          {/* Cell Khusus Tembak Barcode */}
-          <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2">
-              <div className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                <Barcode className="w-4 h-4 text-[#0A66C2]" />
-                <span>2. Cell Tembak Barcode Paket (High-Speed Scanner Loop)</span>
-              </div>
-
-              {/* Sample Shortcuts for 1-Click Testing */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-slate-500 font-medium">Contoh Paket Master:</span>
-                <button
-                  type="button"
-                  onClick={() => quickScanSample('RMA100103', 'INX-JKT-88291')}
-                  className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-[#0A66C2] border border-blue-200 font-mono font-medium hover:bg-blue-100"
-                >
-                  Tembak RMA100103 (TC)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickScanSample('RMA100104', 'JT-CRG-110029')}
-                  className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-[#0A66C2] border border-blue-200 font-mono font-medium hover:bg-blue-100"
-                >
-                  Tembak RMA100104 (TD)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickScanSample('RMA100105', 'ANT-99001122')}
-                  className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-[#0A66C2] border border-blue-200 font-mono font-medium hover:bg-blue-100"
-                >
-                  Tembak RMA100105 (CC)
-                </button>
-              </div>
-            </div>
-
-            <form onSubmit={handleAddScannedItem} className="space-y-4">
+            <form onSubmit={handleAddScannedItem} className="space-y-3 pt-4 border-t border-slate-100">
               {/* Perfectly Aligned Input Row */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                 {/* Input AWB */}
                 <div className="sm:col-span-5">
                   <Input
                     ref={awbInputRef}
-                    label="Tembak No. Resi (AWB)"
-                    placeholder="Scan barcode AWB kurir..."
+                    label="No. Resi (AWB)"
+                    placeholder="Scan AWB"
                     value={scanAwb}
                     onChange={(e) => setScanAwb(e.target.value)}
                     onKeyDown={handleAwbKeyDown}
-                    isBarcodeScanner
+                    className={SCAN_INPUT_CLASS}
                     required
                   />
                 </div>
@@ -784,12 +755,12 @@ export function InboundClientView({
                 <div className="sm:col-span-4">
                   <Input
                     ref={rmaInputRef}
-                    label="Tembak Kode RMA (Kode Retur)"
-                    placeholder="Contoh: RMA100103"
+                    label="Kode RMA"
+                    placeholder="Scan RMA"
                     value={scanRma}
                     onChange={(e) => setScanRma(e.target.value)}
                     onKeyDown={handleRmaKeyDown}
-                    isBarcodeScanner
+                    className={SCAN_INPUT_CLASS}
                     required
                   />
                 </div>
@@ -798,7 +769,7 @@ export function InboundClientView({
                 <div className="sm:col-span-2">
                   <Input
                     ref={koliInputRef}
-                    label="Koli Fisik (Jumlah)"
+                    label="Koli"
                     type="number"
                     min="1"
                     max="99"
@@ -816,54 +787,41 @@ export function InboundClientView({
                     variant="primary"
                     size="md"
                     className="w-full h-9 flex items-center justify-center font-bold"
-                    title="Tekan Enter di Koli atau klik untuk simpan (otomatis balik ke AWB)"
+                    title="Tambah paket"
+                    aria-label="Tambah paket"
                   >
                     <Plus className="w-4 h-4" />
                   </Button>
                 </div>
               </div>
 
-              {/* Status Notice & Quick Help */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-2 pt-1">
-                <div className="text-[11px] text-slate-500 font-mono">
-                  💡 <strong>Workflow Cepat:</strong> Scan AWB [Enter] ➔ Scan RMA [Enter] ➔ Isi Koli [Enter] ➔ Pointer otomatis lompat kembali ke AWB!
-                </div>
-
-                {lastScannedNotice && (
-                  <div className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                    {lastScannedNotice}
-                  </div>
-                )}
-              </div>
+              {lastScannedNotice && (
+                <p role="status" className="text-xs text-emerald-700 font-semibold">{lastScannedNotice}</p>
+              )}
 
               {/* Real-time Match Feedback */}
               {isLookingUp && (
                 <div className="text-xs text-[#0A66C2] font-mono flex items-center gap-1.5 animate-pulse">
-                  <span>Mencocokkan kode dengan database master...</span>
+                  <span>Mencocokkan dengan data master...</span>
                 </div>
               )}
 
               {lookupFeedback && !lookupFeedback.notFound && (
-                <div className="p-3 rounded-md bg-blue-50 border border-blue-200 text-xs flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <div className="font-semibold text-slate-900 flex items-center gap-2">
-                      <span>✓ MATCH DATABASE MASTER:</span>
-                      <span className="font-mono text-[#0A66C2]">{lookupFeedback.rmaNumber}</span>
-                    </div>
-                    <div className="text-slate-600 font-mono">
-                      AWB: {lookupFeedback.trackingNumber} • Kurir: {lookupFeedback.courierName}
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    Data Siap Ditautkan
-                  </span>
-                </div>
+                <p className="text-xs text-slate-600">
+                  ✓ Cocok dengan data master:{' '}
+                  <strong className="font-mono text-[#0A66C2]">{lookupFeedback.rmaNumber}</strong> · {lookupFeedback.courierName}
+                  {scanMismatch && (
+                    <span className="ml-1.5 font-semibold text-amber-700">
+                      (Logistik yang dipilih: {logisticsPartner})
+                    </span>
+                  )}
+                </p>
               )}
 
               {lookupFeedback?.notFound && (
                 <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-1.5">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Kode <strong>&quot;{lookupFeedback.query}&quot;</strong> tidak ditemukan di database master, namun tetap bisa dicatat sebagai titipan kurir.</span>
+                  <span>Kode <strong>&quot;{lookupFeedback.query}&quot;</strong> tidak ada di data master, tetapi tetap bisa diterima.</span>
                 </div>
               )}
             </form>
@@ -872,22 +830,13 @@ export function InboundClientView({
           {/* Staging Table Paket yang Diserahterimakan pada Sesi Ini */}
           <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                  3. Daftar Paket yang Sedang Diserahterimakan di Meja Sesi
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Paket fisik yang sudah ditembak barcode oleh kurir / admin pada sesi saat ini.
-                </p>
-              </div>
+              <h3 className="text-sm font-bold text-slate-900">Daftar Paket</h3>
 
               <div className="flex items-center gap-3 flex-wrap">
-                <div className="text-right font-mono">
-                  <div className="text-[10px] text-slate-500 uppercase">Total Koli Sesi Ini</div>
-                  <div className="text-sm font-bold text-[#0A66C2]">
-                    {currentTotalKoli} Koli ({sessionItems.length} Paket)
-                  </div>
-                </div>
+                <span className="text-xs text-slate-600">
+                  <strong className="text-slate-900">{sessionItems.length}</strong> paket ·{' '}
+                  <strong className="text-slate-900">{currentTotalKoli}</strong> koli
+                </span>
 
                 {sessionItems.length > 0 && (
                   <Button
@@ -912,19 +861,15 @@ export function InboundClientView({
                   className="gap-1.5"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>Selesaikan & Terbitkan Bukti Manifest</span>
+                  <span>Selesai & Terbitkan Manifest</span>
                 </Button>
               </div>
             </div>
 
             {sessionItems.length === 0 ? (
-              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-lg space-y-2">
-                <Barcode className="w-8 h-8 text-slate-300 mx-auto" />
-                <div className="text-xs font-semibold text-slate-600">Belum ada paket yang ditembak barcode</div>
-                <div className="text-[11px] text-slate-400">
-                  Gunakan form tembak barcode di atas atau klik salah satu contoh paket master untuk memulai.
-                </div>
-              </div>
+              <p className="text-center py-8 border border-dashed border-slate-200 rounded-lg text-xs text-slate-500">
+                Belum ada paket yang di-scan.
+              </p>
             ) : (
               <div className="border border-slate-200 rounded-md overflow-hidden">
                 <table className="w-full text-left text-xs border-collapse">
@@ -957,7 +902,14 @@ export function InboundClientView({
                                 className="w-36 px-2 py-1 text-xs font-mono border border-[#0A66C2] rounded bg-white text-slate-900 focus:outline-none"
                               />
                             ) : (
-                              item.trackingNumber
+                              <>
+                                {item.trackingNumber}
+                                {courierMismatch(logisticsPartner, item.masterCourier) && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800">
+                                    Data master: {item.masterCourier}
+                                  </span>
+                                )}
+                              </>
                             )}
                           </td>
                           <td className="py-2.5 px-3 font-mono font-bold text-[#0A66C2]">
@@ -1205,7 +1157,7 @@ export function InboundClientView({
       />
 
       {/* Modal Bukti Serah Terima Resmi */}
-      <SuratJalanDialog type="kurir-inbound" manifest={generatedManifest} onClose={() => setGeneratedManifest(null)} />
+      <SuratJalanDialog type="kurir-inbound" manifest={generatedManifest} onClose={() => { setGeneratedManifest(null); focusNextInput(); }} />
 
       {/* Modal Surat Jalan Serah Terima ke Tim QC */}
       <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />

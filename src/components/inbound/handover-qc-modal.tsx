@@ -73,8 +73,6 @@ export function HandoverQcModal({
   const isCandidatePending = (o: QcHandoverCandidate) =>
     o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
 
-  const pendingQcOrders = receivedOrders.filter(isCandidatePending);
-
   const handleScanCrosscheck = (rawCode?: string) => {
     const code = (rawCode ?? scanCode).trim();
     setScanError(null);
@@ -196,28 +194,6 @@ export function HandoverQcModal({
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-5">
-          {/* Sample Shortcuts */}
-          {pendingQcOrders.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-slate-500 font-medium">
-                Contoh Siap Crosscheck:
-              </span>
-              {pendingQcOrders
-                .filter((o) => !stagingOrders.some((s) => s.id === o.id))
-                .slice(0, 3)
-                .map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    onClick={() => handleScanCrosscheck(o.rmaNumber)}
-                    className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-[#0A66C2] border border-blue-200 font-mono font-medium hover:bg-blue-100"
-                  >
-                    Tembak {o.rmaNumber}
-                  </button>
-                ))}
-            </div>
-          )}
-
           {/* Scanner Input */}
           <form
             onSubmit={(e) => {
