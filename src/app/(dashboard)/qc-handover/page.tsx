@@ -1,4 +1,5 @@
 import React from 'react';
+import { RlExecutionService } from '@/services/rl-execution-service';
 import { prisma } from '@/lib/prisma';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PackerService } from '@/services/packer-service';
@@ -26,6 +27,7 @@ export default async function QcHandoverPage() {
     packerManifests,
     investigations,
     session,
+    reQcTickets,
   ] = await Promise.all([
     WarehouseHandoverService.getReadyForScHandover(),
     WarehouseHandoverService.getWarehouseManifests(),
@@ -37,6 +39,7 @@ export default async function QcHandoverPage() {
     PackerService.getPackerManifestsForQc(),
     InvestigationService.getInvestigations(),
     auth(),
+    RlExecutionService.getReQcAwaitingReturn(),
   ]);
 
   return (
@@ -53,6 +56,7 @@ export default async function QcHandoverPage() {
       investigationsActive={investigations.active as any}
       investigationsClosed={investigations.closed as any}
       currentRole={session?.user?.role ?? null}
+      reQcTickets={reQcTickets}
     />
   );
 }

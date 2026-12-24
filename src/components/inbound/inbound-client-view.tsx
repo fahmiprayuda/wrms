@@ -26,9 +26,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
-import { HandoverManifestModal } from './handover-manifest-modal';
+import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
 import { HandoverQcModal } from './handover-qc-modal';
-import { HandoverQcManifestModal } from './handover-qc-manifest-modal';
 
 interface ManifestOrderItem {
   id: string;
@@ -1253,16 +1252,10 @@ export function InboundClientView({
       />
 
       {/* Modal Bukti Serah Terima Resmi */}
-      <HandoverManifestModal
-        manifest={generatedManifest}
-        onClose={() => setGeneratedManifest(null)}
-      />
+      <SuratJalanDialog type="kurir-inbound" manifest={generatedManifest} onClose={() => setGeneratedManifest(null)} />
 
       {/* Modal Surat Jalan Serah Terima ke Tim QC */}
-      <HandoverQcManifestModal
-        manifest={generatedQcManifest}
-        onClose={() => setGeneratedQcManifest(null)}
-      />
+      <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />
 
       {/* Pop-up Alert Deteksi Kedatangan Ulang (Susulan / Balikan SC / Balikan MP) */}
       {repeatAlertModal && (

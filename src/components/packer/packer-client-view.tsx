@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -89,7 +90,7 @@ export function PackerClientView({
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [selectedOutboundId, setSelectedOutboundId] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+    const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string; outboundManifestId?: string } | null>(null);
     const [weight, setWeight] = useState('');
 
     // Sinkronkan state lokal dengan data server setelah router.refresh() (props berubah).
@@ -282,7 +283,11 @@ export function PackerClientView({
 
             setPacked((prev) => prev.filter((item) => !selected.has(item.id)));
             setSelected(new Set());
-            setMessage({ type: 'success', text: `${json.message} Outbound mengonfirmasi penerimaan di halaman Outbound.` });
+            setMessage({
+                type: 'success',
+                outboundManifestId: json.data?.id,
+                text: `${json.message} Outbound mengonfirmasi penerimaan di halaman Outbound.`,
+            });
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
@@ -385,6 +390,7 @@ export function PackerClientView({
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     )}
                     <span>{message.text}</span>
+                    {message.outboundManifestId && <PrintLink type="packer-outbound" id={message.outboundManifestId} />}
                 </div>
             )}
 

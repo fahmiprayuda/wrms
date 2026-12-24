@@ -215,3 +215,8 @@
   - **Koli** (`Koli`, relasi lewat `packageCode`): wajib ditimbang, diserahkan utuh, dan boleh berisi beberapa RMA hanya bila jenis, tujuan, dan logistik instruksinya sama (`src/lib/koli.ts`).
   - **AWB** wajib per RMA kecuali Tukar Guling dan IR; RL bisa melengkapinya di tiket aktif, atau Outbound mengisinya saat serah terima.
   - **UI**: `/outbound` (konfirmasi terima, serah ke kurir) dan `/outbound-register` (tabel + export xlsx).
+- **[2026-12-24] Milestone: Surat Jalan Seragam & Arsip Lengkap (Issue #49)**:
+  - **Satu format** untuk semua serah terima di `/surat-jalan/[type]/[id]` (di luar layout dashboard). `SuratJalanService` menyusun isinya; dua modal cetak lama dihapus.
+  - **Cetak ulang = isi saat diserahkan**: manifest Packer dibaca dari audit log; manifest QC→SC disaring dengan `wasOnScRoute`.
+  - **QC ulang** punya manifest dua arah (`ReQcManifest`), bisa banyak tiket. QC → SC adalah langkah baru di `/qc-handover`; SC baru bisa menerima kembali setelahnya.
+  - **Manifest History** menampilkan semua jenis (300 terbaru per jenis).

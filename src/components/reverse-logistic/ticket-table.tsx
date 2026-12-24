@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -26,6 +27,8 @@ export interface TicketRow {
   createdAt: string | Date;
   sentToQcAt: string | Date | null;
   qcDoneAt: string | Date | null;
+  reQcSentManifestId: string | null;
+  reQcReturnManifestId: string | null;
   destinationBin: { code: string } | null;
   createdBy: { name: string };
   handledBy: { name: string } | null;
@@ -48,6 +51,7 @@ const stepOf = (t: TicketRow) =>
   nextExecutionStep({
     ...t,
     inStorage: Boolean(t.returnItem.currentBin) && t.returnItem.packingStatus === 'NOT_APPLICABLE',
+    returnedByQc: Boolean(t.reQcReturnManifestId),
   });
 
 export function TicketTable({
@@ -56,6 +60,7 @@ export function TicketTable({
   canAct,
   packers = [],
 }: {
+  /** Petugas aktif; dipakai untuk penerima Packer maupun QC. */
   tickets: TicketRow[];
   mode: 'rl' | 'sc';
   canAct: boolean;
@@ -68,6 +73,8 @@ export function TicketTable({
   const [status, setStatus] = useState('ALL');
   const [picked, setPicked] = useState<string[]>([]);
   const [packerId, setPackerId] = useState('');
+  const [qcId, setQcId] = useState('');
+  const [issued, setIssued] = useState<{ type: 'packer' | 'qc-ulang'; id: string; message: string } | null>(null);
   const [edit, setEdit] = useState<{ id: string; scheduledDate: string; logisticsPartner: string; outboundAwb: string } | null>(null);
 
   const rows = tickets.filter((t) => (type === 'ALL' || t.type === type) && (status === 'ALL' || t.status === status));
@@ -75,7 +82,16 @@ export function TicketTable({
   // Hanya tiket yang masih bisa diserahkan yang dihitung, supaya pilihan lama tidak ikut terkirim.
   const readyForPacker = picked.filter((id) => tickets.some((t) => t.id === id && stepOf(t) === 'HAND_TO_PACKER'));
 
-  async function send(busyKey: string, url: string, method: string, body: object): Promise<boolean> {
+  const readyForQc = picked.filter((id) => tickets.some((t) => t.id === id && stepOf(t) === 'SEND_TO_QC'));
+  const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+
+  async function send(
+    busyKey: string,
+    url: string,
+    method: string,
+    body: object,
+    slip?: 'packer' | 'qc-ulang'
+  ): Promise<boolean> {
     setBusyId(busyKey);
     setError(null);
     try {
@@ -84,7 +100,9 @@ export function TicketTable({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error((await res.json()).error);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      if (slip) setIssued({ type: slip, id: json.data.id, message: json.message });
       router.refresh();
       return true;
     } catch (e) {
@@ -131,6 +149,29 @@ export function TicketTable({
         <span className="text-xs text-slate-500">{rows.length} tiket</span>
         {error && <span role="alert" className="text-xs font-medium text-rose-700">{error}</span>}
       </div>
+      {issued && (
+        <p className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 text-xs font-medium text-emerald-700">
+          {issued.message} <PrintLink type={issued.type} id={issued.id} />
+        </p>
+      )}
+      {canAct && mode === 'sc' && readyForQc.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 bg-blue-50/50 text-xs">
+          <strong>{readyForQc.length} barang untuk QC ulang</strong>
+          <select aria-label="Petugas QC" value={qcId} onChange={(e) => setQcId(e.target.value)} className={fieldClass}>
+            <option value="">Pilih petugas QC</option>
+            {packers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <Button
+            size="sm"
+            disabled={!qcId || busyId === 'bulk'}
+            onClick={() =>
+              send('bulk', '/api/re-qc-handover', 'POST', { direction: 'SC_TO_QC', ticketIds: readyForQc, receiverId: qcId }, 'qc-ulang')
+            }
+          >
+            Serahkan ke QC
+          </Button>
+        </div>
+      )}
       {canAct && mode === 'sc' && readyForPacker.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 bg-blue-50/50 text-xs">
           <strong>{readyForPacker.length} barang dipilih</strong>
@@ -141,7 +182,7 @@ export function TicketTable({
           <Button
             size="sm"
             disabled={!packerId || busyId === 'bulk'}
-            onClick={() => send('bulk', '/api/reverse-logistic/handover', 'POST', { ticketIds: readyForPacker, packerId })}
+            onClick={() => send('bulk', '/api/reverse-logistic/handover', 'POST', { ticketIds: readyForPacker, packerId }, 'packer')}
           >
             Serahkan ke Packer
           </Button>
@@ -179,6 +220,8 @@ export function TicketTable({
                   {(t.logisticsPartner || t.outboundAwb) && <div>{t.logisticsPartner} {t.outboundAwb}</div>}
                   {t.reason && <div className="text-slate-500">{t.reason}</div>}
                   {t.rejectReason && <div className="text-rose-700">Ditolak: {t.rejectReason}</div>}
+                  {t.reQcSentManifestId && <div><PrintLink type="qc-ulang" id={t.reQcSentManifestId} label="Surat jalan ke QC" /></div>}
+                  {t.reQcReturnManifestId && <div><PrintLink type="qc-ulang" id={t.reQcReturnManifestId} label="Surat jalan dari QC" /></div>}
                   {edit?.id === t.id && (
                     <form onSubmit={saveShipping} className="mt-2 flex flex-col gap-1.5">
                       <input type="date" required aria-label="Tanggal pickup" value={edit.scheduledDate} onChange={(e) => setEdit({ ...edit, scheduledDate: e.target.value })} className={fieldClass} />
@@ -207,7 +250,7 @@ export function TicketTable({
                       <input
                         type="checkbox"
                         checked={picked.includes(t.id)}
-                        onChange={() => setPicked((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))}
+                        onChange={() => togglePick(t.id)}
                       />
                       Serahkan ke Packer
                     </label>
@@ -216,9 +259,13 @@ export function TicketTable({
                     <Button size="sm" disabled={busyId === t.id} onClick={() => withBin(t.id, 'RELOCATE')}>Pindahkan</Button>
                   )}
                   {canAct && mode === 'sc' && stepOf(t) === 'SEND_TO_QC' && (
-                    <Button size="sm" disabled={busyId === t.id} onClick={() => execute(t.id, { action: 'SEND_TO_QC' })}>Serahkan ke QC</Button>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={picked.includes(t.id)} onChange={() => togglePick(t.id)} />
+                      Serahkan ke QC
+                    </label>
                   )}
                   {mode === 'sc' && stepOf(t) === 'WAITING_QC' && <span className="text-slate-500">Menunggu hasil QC</span>}
+                  {mode === 'sc' && stepOf(t) === 'WAITING_RETURN' && <span className="text-slate-500">Menunggu diserahkan QC</span>}
                   {canAct && mode === 'sc' && stepOf(t) === 'RECEIVE_FROM_QC' && (
                     <Button size="sm" disabled={busyId === t.id} onClick={() => withBin(t.id, 'RECEIVE_FROM_QC')}>Terima kembali</Button>
                   )}

@@ -193,6 +193,8 @@ model User {
   itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
   kolisWeighed             Koli[]                    @relation("KoliWeighedByUser")
   courierManifestsSent     CourierHandoverManifest[] @relation("CourierManifestHandedOverByUser")
+  reQcManifestsSent        ReQcManifest[]            @relation("ReQcManifestHandedOverByUser")
+  reQcManifestsReceived    ReQcManifest[]            @relation("ReQcManifestReceivedByUser")
 
   // Investigasi barang yang tidak diterima Packer (Issue #36)
   investigationsOpened      ItemInvestigation[] @relation("InvestigationOpenedByUser")
@@ -503,7 +505,9 @@ model RlInstruction {
   logisticsPartner String?
   outboundAwb      String?
   sentToQcAt       DateTime? /// QC ulang: SC menyerahkan fisik ke QC
-  qcDoneAt         DateTime? /// QC ulang: QC selesai, menunggu SC menyimpan kembali
+  qcDoneAt         DateTime? /// QC ulang: QC selesai, menunggu QC menyerahkan kembali
+  reQcSentManifestId   String? /// Surat jalan SC -> QC
+  reQcReturnManifestId String? /// Surat jalan QC -> SC; SC baru bisa menerima setelah terisi
   createdById      String
   handledById      String?
   handledAt        DateTime?
@@ -518,6 +522,8 @@ model RlInstruction {
   createdBy      User          @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
   handledBy      User?         @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
   closedBy       User?         @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
+  reQcSentManifest   ReQcManifest? @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
+  reQcReturnManifest ReQcManifest? @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
 
   @@index([returnItemId])
   @@index([status])
@@ -640,6 +646,31 @@ model CourierHandoverManifest {
 
   @@index([createdAt])
   @@map("courier_handover_manifests")
+}
+
+enum ReQcDirection {
+  SC_TO_QC
+  QC_TO_SC
+}
+
+/// ReQcManifest - Surat jalan QC ulang, dua arah; bisa berisi banyak tiket (Issue #49)
+model ReQcManifest {
+  id             String        @id @default(cuid())
+  manifestNumber String        @unique /// Format: "RQC-MNF-YYYYMMDD-XXXX"
+  direction      ReQcDirection
+  handedOverById String
+  receivedById   String
+  notes          String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  handedOverBy    User            @relation("ReQcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  receivedBy      User            @relation("ReQcManifestReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
+  sentTickets     RlInstruction[] @relation("ReQcSentTickets")
+  returnedTickets RlInstruction[] @relation("ReQcReturnedTickets")
+
+  @@index([createdAt])
+  @@map("re_qc_manifests")
 }
 
 /// QcConfigOption - Master konfigurasi dinamis Kategori & Action QC (dikelola Super Admin)

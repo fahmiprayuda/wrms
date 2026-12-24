@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -139,6 +140,7 @@ export function QcScHandoverView({
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
+    manifestId?: string;
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -357,6 +359,7 @@ export function QcScHandoverView({
       }
       setFeedback({
         type: 'success',
+        manifestId: json.data?.id,
         message:
           json.message ||
           'Manifest serah terima QC → Stock Control berhasil dibuat!',
@@ -518,6 +521,7 @@ export function QcScHandoverView({
             <AlertCircle className="w-4 h-4 shrink-0" />
           )}
           <span>{feedback.message}</span>
+          {feedback.manifestId && <PrintLink type="qc-sc" id={feedback.manifestId} />}
         </div>
       )}
 

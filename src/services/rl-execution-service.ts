@@ -5,11 +5,16 @@ import {
     canHandleInstruction,
     executeInstructionSchema,
     handToPackerSchema,
+    reQcHandoverSchema,
+    canReturnFromQc,
     nextExecutionStep,
     type NextStep,
 } from '@/lib/rl-instruction';
+import { generateHandoverManifestNumber } from '@/constants/rma';
+import { startOfWibDay } from '@/lib/wib';
 import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
+import { SC_PACKER_NOTE } from '@/lib/surat-jalan';
 
 type Tx = Prisma.TransactionClient;
 
@@ -32,6 +37,7 @@ function assertStep(ticket: Ticket, expected: NextStep) {
         status: ticket.status,
         sentToQcAt: ticket.sentToQcAt,
         qcDoneAt: ticket.qcDoneAt,
+        returnedByQc: Boolean(ticket.reQcReturnManifestId),
         inStorage: Boolean(ticket.returnItem.currentBinId) && ticket.returnItem.packingStatus === 'NOT_APPLICABLE',
     });
     if (step !== expected) throw new Error(`${ticket.ticketNumber}: aksi ini tidak berlaku untuk tiket saat ini. ${STALE}`);
@@ -102,25 +108,6 @@ export class RlExecutionService {
                 }
                 await moveToBin(tx, ticket, command.binCode, userId);
                 await closeTicket(tx, ticket, userId);
-            } else if (command.action === 'SEND_TO_QC') {
-                assertStep(ticket, 'SEND_TO_QC');
-                if (!item.currentGrade) throw new Error('Barang ini belum pernah di-QC, jadi belum bisa QC ulang.');
-                if (item.packerHandoverManifestId) throw new Error('Barang sudah diserahkan ke Packer.');
-
-                const { count } = await tx.rlInstruction.updateMany({
-                    where: { id: ticket.id, status: 'IN_PROGRESS', sentToQcAt: null },
-                    data: { sentToQcAt: new Date() },
-                });
-                if (count === 0) throw new Error(STALE);
-                if (item.currentBinId) {
-                    await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
-                    await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
-                }
-                await tx.returnOrder.update({
-                    where: { id: item.returnOrderId },
-                    data: { needsReQc: true, reQcReason: `${ticket.ticketNumber}: ${ticket.reason ?? 'QC ulang dari RL'}` },
-                });
-                await audit(tx, item.id, 'RE_QC_SENT_TO_QC', { ticketNumber: ticket.ticketNumber }, userId);
             } else {
                 assertStep(ticket, 'RECEIVE_FROM_QC');
                 await moveToBin(tx, ticket, command.binCode, userId);
@@ -152,12 +139,106 @@ export class RlExecutionService {
 
             const manifest = await createPackerHandoverWithinTx(
                 tx,
-                { receivedByPackerId: packerId, returnItemIds: itemIds, notes: 'Instruksi RL (dari Stock Control)' },
+                { receivedByPackerId: packerId, returnItemIds: itemIds, notes: SC_PACKER_NOTE },
                 userId,
                 itemIds,
                 new Date()
             );
-            return manifest!.manifestNumber;
+            return { id: manifest!.id, manifestNumber: manifest!.manifestNumber };
         }, { timeout: 30_000 });
+    }
+
+    /** QC ulang dua arah: SC menyerahkan ke QC, atau QC mengembalikan ke SC. */
+    static async handoverReQc(input: unknown, userId: string, role?: string | null) {
+        const data = reQcHandoverSchema.parse(input);
+        const toQc = data.direction === 'SC_TO_QC';
+        if (toQc ? !canHandleInstruction(role) : !canReturnFromQc(role)) {
+            throw new Error(toQc ? FORBIDDEN : 'Hanya tim QC yang dapat menyerahkan hasil QC ulang.');
+        }
+        const now = new Date();
+
+        return await prisma.$transaction(async (tx) => {
+            const receiver = await tx.user.findUnique({ where: { id: data.receiverId }, select: { isActive: true } });
+            if (!receiver?.isActive) throw new Error('Petugas penerima tidak ditemukan atau tidak aktif.');
+
+            const tickets: Ticket[] = [];
+            for (const id of new Set(data.ticketIds)) {
+                const ticket = await loadTicket(tx, id);
+                assertStep(ticket, toQc ? 'SEND_TO_QC' : 'WAITING_RETURN');
+                tickets.push(ticket);
+            }
+
+            const countToday = await tx.reQcManifest.count({ where: { createdAt: { gte: startOfWibDay(now) } } });
+            const manifest = await tx.reQcManifest.create({
+                data: {
+                    manifestNumber: generateHandoverManifestNumber('RQC', countToday),
+                    direction: data.direction,
+                    handedOverById: userId,
+                    receivedById: data.receiverId,
+                    notes: data.notes || null,
+                },
+            });
+
+            for (const ticket of tickets) {
+                const item = ticket.returnItem;
+                if (toQc) {
+                    if (!item.currentGrade) {
+                        throw new Error(`${ticket.ticketNumber}: barang belum pernah di-QC, jadi belum bisa QC ulang.`);
+                    }
+                    if (item.packerHandoverManifestId) {
+                        throw new Error(`${ticket.ticketNumber}: barang sudah diserahkan ke Packer.`);
+                    }
+                }
+                // Syarat di klausa update supaya satu tiket tidak diserahkan dua kali.
+                const { count } = await tx.rlInstruction.updateMany({
+                    where: {
+                        id: ticket.id,
+                        status: 'IN_PROGRESS',
+                        ...(toQc ? { sentToQcAt: null } : { reQcReturnManifestId: null }),
+                    },
+                    data: toQc
+                        ? { sentToQcAt: now, reQcSentManifestId: manifest.id }
+                        : { reQcReturnManifestId: manifest.id },
+                });
+                if (count === 0) throw new Error(STALE);
+
+                if (toQc) {
+                    if (item.currentBinId) {
+                        await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+                        await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
+                    }
+                    await tx.returnOrder.update({
+                        where: { id: item.returnOrderId },
+                        data: { needsReQc: true, reQcReason: `${ticket.ticketNumber}: ${ticket.reason ?? 'QC ulang dari RL'}` },
+                    });
+                }
+                await audit(
+                    tx,
+                    item.id,
+                    toQc ? 'RE_QC_SENT_TO_QC' : 'RE_QC_RETURNED_TO_SC',
+                    { ticketNumber: ticket.ticketNumber, manifestNumber: manifest.manifestNumber },
+                    userId
+                );
+            }
+            return { id: manifest.id, manifestNumber: manifest.manifestNumber };
+        }, { timeout: 30_000 });
+    }
+
+    /** Barang yang selesai QC ulang dan menunggu diserahkan QC ke Stock Control. */
+    static async getReQcAwaitingReturn() {
+        return await prisma.rlInstruction.findMany({
+            where: { type: 'RE_QC', status: 'IN_PROGRESS', qcDoneAt: { not: null }, reQcReturnManifestId: null },
+            orderBy: { qcDoneAt: 'asc' },
+            include: {
+                returnItem: {
+                    select: {
+                        sku: true,
+                        productName: true,
+                        quantity: true,
+                        returnOrder: { select: { rmaNumber: true } },
+                    },
+                },
+            },
+        });
     }
 }

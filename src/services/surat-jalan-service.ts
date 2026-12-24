@@ -1,0 +1,455 @@
+/** Menyusun isi surat jalan dan daftar arsipnya (Issue #49). Hanya membaca. */
+import { prisma } from '@/lib/prisma';
+import { SHIP_OUT_DISPOSITION_TYPES } from '@/constants/rma';
+import {
+    SC_PACKER_NOTE,
+    SURAT_JALAN_TITLES,
+    formatKg,
+    sumQty,
+    wasOnScRoute,
+    type SuratJalan,
+    type SuratJalanType,
+} from '@/lib/surat-jalan';
+
+const person = { select: { name: true } } as const;
+const ITEM_COLUMNS = ['No RMA', 'SKU', 'Nama Produk', 'Qty'];
+const itemCells = (rmaNumber: string, i: { sku: string; productName: string; quantity: number }) => [
+    rmaNumber,
+    i.sku,
+    i.productName,
+    i.quantity,
+];
+const itemTotals = (items: { quantity: number }[]) => [`${items.length} barang`, `${sumQty(items)} pcs`];
+
+interface Package {
+    rmaNumber: string;
+    /** No RMA seperti yang dicetak. */
+    label: string;
+    awb: string;
+    courierName: string;
+    koli: number;
+}
+
+/** Paket pada manifest Inbound: per kedatangan, ditambah data lama yang belum punya kedatangan. */
+function packagesOf(manifest: {
+    returnShipments: {
+        shipmentType: string;
+        trackingNumber: string;
+        courierName: string;
+        koliCount: number;
+        returnOrder: { rmaNumber: string };
+    }[];
+    returnOrders: { rmaNumber: string; trackingNumber: string; courierName: string; koliCount: number }[];
+}): Package[] {
+    const fromShipments = manifest.returnShipments.map((s) => ({
+        rmaNumber: s.returnOrder.rmaNumber,
+        label: s.shipmentType === 'SUPPLEMENTARY' ? `${s.returnOrder.rmaNumber} (SUSULAN)` : s.returnOrder.rmaNumber,
+        awb: s.trackingNumber,
+        courierName: s.courierName,
+        koli: s.koliCount,
+    }));
+    const covered = new Set(fromShipments.map((p) => p.rmaNumber));
+    const legacy = manifest.returnOrders
+        .filter((o) => !covered.has(o.rmaNumber))
+        .map((o) => ({ rmaNumber: o.rmaNumber, label: o.rmaNumber, awb: o.trackingNumber, courierName: o.courierName, koli: o.koliCount }));
+    return [...fromShipments, ...legacy];
+}
+const packageTotals = (p: Package[]) => [`${p.length} paket`, `${p.reduce((n, x) => n + x.koli, 0)} koli`];
+
+const packageInclude = {
+    returnShipments: { include: { returnOrder: { select: { rmaNumber: true } } } },
+    returnOrders: true,
+} as const;
+
+async function courierInbound(id: string) {
+    const m = await prisma.handoverManifest.findUnique({
+        where: { id },
+        include: { receivedBy: person, ...packageInclude },
+    });
+    if (!m) return null;
+    const packages = packagesOf(m);
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: `Kurir ${m.logisticsPartner}`, name: m.driverName },
+        to: { role: 'Inbound', name: m.receivedBy.name },
+        meta: [
+            ['Logistik', m.logisticsPartner],
+            ['Driver', [m.driverName, m.driverPhone].filter(Boolean).join(' · ')],
+            ['No Polisi', m.vehiclePlate ?? '-'],
+        ] as [string, string][],
+        columns: ['No RMA', 'No AWB', 'Koli'],
+        rows: packages.map((p) => [p.label, p.awb, p.koli]),
+        totals: packageTotals(packages),
+        notes: m.notes,
+    };
+}
+
+async function inboundQc(id: string) {
+    const m = await prisma.qcHandoverManifest.findUnique({
+        where: { id },
+        include: { handedOverBy: person, ...packageInclude },
+    });
+    if (!m) return null;
+    const packages = packagesOf(m);
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: 'Inbound', name: m.handedOverBy.name },
+        to: { role: 'Quality Control', name: m.receivedByQcName ?? '' },
+        meta: [] as [string, string][],
+        columns: ['No RMA', 'No AWB', 'Ekspedisi', 'Koli'],
+        rows: packages.map((p) => [p.label, p.awb, p.courierName, p.koli]),
+        totals: packageTotals(packages),
+        notes: m.notes,
+    };
+}
+
+const scItemInclude = {
+    returnItems: {
+        include: {
+            dispositionActions: {
+                where: { actionType: { in: [...SHIP_OUT_DISPOSITION_TYPES] } },
+                select: { executedAt: true },
+            },
+        },
+    },
+};
+
+async function qcSc(id: string) {
+    const m = await prisma.warehouseHandoverManifest.findUnique({
+        where: { id },
+        include: {
+            handedOverBy: person,
+            returnShipments: {
+                orderBy: { shipmentSeq: 'asc' },
+                include: { returnOrder: { include: scItemInclude } },
+            },
+            returnOrders: { where: { shipments: { none: {} } }, include: scItemInclude },
+        },
+    });
+    if (!m) return null;
+
+    // Satu RMA bisa punya beberapa kedatangan di manifest yang sama: barang ditulis sekali.
+    const orders = new Map<string, { order: (typeof m.returnOrders)[number]; weightKg: number | null }>();
+    for (const o of m.returnOrders) orders.set(o.id, { order: o, weightKg: o.weightKg });
+    for (const s of m.returnShipments) orders.set(s.returnOrderId, { order: s.returnOrder, weightKg: s.weightKg });
+
+    const items: { quantity: number }[] = [];
+    const rows = [...orders.values()].flatMap(({ order, weightKg }) =>
+        order.returnItems
+            .filter((i) =>
+                wasOnScRoute({ ...i, shipOutDecidedAt: i.dispositionActions.map((a) => a.executedAt) }, m.createdAt)
+            )
+            .map((i, index) => {
+                items.push(i);
+                // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
+                return [...itemCells(order.rmaNumber, i), index === 0 ? formatKg(weightKg) : ''];
+            })
+    );
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: 'Quality Control', name: m.handedOverBy.name },
+        to: { role: 'Stock Control', name: m.receivedByScName },
+        meta: [] as [string, string][],
+        columns: [...ITEM_COLUMNS, 'Berat Paket'],
+        rows,
+        totals: [...itemTotals(items), formatKg(m.totalWeightKg)],
+        notes: m.notes,
+    };
+}
+
+/** Audit log dipakai karena tautan barang ke manifest dilepas saat barang dikembalikan ke QC. */
+async function packerItemIds(manifestNumber: string, action: string) {
+    const logs = await prisma.auditLog.findMany({
+        where: { action, newState: { path: ['manifestNumber'], equals: manifestNumber } },
+        select: { entityId: true },
+    });
+    return logs.map((l) => l.entityId);
+}
+
+async function packer(id: string) {
+    const m = await prisma.packerHandoverManifest.findUnique({
+        where: { id },
+        include: { handedOverBy: person, returnItems: { select: { id: true } } },
+    });
+    if (!m) return null;
+    const [handed, returned] = await Promise.all([
+        packerItemIds(m.manifestNumber, 'HANDOVER_TO_PACKER'),
+        packerItemIds(m.manifestNumber, 'PACKER_RETURNED_TO_QC'),
+    ]);
+    const items = await prisma.returnItem.findMany({
+        where: { id: { in: [...handed, ...m.returnItems.map((i) => i.id)] } },
+        include: { returnOrder: { select: { rmaNumber: true } } },
+        orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
+    });
+    const origin = m.notes?.startsWith(SC_PACKER_NOTE) ? 'Stock Control' : 'Quality Control';
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: origin, name: m.handedOverBy.name },
+        to: { role: 'Packer', name: m.receivedByPackerName ?? '' },
+        meta: [['Asal', origin]] as [string, string][],
+        columns: [...ITEM_COLUMNS, 'Keterangan'],
+        rows: items.map((i) => [
+            ...itemCells(i.returnOrder.rmaNumber, i),
+            returned.includes(i.id) ? 'Tidak diterima Packer' : '',
+        ]),
+        totals: itemTotals(items),
+        notes: m.notes,
+    };
+}
+
+async function packerOutbound(id: string) {
+    const m = await prisma.outboundHandoverManifest.findUnique({
+        where: { id },
+        include: {
+            handedOverBy: person,
+            returnItems: {
+                include: { returnOrder: { select: { rmaNumber: true } }, koli: true },
+                orderBy: [{ packageCode: 'asc' }, { sku: 'asc' }],
+            },
+        },
+    });
+    if (!m) return null;
+    const kolis = new Map(m.returnItems.map((i) => [i.packageCode, i.koli?.weightKg ?? null]));
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: 'Packer', name: m.handedOverBy.name },
+        to: { role: 'Outbound', name: m.receivedByOutboundName ?? '' },
+        meta: [] as [string, string][],
+        columns: ['Koli', 'Berat', ...ITEM_COLUMNS],
+        rows: m.returnItems.map((i, index) => {
+            const first = i.packageCode !== m.returnItems[index - 1]?.packageCode;
+            return [
+                first ? (i.packageCode ?? '-') : '',
+                first ? formatKg(i.koli?.weightKg) : '',
+                ...itemCells(i.returnOrder.rmaNumber, i),
+            ];
+        }),
+        totals: [
+            `${kolis.size} koli`,
+            formatKg([...kolis.values()].reduce<number>((n, w) => n + (w ?? 0), 0)),
+            ...itemTotals(m.returnItems),
+        ],
+        notes: m.notes,
+    };
+}
+
+async function outboundCourier(id: string) {
+    const m = await prisma.courierHandoverManifest.findUnique({
+        where: { id },
+        include: {
+            handedOverBy: person,
+            kolis: {
+                orderBy: { code: 'asc' },
+                include: { items: { include: { returnOrder: { select: { rmaNumber: true } } }, orderBy: { sku: 'asc' } } },
+            },
+        },
+    });
+    if (!m) return null;
+    const items = m.kolis.flatMap((k) => k.items);
+    return {
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: 'Outbound', name: m.handedOverBy.name },
+        to: { role: `Kurir ${m.logisticsPartner}`, name: m.courierName },
+        meta: [
+            ['Logistik', m.logisticsPartner],
+            ['Kurir / Penerima', m.courierName],
+        ] as [string, string][],
+        columns: ['Koli', 'Berat', 'No AWB', ...ITEM_COLUMNS],
+        rows: m.kolis.flatMap((k) =>
+            k.items.map((i, index) => [
+                index === 0 ? k.code : '',
+                index === 0 ? formatKg(k.weightKg) : '',
+                i.outboundAwb ?? '-',
+                ...itemCells(i.returnOrder.rmaNumber, i),
+            ])
+        ),
+        totals: [
+            `${m.kolis.length} koli`,
+            formatKg(m.kolis.reduce((n, k) => n + (k.weightKg ?? 0), 0)),
+            ...itemTotals(items),
+        ],
+        notes: null,
+    };
+}
+
+async function reQc(id: string) {
+    const tickets = {
+        orderBy: { ticketNumber: 'asc' as const },
+        include: {
+            returnItem: {
+                include: {
+                    returnOrder: { select: { rmaNumber: true } },
+                    inspectionRecords: { orderBy: { inspectedAt: 'desc' as const } },
+                },
+            },
+        },
+    };
+    const m = await prisma.reQcManifest.findUnique({
+        where: { id },
+        include: { handedOverBy: person, receivedBy: person, sentTickets: tickets, returnedTickets: tickets },
+    });
+    if (!m) return null;
+    const toQc = m.direction === 'SC_TO_QC';
+    const list = toQc ? m.sentTickets : m.returnedTickets;
+    const [from, to] = toQc ? ['Stock Control', 'Quality Control'] : ['Quality Control', 'Stock Control'];
+    return {
+        title: `QC ULANG: ${from.toUpperCase()} KE ${to.toUpperCase()}`,
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from: { role: from, name: m.handedOverBy.name },
+        to: { role: to, name: m.receivedBy.name },
+        meta: [] as [string, string][],
+        columns: ['No Tiket', ...ITEM_COLUMNS, toQc ? 'Alasan' : 'Hasil QC'],
+        rows: list.map((t) => {
+            const result = t.returnItem.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
+            return [
+                t.ticketNumber,
+                ...itemCells(t.returnItem.returnOrder.rmaNumber, t.returnItem),
+                toQc
+                    ? (t.reason ?? '')
+                    : [result?.grade.replace('_', ' '), result?.qcCategoryLabel, result?.qcActionLabel].filter(Boolean).join(' · '),
+            ];
+        }),
+        totals: itemTotals(list.map((t) => t.returnItem)),
+        notes: m.notes,
+    };
+}
+
+const builders = {
+    'kurir-inbound': courierInbound,
+    'inbound-qc': inboundQc,
+    'qc-sc': qcSc,
+    packer,
+    'packer-outbound': packerOutbound,
+    'outbound-kurir': outboundCourier,
+    'qc-ulang': reQc,
+};
+
+export interface ManifestEntry {
+    id: string;
+    type: SuratJalanType;
+    number: string;
+    createdAt: Date;
+    from: string;
+    to: string;
+    summary: string;
+    /** Semua kata kunci pencarian: nomor, nama, RMA, AWB, koli. */
+    keywords: string;
+}
+
+const HISTORY_LIMIT = 300;
+const recent = { orderBy: { createdAt: 'desc' as const }, take: HISTORY_LIMIT };
+const rma = { select: { rmaNumber: true } } as const;
+
+function entry(
+    type: SuratJalanType,
+    m: { id: string; manifestNumber: string; createdAt: Date },
+    from: string,
+    to: string,
+    summary: string,
+    keywords: (string | null | undefined)[]
+): ManifestEntry {
+    return {
+        id: m.id,
+        type,
+        number: m.manifestNumber,
+        createdAt: m.createdAt,
+        from,
+        to,
+        summary,
+        keywords: [m.manifestNumber, from, to, ...keywords].filter(Boolean).join(' ').toLowerCase(),
+    };
+}
+
+export class SuratJalanService {
+    static async get(type: SuratJalanType, id: string): Promise<SuratJalan | null> {
+        const doc = await builders[type](id);
+        return doc ? { title: SURAT_JALAN_TITLES[type], ...doc } : null;
+    }
+
+    static async history(): Promise<ManifestEntry[]> {
+        const packages = {
+            returnShipments: { select: { trackingNumber: true, returnOrder: rma } },
+            returnOrders: { select: { rmaNumber: true, trackingNumber: true } },
+        };
+        const packageWords = (m: {
+            returnShipments: { trackingNumber: string; returnOrder: { rmaNumber: string } }[];
+            returnOrders: { rmaNumber: string; trackingNumber: string }[];
+        }) => [
+            ...m.returnShipments.flatMap((s) => [s.returnOrder.rmaNumber, s.trackingNumber]),
+            ...m.returnOrders.flatMap((o) => [o.rmaNumber, o.trackingNumber]),
+        ];
+        const items = { select: { returnOrder: rma } };
+        const ticketRma = { select: { returnItem: { select: { returnOrder: rma } } } };
+
+        const [courier, inbound, sc, toPacker, outbound, toCourier, reqc] = await Promise.all([
+            prisma.handoverManifest.findMany({ ...recent, include: { receivedBy: person, ...packages } }),
+            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, ...packages } }),
+            prisma.warehouseHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, ...packages } }),
+            prisma.packerHandoverManifest.findMany({ ...recent, include: { handedOverBy: person } }),
+            prisma.outboundHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, returnItems: items } }),
+            prisma.courierHandoverManifest.findMany({
+                ...recent,
+                include: {
+                    handedOverBy: person,
+                    kolis: { select: { code: true, items: { select: { outboundAwb: true, returnOrder: rma } } } },
+                },
+            }),
+            prisma.reQcManifest.findMany({
+                ...recent,
+                include: { handedOverBy: person, receivedBy: person, sentTickets: ticketRma, returnedTickets: ticketRma },
+            }),
+        ]);
+
+        // Barang yang dikembalikan ke QC sudah lepas dari manifest, jadi RMA diambil dari audit log.
+        const logs = toPacker.length
+            ? await prisma.auditLog.findMany({
+                  where: { action: 'HANDOVER_TO_PACKER', createdAt: { gte: toPacker[toPacker.length - 1].createdAt } },
+                  select: { entityId: true, newState: true },
+              })
+            : [];
+        const packerItems = await prisma.returnItem.findMany({
+            where: { id: { in: logs.map((l) => l.entityId) } },
+            select: { id: true, returnOrder: rma },
+        });
+        const rmaByItem = new Map(packerItems.map((i) => [i.id, i.returnOrder.rmaNumber]));
+        const rmasByManifest = new Map<string, string[]>();
+        for (const log of logs) {
+            const number = (log.newState as { manifestNumber?: string } | null)?.manifestNumber;
+            const value = rmaByItem.get(log.entityId);
+            if (number && value) rmasByManifest.set(number, [...(rmasByManifest.get(number) ?? []), value]);
+        }
+
+        return [
+            ...courier.map((m) =>
+                entry('kurir-inbound', m, `${m.driverName} (${m.logisticsPartner})`, m.receivedBy.name, `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.vehiclePlate, ...packageWords(m)])
+            ),
+            ...inbound.map((m) =>
+                entry('inbound-qc', m, m.handedOverBy.name, m.receivedByQcName ?? '-', `${m.totalPackages} paket · ${m.totalKoli} koli`, packageWords(m))
+            ),
+            ...sc.map((m) =>
+                entry('qc-sc', m, m.handedOverBy.name, m.receivedByScName, `${m.totalPackages} paket · ${formatKg(m.totalWeightKg)}`, packageWords(m))
+            ),
+            ...toPacker.map((m) =>
+                entry('packer', m, m.handedOverBy.name, m.receivedByPackerName ?? '-', `${m.totalItems} barang`, rmasByManifest.get(m.manifestNumber) ?? [])
+            ),
+            ...outbound.map((m) =>
+                entry('packer-outbound', m, m.handedOverBy.name, m.receivedByOutboundName ?? '-', `${m.totalPackages} koli · ${m.totalItems} barang`, m.returnItems.map((i) => i.returnOrder.rmaNumber))
+            ),
+            ...toCourier.map((m) =>
+                entry('outbound-kurir', m, m.handedOverBy.name, `${m.courierName} (${m.logisticsPartner})`, `${m.kolis.length} koli`, m.kolis.flatMap((k) => [k.code, ...k.items.flatMap((i) => [i.returnOrder.rmaNumber, i.outboundAwb])]))
+            ),
+            ...reqc.map((m) => {
+                const list = m.direction === 'SC_TO_QC' ? m.sentTickets : m.returnedTickets;
+                const direction = m.direction === 'SC_TO_QC' ? 'SC → QC' : 'QC → SC';
+                return entry('qc-ulang', m, m.handedOverBy.name, m.receivedBy.name, `${direction} · ${list.length} barang`, list.map((t) => t.returnItem.returnOrder.rmaNumber));
+            }),
+        ];
+    }
+}
