@@ -168,6 +168,19 @@ export class InspectionService {
         },
       });
 
+      // Tiket QC ulang dari RL: ship-out langsung selesai, selain itu menunggu SC menyimpan kembali.
+      const reQcTicket = await tx.rlInstruction.findUnique({ where: { activeKey: item.id } });
+      if (reQcTicket?.type === 'RE_QC' && reQcTicket.sentToQcAt && !reQcTicket.qcDoneAt) {
+        const now = new Date();
+        await tx.rlInstruction.update({
+          where: { id: reQcTicket.id },
+          data: {
+            qcDoneAt: now,
+            ...(shipOutAction ? { status: 'DONE', activeKey: null, closedById: inspectorId, closedAt: now } : {}),
+          },
+        });
+      }
+
       // 6b. Keputusan SHIP-OUT diambil di QC (Return to MP / Return to Customer).
       // Di titik ini kita HANYA mencatat keputusan & menandai barang menunggu serah terima
       // QC -> Packer (PENDING_PACKING). Barang TIDAK dianggap sudah ada di Packer sampai ada

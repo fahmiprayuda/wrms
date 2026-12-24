@@ -1,3 +1,4 @@
+import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
 import { evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -17,7 +18,7 @@ import { generateHandoverManifestNumber } from '@/constants/rma';
  */
 async function checkReconciliation(
     tx: Prisma.TransactionClient,
-    item: { id: string; sku: string },
+    item: { id: string; sku: string; currentBinId: string | null },
     outboundUserId: string,
     successStatus: 'MATCHED' | 'RELEASED',
     manifestNumberForContext?: string
@@ -65,8 +66,14 @@ async function checkReconciliation(
             outboundHoldReason: null,
             outboundReleasedAt: now,
             outboundReleasedById: outboundUserId,
+            currentBinId: null,
         },
     });
+    // Barang keluar dari gudang return: stok bin harus ikut berkurang.
+    const released = await tx.returnItem.findUnique({ where: { id: item.id }, select: { quantity: true } });
+    if (item.currentBinId && released) {
+        await releaseBinCapacityWithinTx(tx, item.currentBinId, released.quantity);
+    }
 
     await settleShipOutOrderIfComplete(tx, item.id, outboundUserId);
     return { returnItemId: item.id, outcome: successStatus, reason: null as string | null };

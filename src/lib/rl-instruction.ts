@@ -88,6 +88,39 @@ export const instructionActionSchema = z.discriminatedUnion('action', [
 ]);
 export type InstructionAction = z.infer<typeof instructionActionSchema>;
 
+export const executeInstructionSchema = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('RELOCATE'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
+    z.object({ action: z.literal('SEND_TO_QC') }),
+    z.object({ action: z.literal('RECEIVE_FROM_QC'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
+]);
+
+export const handToPackerSchema = z.object({
+    ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
+    packerId: z.string().min(1, 'Petugas Packer wajib dipilih.'),
+});
+
+export interface ExecutionState {
+    type: InstructionType;
+    status: InstructionStatus;
+    sentToQcAt: Date | string | null;
+    qcDoneAt: Date | string | null;
+    /** Barang tersimpan di bin dan belum masuk jalur Packer. */
+    inStorage: boolean;
+}
+
+export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'SEND_TO_QC' | 'WAITING_QC' | 'RECEIVE_FROM_QC' | null;
+
+/** Aksi SC berikutnya untuk sebuah tiket. Dipakai UI dan server supaya aturannya sama. */
+export function nextExecutionStep(t: ExecutionState): NextStep {
+    if (t.status !== 'IN_PROGRESS') return null;
+    if (t.type === 'RE_QC') {
+        if (!t.sentToQcAt) return 'SEND_TO_QC';
+        return t.qcDoneAt ? 'RECEIVE_FROM_QC' : 'WAITING_QC';
+    }
+    if (!t.inStorage) return null;
+    return t.type === 'RELOCATION' ? 'RELOCATE' : 'HAND_TO_PACKER';
+}
+
 export interface EligibilityItem {
     handoverComplete: boolean;
     orderCancelled: boolean;

@@ -1,3 +1,5 @@
+import { isShippingType } from '@/lib/rl-instruction';
+import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
@@ -45,6 +47,109 @@ export const recordPackingSchema = z.object({
     notes: z.string().optional().default(''),
 });
 export type RecordPackingInput = z.infer<typeof recordPackingSchema>;
+
+/** Inti pembuatan manifest QC/SC -> Packer, supaya bisa dipakai dalam transaksi lain. */
+export async function createPackerHandoverWithinTx(
+    tx: Prisma.TransactionClient,
+    validated: CreatePackerHandoverInput,
+    handedOverById: string,
+    itemIds: string[],
+    now: Date
+) {
+            const packerUser = await tx.user.findUnique({
+                where: { id: validated.receivedByPackerId },
+                select: { id: true, name: true, isActive: true },
+            });
+
+            if (!packerUser || !packerUser.isActive) {
+                throw new Error('Petugas Packer tidak ditemukan atau tidak aktif.');
+            }
+
+            const items = await tx.returnItem.findMany({
+                where: { id: { in: itemIds } },
+                include: {
+                    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1 },
+                    investigations: {
+                        where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
+                        select: { status: true },
+                    },
+                    instructions: { where: { status: 'IN_PROGRESS' }, select: { type: true } },
+                },
+            });
+
+            if (items.length !== itemIds.length) {
+                throw new Error('Beberapa barang yang dipilih tidak ditemukan.');
+            }
+
+            for (const item of items) {
+                if (item.packingStatus !== 'PENDING_PACKING') {
+                    throw new Error(
+                        `Barang "${item.sku}" berstatus packing "${item.packingStatus}", bukan PENDING_PACKING. Tidak bisa diserahkan ke Packer lagi.`
+                    );
+                }
+                if (item.packerHandoverManifestId) {
+                    throw new Error(
+                        `Barang "${item.sku}" sudah ada di manifest serah terima ke Packer yang belum divalidasi. Tidak bisa diserahkan dua kali.`
+                    );
+                }
+                if (item.investigations.length > 0) {
+                    throw new Error(
+                        `Barang "${item.sku}" sedang/sudah diinvestigasi (${item.investigations[0].status}). ` +
+                        'Selesaikan investigasinya di room Investigasi sebelum diserahkan ke Packer.'
+                    );
+                }
+                const lastAction = item.dispositionActions[0]?.actionType;
+                const hasShippingTicket = item.instructions.some((t) => isShippingType(t.type));
+                if (!hasShippingTicket && (!lastAction || !isShipOutDisposition(lastAction))) {
+                    throw new Error(
+                        `Barang "${item.sku}" belum punya keputusan ship-out dari QC. Hanya barang dengan Action QC Return to MP / Customer yang boleh diserahkan ke Packer.`
+                    );
+                }
+            }
+
+            const todayStart = startOfWibDay(now);
+            const countToday = await tx.packerHandoverManifest.count({
+                where: { createdAt: { gte: todayStart } },
+            });
+            const manifestNumber = generateHandoverManifestNumber('PCK', countToday);
+
+            const manifest = await tx.packerHandoverManifest.create({
+                data: {
+                    manifestNumber,
+                    totalItems: items.length,
+                    notes: validated.notes?.trim() || null,
+                    handedOverById,
+                    receivedByPackerId: packerUser.id,
+                    receivedByPackerName: packerUser.name,
+                },
+            });
+
+            await tx.returnItem.updateMany({
+                where: { id: { in: itemIds } },
+                data: {
+                    packerHandoverManifestId: manifest.id,
+                    packerHandoverAt: now,
+                },
+            });
+
+            await tx.auditLog.createMany({
+                data: items.map((item) => ({
+                    entityType: 'ReturnItem',
+                    entityId: item.id,
+                    action: 'HANDOVER_TO_PACKER',
+                    newState: {
+                        manifestNumber,
+                        receivedByPackerName: packerUser.name,
+                    },
+                    performedById: handedOverById,
+                })),
+            });
+
+            return await tx.packerHandoverManifest.findUnique({
+                where: { id: manifest.id },
+                include: { returnItems: true },
+            });
+}
 
 export class PackerService {
     /**
@@ -185,99 +290,7 @@ export class PackerService {
         const now = new Date();
         const itemIds = Array.from(new Set(validated.returnItemIds));
 
-        return await prisma.$transaction(async (tx) => {
-            const packerUser = await tx.user.findUnique({
-                where: { id: validated.receivedByPackerId },
-                select: { id: true, name: true, isActive: true },
-            });
-
-            if (!packerUser || !packerUser.isActive) {
-                throw new Error('Petugas Packer tidak ditemukan atau tidak aktif.');
-            }
-
-            const items = await tx.returnItem.findMany({
-                where: { id: { in: itemIds } },
-                include: {
-                    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1 },
-                    investigations: {
-                        where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
-                        select: { status: true },
-                    },
-                },
-            });
-
-            if (items.length !== itemIds.length) {
-                throw new Error('Beberapa barang yang dipilih tidak ditemukan.');
-            }
-
-            for (const item of items) {
-                if (item.packingStatus !== 'PENDING_PACKING') {
-                    throw new Error(
-                        `Barang "${item.sku}" berstatus packing "${item.packingStatus}", bukan PENDING_PACKING. Tidak bisa diserahkan ke Packer lagi.`
-                    );
-                }
-                if (item.packerHandoverManifestId) {
-                    throw new Error(
-                        `Barang "${item.sku}" sudah ada di manifest serah terima ke Packer yang belum divalidasi. Tidak bisa diserahkan dua kali.`
-                    );
-                }
-                if (item.investigations.length > 0) {
-                    throw new Error(
-                        `Barang "${item.sku}" sedang/sudah diinvestigasi (${item.investigations[0].status}). ` +
-                        'Selesaikan investigasinya di room Investigasi sebelum diserahkan ke Packer.'
-                    );
-                }
-                const lastAction = item.dispositionActions[0]?.actionType;
-                if (!lastAction || !isShipOutDisposition(lastAction)) {
-                    throw new Error(
-                        `Barang "${item.sku}" belum punya keputusan ship-out dari QC. Hanya barang dengan Action QC Return to MP / Customer yang boleh diserahkan ke Packer.`
-                    );
-                }
-            }
-
-            const todayStart = startOfWibDay(now);
-            const countToday = await tx.packerHandoverManifest.count({
-                where: { createdAt: { gte: todayStart } },
-            });
-            const manifestNumber = generateHandoverManifestNumber('PCK', countToday);
-
-            const manifest = await tx.packerHandoverManifest.create({
-                data: {
-                    manifestNumber,
-                    totalItems: items.length,
-                    notes: validated.notes?.trim() || null,
-                    handedOverById,
-                    receivedByPackerId: packerUser.id,
-                    receivedByPackerName: packerUser.name,
-                },
-            });
-
-            await tx.returnItem.updateMany({
-                where: { id: { in: itemIds } },
-                data: {
-                    packerHandoverManifestId: manifest.id,
-                    packerHandoverAt: now,
-                },
-            });
-
-            await tx.auditLog.createMany({
-                data: items.map((item) => ({
-                    entityType: 'ReturnItem',
-                    entityId: item.id,
-                    action: 'HANDOVER_TO_PACKER',
-                    newState: {
-                        manifestNumber,
-                        receivedByPackerName: packerUser.name,
-                    },
-                    performedById: handedOverById,
-                })),
-            });
-
-            return await tx.packerHandoverManifest.findUnique({
-                where: { id: manifest.id },
-                include: { returnItems: true },
-            });
-        });
+        return await prisma.$transaction((tx) => createPackerHandoverWithinTx(tx, validated, handedOverById, itemIds, now));
     }
 
     /**

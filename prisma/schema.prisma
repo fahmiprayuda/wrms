@@ -135,6 +135,7 @@ enum ShipmentType {
   SUPPLEMENTARY /// Kedatangan susulan (kelengkapan / koli tertinggal di hub)
   RETURN_FROM_SC /// Kedatangan kembali dari Service Center
   RETURN_FROM_MP /// Kedatangan kembali karena gagal kirim ke MP / alamat tidak ketemu
+  EXCHANGE_REPLACEMENT /// Barang pengganti tukar guling dari supplier
 }
 
 enum QcOptionType {
@@ -414,6 +415,7 @@ model ReturnItem {
   conditionNotes String?
   currentBinId   String?
   currentGrade   InspectionGrade?
+  previousItemId String?          @unique /// Barang pengganti: ID baris lama yang sudah keluar
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -495,6 +497,8 @@ model RlInstruction {
   reason           String?
   logisticsPartner String?
   outboundAwb      String?
+  sentToQcAt       DateTime? /// QC ulang: SC menyerahkan fisik ke QC
+  qcDoneAt         DateTime? /// QC ulang: QC selesai, menunggu SC menyimpan kembali
   createdById      String
   handledById      String?
   handledAt        DateTime?

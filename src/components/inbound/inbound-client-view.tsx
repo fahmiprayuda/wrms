@@ -119,7 +119,7 @@ export function InboundClientView({
       tradeType?: string;
       merchantName?: string | null;
       isSupplementary?: boolean;
-      shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP';
+      shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
       supplementaryNotes?: string;
     }>
   >([]);
@@ -134,7 +134,7 @@ export function InboundClientView({
     alertTitle: string;
     alertDescription: string;
     lastActionLabel?: string | null;
-    selectedType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP';
+    selectedType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
     notes: string;
   } | null>(null);
 
@@ -411,7 +411,7 @@ export function InboundClientView({
     tradeType: string;
     merchantName?: string | null;
     isSupplementary: boolean;
-    shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP';
+    shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
     supplementaryNotes: string;
   }) => {
     setSessionItems((prev) => [...prev, payload]);
@@ -420,6 +420,7 @@ export function InboundClientView({
       SUPPLEMENTARY: 'Paket Susulan',
       RETURN_FROM_SC: 'Balikan Service Center',
       RETURN_FROM_MP: 'Balikan Gagal Kirim MP',
+      EXCHANGE_REPLACEMENT: 'Pengganti Tukar Guling',
     };
 
     setLastScannedNotice(
@@ -469,12 +470,13 @@ export function InboundClientView({
     // Cek apakah RMA sudah pernah diterima sebelumnya di gudang (Susulan / Balikan SC / Balikan MP)
     if (lookupFeedback?.isAlreadyInWarehouse) {
       const ctx = lookupFeedback.suggestedReturnContext;
-      const defaultType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' =
+      const defaultType: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT' =
         ctx?.suggestedShipmentType || 'SUPPLEMENTARY';
       const defaultNotesMap = {
         SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
         RETURN_FROM_SC: 'Balikan dari Service Center',
         RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
+        EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
       };
 
       setRepeatAlertModal({
@@ -1322,6 +1324,11 @@ export function InboundClientView({
                         label: 'Balikan Gagal Kirim MP / Alamat Tidak Ketemu',
                         badge: 'BALIKAN MP',
                       },
+                      {
+                        value: 'EXCHANGE_REPLACEMENT',
+                        label: 'Barang Pengganti Tukar Guling',
+                        badge: 'PENGGANTI',
+                      },
                     ] as const
                   ).map((opt) => (
                     <label
@@ -1342,6 +1349,7 @@ export function InboundClientView({
                               SUPPLEMENTARY: 'Susulan kelengkapan / koli tertinggal di hub',
                               RETURN_FROM_SC: 'Balikan dari Service Center',
                               RETURN_FROM_MP: 'Balikan gagal kirim MP / alamat tidak ketemu',
+                              EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
                             };
                             setRepeatAlertModal((prev) =>
                               prev
