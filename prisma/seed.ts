@@ -1,5 +1,6 @@
-import { PrismaClient, UserRole, ItemOwnership, RmaStatus, BinType, TradeType } from '@prisma/client';
+import { PrismaClient, UserRole, ItemOwnership, RmaStatus, TradeType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { BINS } from './bins';
 import { seedMasterData } from './seed-master-data';
 import { seedQcOptions } from './seed-qc-options';
 
@@ -14,7 +15,11 @@ async function main() {
   await prisma.dispositionAction.deleteMany();
   await prisma.inspectionRecord.deleteMany();
   await prisma.returnShipment.deleteMany();
+  await prisma.itemInvestigation.deleteMany();
   await prisma.returnItem.deleteMany();
+  await prisma.koli.deleteMany();
+  await prisma.courierHandoverManifest.deleteMany();
+  await prisma.reQcManifest.deleteMany();
   await prisma.returnOrder.deleteMany();
   await prisma.qcHandoverManifest.deleteMany();
   await prisma.handoverManifest.deleteMany();
@@ -78,26 +83,12 @@ async function main() {
   console.log('👤 Seeded 5 users (Password: Password123!).');
 
   // 4. Seed Inventory Bins
-  const binsData = [
-    { code: 'BIN-IB-001', label: 'Inbound Staging Bay 1', binType: BinType.INBOUND_STAGING, capacity: 50 },
-    { code: 'BIN-IB-002', label: 'Inbound Staging Bay 2', binType: BinType.INBOUND_STAGING, capacity: 50 },
-    { code: 'BIN-QC-001', label: 'QC Workbench Station A', binType: BinType.QC_AREA, capacity: 20 },
-    { code: 'BIN-QC-002', label: 'QC Workbench Station B', binType: BinType.QC_AREA, capacity: 20 },
-    { code: 'BIN-RS-001', label: 'Main Restock Aisle 01', binType: BinType.RESTOCK, capacity: 100 },
-    { code: 'BIN-RS-002', label: 'Main Restock Aisle 02', binType: BinType.RESTOCK, capacity: 100 },
-    { code: 'BIN-CL-001', label: 'Clearance & Bazaar Rack', binType: BinType.CLEARANCE, capacity: 60 },
-    { code: 'BIN-QR-001', label: 'Quarantine Dispute Cage', binType: BinType.QUARANTINE, capacity: 30 },
-    { code: 'BIN-SC-001', label: 'Scrap & Disposal Bin', binType: BinType.SCRAP, capacity: 40 },
-    { code: 'BIN-MR-001', label: 'Merchant Return Dispatch Bay', binType: BinType.MERCHANT_RETURN, capacity: 50 },
-    { code: 'BIN-OS-001', label: 'Outbound Packing Staging', binType: BinType.OUTBOUND_STAGING, capacity: 80 },
-  ];
-
   const binsMap: Record<string, string> = {};
-  for (const b of binsData) {
+  for (const b of BINS) {
     const createdBin = await prisma.inventoryBin.create({ data: b });
     binsMap[b.code] = createdBin.id;
   }
-  console.log(`📦 Seeded ${binsData.length} inventory bins.`);
+  console.log(`📦 Seeded ${BINS.length} inventory bins.`);
 
   // 5. Seed Pre-Registered Handover Manifest (Bukti Serah Terima yang sudah selesai)
   const sampleManifest = await prisma.handoverManifest.create({
@@ -206,7 +197,6 @@ async function main() {
             ownershipType: ItemOwnership.FBB,
             merchantName: 'Anker Indonesia Official',
             conditionNotes: 'Segel pabrik utuh',
-            currentBinId: binsMap['BIN-IB-002'],
           },
         ],
       },
@@ -237,7 +227,6 @@ async function main() {
             tradeType: TradeType.TD,
             ownershipType: ItemOwnership.FIRST_PARTY,
             conditionNotes: 'Tabung mika ada baret halus',
-            currentBinId: binsMap['BIN-IB-002'],
           },
         ],
       },
@@ -269,12 +258,24 @@ async function main() {
             ownershipType: ItemOwnership.MERCHANT,
             merchantName: 'Erigo Official',
             conditionNotes: 'Tag masih menempel',
-            currentBinId: binsMap['BIN-IB-001'],
           },
         ],
       },
     },
   });
+
+  // Okupansi bin dihitung dari barang yang benar-benar ada di dalamnya.
+  const usage = await prisma.returnItem.groupBy({
+    by: ['currentBinId'],
+    where: { currentBinId: { not: null } },
+    _sum: { quantity: true },
+  });
+  for (const row of usage) {
+    await prisma.inventoryBin.update({
+      where: { id: row.currentBinId! },
+      data: { currentOccupancy: row._sum.quantity ?? 0 },
+    });
+  }
 
   // 7. Audit Log
   await prisma.auditLog.create({
