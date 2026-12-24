@@ -62,7 +62,6 @@ Riwayat lengkap ada di [PROJECT_HISTORY.md](PROJECT_HISTORY.md).
 
 - Pemeriksaan peran baru ada di sebagian route API. Route operasional lain hanya memeriksa login, supaya satu akun bisa mencoba seluruh alur selama pengembangan. **Belum layak untuk production.**
 - Seed belum membuat bin per kategori QC (Keep WH, Keep Log, dan lainnya); Super Admin membuatnya di `/storage-config`.
-- Validasi qty Stock Control menghitung baris barang, bukan jumlah unit.
 - RMA yang sudah `SETTLED` tidak dibuka kembali ketika barangnya balik dari Service Center atau merchant.
 - Unit test berfokus pada domain logic; belum ada integration test dengan database atau test UI.
 
