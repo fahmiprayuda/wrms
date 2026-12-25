@@ -1,5 +1,5 @@
 /** Aturan satu AWB yang membawa beberapa RMA (Issue #77). Murni, aman di client. */
-import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
+import { type BoxInfo, isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
 
 export interface AwbPackage {
     rmaNumber: string;
@@ -12,6 +12,28 @@ export const isSameCode = (a: string, b: string) => normalize(a) === normalize(b
 
 export const withAwb = <T extends { trackingNumber: string }>(items: T[], awb: string) =>
     items.filter((it) => isSameCode(it.trackingNumber, awb));
+
+/**
+ * Menyejajarkan paket dengan AWB yang sama, dan RMA satu box sesuai urutannya.
+ * Kelompok AWB mengikuti kemunculan pertamanya di daftar.
+ */
+export function groupByAwb<T extends { trackingNumber: string; boxId?: string | null; boxIndex?: number | null }>(
+    items: T[]
+): T[] {
+    const firstAt = new Map<string, number>();
+    const rank = (key: string, i: number) => {
+        if (!firstAt.has(key)) firstAt.set(key, i);
+        return firstAt.get(key)!;
+    };
+    return items
+        .map((item, i) => ({
+            item,
+            awb: rank(`awb:${normalize(item.trackingNumber)}`, i),
+            box: item.boxId ? rank(`box:${item.boxId}`, i) : i,
+        }))
+        .sort((a, b) => a.awb - b.awb || a.box - b.box || (a.item.boxIndex ?? 0) - (b.item.boxIndex ?? 0))
+        .map(({ item }) => item);
+}
 
 /** RMA di dalam AWB yang di-scan. Kosong bila kodenya adalah nomor RMA. */
 export function rmasOfAwb(items: AwbPackage[], code: string): string[] {
@@ -39,13 +61,34 @@ export function findKoliProblem(items: KoliPackage[]): string | null {
     return null;
 }
 
-/** Paket satu box dengan paket terpilih yang belum ikut dipilih. */
-export function missingBoxmates<T extends KoliPackage & { id: string }>(selected: T[], candidates: T[]): T[] {
-    const ids = new Set(selected.map((s) => s.id));
-    return candidates.filter((c) => {
-        if (ids.has(c.id)) return false;
-        return withAwb(selected, c.trackingNumber).some(
-            (s) => s.koliCount === MERGED_KOLI || c.koliCount === MERGED_KOLI
-        );
+/**
+ * Menentukan RMA mana saja yang berada dalam satu box. RMA dengan koli 0 ikut box terakhir sebelum dia
+ * pada AWB yang sama, atau box pertama sesudahnya bila belum ada. `boxId` berisi kunci dari `createId`.
+ */
+export function assignBoxes<T extends KoliPackage>(
+    items: T[],
+    createId: (ownerIndex: number) => string = String
+): (T & Required<BoxInfo>)[] {
+    const owners = items.map((item, i) => {
+        if (item.koliCount > MERGED_KOLI) return i;
+        const isOwner = (o: T) => o.koliCount > MERGED_KOLI && isSameCode(o.trackingNumber, item.trackingNumber);
+        const before = items.slice(0, i).findLastIndex(isOwner);
+        return before >= 0 ? before : items.findIndex(isOwner);
     });
+    const members = new Map<number, number[]>();
+    owners.forEach((owner, i) => members.set(owner, [...(members.get(owner) ?? []), i]));
+    const ids = new Map([...members].filter(([o, m]) => o >= 0 && m.length > 1).map(([o]) => [o, createId(o)]));
+
+    return items.map((item, i) => {
+        const boxId = ids.get(owners[i]) ?? null;
+        const box = members.get(owners[i])!;
+        return { ...item, boxId, boxIndex: boxId ? box.indexOf(i) + 1 : null, boxRmaCount: boxId ? box.length : null };
+    });
+}
+
+/** Paket satu box dengan paket terpilih yang belum ikut dipilih. */
+export function missingBoxmates<T extends { id: string; boxId?: string | null }>(selected: T[], candidates: T[]): T[] {
+    const ids = new Set(selected.map((s) => s.id));
+    const boxes = new Set(selected.map((s) => s.boxId).filter(Boolean));
+    return candidates.filter((c) => c.boxId && boxes.has(c.boxId) && !ids.has(c.id));
 }

@@ -99,7 +99,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
         timestamp: sh.handoverAt || order.receivedAt,
         actorLabel: 'Diterima oleh',
         actorName: sh.receivedBy?.name || order.receivedBy?.name || '—',
-        extra: `${sh.trackingNumber} (${sh.courierName}) • ${koliLabel(sh.koliCount)}${
+        extra: `${sh.trackingNumber} (${sh.courierName}) • ${koliLabel(sh)}${
           sh.handoverManifest?.manifestNumber
             ? ` • ${sh.handoverManifest.manifestNumber}`
             : ''
@@ -199,7 +199,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
       timestamp: order.handoverAt || order.receivedAt,
       actorLabel: 'Diterima oleh',
       actorName: order.receivedBy?.name || '—',
-      extra: `${order.trackingNumber} (${order.courierName}) • ${koliLabel(order.koliCount)}${
+      extra: `${order.trackingNumber} (${order.courierName}) • ${koliLabel(order)}${
         order.handoverManifest?.manifestNumber
           ? ` • ${order.handoverManifest.manifestNumber}`
           : ''

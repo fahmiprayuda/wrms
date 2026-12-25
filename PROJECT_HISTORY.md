@@ -265,4 +265,4 @@
   - **ADR:** angka dashboard diturunkan dari aturan yang sudah ada (posisi `/inventory`, hasil terbaru `/qc-results`, `/inbound-register`), bukan dari status RMA, supaya sama dengan halaman rinciannya.
   - Serah terima kurir memperingatkan paket yang sudah ada di daftar saat RMA-nya di-scan, sebelum Koli diisi (`src/lib/inbound-session.ts`).
   - **ADR:** satu AWB bisa membawa beberapa RMA, jadi paket dicocokkan lewat nomor RMA saja dan AWB di Master Data tidak lagi unik. Scan AWB yang berisi beberapa RMA wajib dilanjutkan scan per RMA (`src/lib/shared-awb.ts`).
-  - **ADR:** koli adalah jumlah box fisik. RMA yang ikut box RMA lain di AWB yang sama dicatat 0 koli dan tampil "Gabung", supaya totalnya sama dengan box yang diterima.
+  - **ADR:** koli adalah jumlah box fisik. RMA yang ikut box RMA lain di AWB yang sama dicatat 0 koli supaya totalnya sama dengan box yang diterima. Urutannya (1/2, 2/2) disimpan di `ReturnShipment.boxId/boxIndex/boxRmaCount` saat manifest terbit, dan di surat jalan sel AWB dan koli satu box digabung.

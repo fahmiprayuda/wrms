@@ -1,7 +1,7 @@
 'use client';
 
 import { koliLabel } from '@/constants/koli';
-import { rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
+import { groupByAwb, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import {
@@ -39,6 +39,9 @@ export interface IncomingManifestShipment {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedBy?: { id: string; name: string; email?: string } | null;
   returnOrder: IncomingManifestItemOrder;
@@ -63,6 +66,9 @@ interface ManifestRow {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   isSupplementary: boolean;
   shipmentType?: string;
   shipmentSeq?: number;
@@ -89,6 +95,9 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       trackingNumber: sh.trackingNumber,
       courierName: sh.courierName,
       koliCount: sh.koliCount,
+      boxId: sh.boxId,
+      boxIndex: sh.boxIndex,
+      boxRmaCount: sh.boxRmaCount,
       isSupplementary: sh.shipmentType !== 'MAIN',
       shipmentType: sh.shipmentType,
       shipmentSeq: sh.shipmentSeq,
@@ -119,7 +128,7 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
     };
   });
 
-  return [...shipmentRows, ...legacyOrderRows];
+  return groupByAwb([...shipmentRows, ...legacyOrderRows]);
 }
 
 export function QcManifestReceiptPanel({
@@ -491,7 +500,7 @@ export function QcManifestReceiptPanel({
                             {row.quantity}
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
-                            {koliLabel(row.koliCount)}
+                            {koliLabel(row)}
                           </td>
                           <td className="py-2.5 px-4">
                             {isReceived ? (

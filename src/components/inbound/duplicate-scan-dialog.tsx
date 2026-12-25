@@ -2,14 +2,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { koliLabel } from '@/constants/koli';
+import { type BoxInfo, koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { createScanDetector } from '@/lib/scan-detector';
 
-export interface DuplicateScan {
+export interface DuplicateScan extends BoxInfo {
   rmaNumber: string;
   trackingNumber: string;
-  koliCount: number;
 }
 
 /** Peringatan paket yang sudah ada di daftar sesi serah terima. */
@@ -52,7 +51,7 @@ export function DuplicateScanDialog({ duplicate, onClose }: { duplicate: Duplica
       <div className="p-5 space-y-3 text-xs text-slate-700">
         <p id="duplicate-scan-detail">
           RMA <strong className="font-mono text-[#0A66C2]">{duplicate.rmaNumber}</strong> (AWB{' '}
-          <span className="font-mono">{duplicate.trackingNumber}</span>, {koliLabel(duplicate.koliCount)}) sudah ada di daftar
+          <span className="font-mono">{duplicate.trackingNumber}</span>, {koliLabel(duplicate)}) sudah ada di daftar
           serah terima.
         </p>
         {scanBlocked && (

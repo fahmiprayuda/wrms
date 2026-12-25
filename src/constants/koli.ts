@@ -6,4 +6,19 @@ export const KOLI_RANGE_MESSAGE = `Koli harus ${MIN_KOLI}–${MAX_KOLI}.`;
 
 export const isValidKoli = (value: number) => Number.isInteger(value) && value >= MIN_KOLI && value <= MAX_KOLI;
 
-export const koliLabel = (value: number) => (value === MERGED_KOLI ? 'Gabung' : `${value} Koli`);
+export interface BoxInfo {
+    koliCount: number;
+    /** Terisi bila box berisi lebih dari satu RMA. */
+    boxId?: string | null;
+    boxIndex?: number | null;
+    boxRmaCount?: number | null;
+}
+
+/** Urutan RMA dalam box, misalnya "1/2", atau null bila box hanya berisi satu RMA. */
+export const boxLabel = (p: BoxInfo) => (p.boxIndex && p.boxRmaCount ? `${p.boxIndex}/${p.boxRmaCount}` : null);
+
+export function koliLabel(p: BoxInfo): string {
+    const box = boxLabel(p);
+    if (!box) return `${p.koliCount} Koli`;
+    return p.koliCount > 1 ? `${box} (${p.koliCount} Koli)` : box;
+}

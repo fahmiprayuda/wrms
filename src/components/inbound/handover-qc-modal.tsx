@@ -27,6 +27,9 @@ export interface QcHandoverCandidate {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   status: string;
   handoverManifest?: {
     id: string;
@@ -129,7 +132,7 @@ export function HandoverQcModal({
 
     setStagingOrders((prev) => [matched, ...prev]);
     setScanSuccess(
-      `✓ Crosscheck OK: ${matched.rmaNumber}${matched.shipmentType === 'SUPPLEMENTARY' ? ` (Susulan #${matched.shipmentSeq || 2})` : ''} (${koliLabel(matched.koliCount)}) siap diserahkan ke QC.`
+      `✓ Crosscheck OK: ${matched.rmaNumber}${matched.shipmentType === 'SUPPLEMENTARY' ? ` (Susulan #${matched.shipmentSeq || 2})` : ''} (${koliLabel(matched)}) siap diserahkan ke QC.`
     );
     setScanCode('');
     setTimeout(() => scannerRef.current?.focus(), 20);
@@ -296,7 +299,7 @@ export function HandoverQcModal({
                           {ord.trackingNumber}
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
-                          {koliLabel(ord.koliCount)}
+                          {koliLabel(ord)}
                         </td>
                         <td className="py-2 px-3 text-right">
                           <button

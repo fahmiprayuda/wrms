@@ -1,5 +1,7 @@
 /** Menyusun isi surat jalan dan daftar arsipnya (Issue #49). Hanya membaca. */
-import { MERGED_KOLI } from '@/constants/koli';
+import type { Prisma } from '@prisma/client';
+import { boxLabel } from '@/constants/koli';
+import { groupByAwb } from '@/lib/shared-awb';
 import { prisma } from '@/lib/prisma';
 import { SHIP_OUT_DISPOSITION_TYPES } from '@/constants/rma';
 import {
@@ -26,9 +28,12 @@ interface Package {
     rmaNumber: string;
     /** No RMA seperti yang dicetak. */
     label: string;
-    awb: string;
+    trackingNumber: string;
     courierName: string;
     koli: number;
+    boxId: string | null;
+    boxIndex: number | null;
+    boxRmaCount: number | null;
 }
 
 /** Paket pada manifest Inbound: per kedatangan, ditambah data lama yang belum punya kedatangan. */
@@ -38,6 +43,9 @@ function packagesOf(manifest: {
         trackingNumber: string;
         courierName: string;
         koliCount: number;
+        boxId: string | null;
+        boxIndex: number | null;
+        boxRmaCount: number | null;
         returnOrder: { rmaNumber: string };
     }[];
     returnOrders: { rmaNumber: string; trackingNumber: string; courierName: string; koliCount: number }[];
@@ -45,23 +53,32 @@ function packagesOf(manifest: {
     const fromShipments = manifest.returnShipments.map((s) => ({
         rmaNumber: s.returnOrder.rmaNumber,
         label: s.shipmentType === 'SUPPLEMENTARY' ? `${s.returnOrder.rmaNumber} (SUSULAN)` : s.returnOrder.rmaNumber,
-        awb: s.trackingNumber,
+        trackingNumber: s.trackingNumber,
         courierName: s.courierName,
         koli: s.koliCount,
+        boxId: s.boxId,
+        boxIndex: s.boxIndex,
+        boxRmaCount: s.boxRmaCount,
     }));
     const covered = new Set(fromShipments.map((p) => p.rmaNumber));
     const legacy = manifest.returnOrders
         .filter((o) => !covered.has(o.rmaNumber))
-        .map((o) => ({ rmaNumber: o.rmaNumber, label: o.rmaNumber, awb: o.trackingNumber, courierName: o.courierName, koli: o.koliCount }));
-    return [...fromShipments, ...legacy];
+        .map((o) => ({ rmaNumber: o.rmaNumber, label: o.rmaNumber, trackingNumber: o.trackingNumber, courierName: o.courierName, koli: o.koliCount, boxId: null, boxIndex: null, boxRmaCount: null }));
+    // AWB yang sama sejajar dan RMA satu box berurutan, supaya selnya bisa digabung.
+    return groupByAwb([...fromShipments, ...legacy]);
 }
-const koliCell = (koli: number) => (koli === MERGED_KOLI ? 'Gabung' : koli);
+/** Koli satu box dihitung sekali. Bila pemilik box ada di manifest lain, tampilkan urutan RMA-nya. */
+function koliCell(p: Package, packages: Package[]) {
+    if (!p.boxId) return p.koli;
+    const koli = packages.filter((x) => x.boxId === p.boxId).reduce((n, x) => n + x.koli, 0);
+    return koli || (boxLabel({ ...p, koliCount: p.koli }) ?? 0);
+}
 const packageTotals = (p: Package[]) => [`${p.length} paket`, `${p.reduce((n, x) => n + x.koli, 0)} koli`];
 
 const packageInclude = {
-    returnShipments: { include: { returnOrder: { select: { rmaNumber: true } } } },
+    returnShipments: { orderBy: [{ handoverAt: 'asc' }, { id: 'asc' }], include: { returnOrder: { select: { rmaNumber: true } } } },
     returnOrders: true,
-} as const;
+} satisfies Prisma.HandoverManifestInclude;
 
 async function courierInbound(id: string) {
     const m = await prisma.handoverManifest.findUnique({
@@ -81,7 +98,8 @@ async function courierInbound(id: string) {
             ['No Polisi', m.vehiclePlate ?? '-'],
         ] as [string, string][],
         columns: ['No RMA', 'No AWB', 'Koli'],
-        rows: packages.map((p) => [p.label, p.awb, koliCell(p.koli)]),
+        rows: packages.map((p) => [p.label, p.trackingNumber, koliCell(p, packages)]),
+        merge: { columns: [1, 2], keys: packages.map((p) => p.boxId) },
         totals: packageTotals(packages),
         notes: m.notes,
     };
@@ -101,7 +119,8 @@ async function inboundQc(id: string) {
         to: { role: 'Quality Control', name: m.receivedByQcName ?? '' },
         meta: [] as [string, string][],
         columns: ['No RMA', 'No AWB', 'Ekspedisi', 'Koli'],
-        rows: packages.map((p) => [p.label, p.awb, p.courierName, koliCell(p.koli)]),
+        rows: packages.map((p) => [p.label, p.trackingNumber, p.courierName, koliCell(p, packages)]),
+        merge: { columns: [1, 2, 3], keys: packages.map((p) => p.boxId) },
         totals: packageTotals(packages),
         notes: m.notes,
     };

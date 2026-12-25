@@ -411,7 +411,7 @@ export function InspectionClientView({
                             {item?.quantity || 1}
                           </td>
                           <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
-                            {koliLabel(shipment?.koliCount ?? order.koliCount ?? 1)}
+                            {koliLabel(shipment ?? order)}
                           </td>
                           <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">

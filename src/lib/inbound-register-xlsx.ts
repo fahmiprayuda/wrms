@@ -1,12 +1,13 @@
 import type { Cell, Row } from 'write-excel-file/node';
+import { boxLabel } from '@/constants/koli';
 import { INBOUND_STATUS_LABELS } from '@/lib/inbound-status';
 import { WIB_OFFSET_MS } from '@/lib/wib';
 import type { InboundRegisterRow } from '@/services/inbound-register-service';
 
 export const INBOUND_REGISTER_HEADERS = [
-    'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC',
+    'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC', 'RMA dalam Koli',
 ];
-export const INBOUND_REGISTER_COLUMNS = [18, 22, 24, 8, 24, 22, 22, 20, 18, 18].map((width) => ({ width }));
+export const INBOUND_REGISTER_COLUMNS = [18, 22, 24, 8, 24, 22, 22, 20, 18, 18, 16].map((width) => ({ width }));
 
 // Excel tidak mengenal zona waktu, jadi jamnya digeser supaya tampil sebagai WIB.
 const wibCell = (date: Date | null): Cell =>
@@ -29,6 +30,8 @@ export function buildInboundRegisterSheet(rows: InboundRegisterRow[]): Row[] {
             { type: String, value: INBOUND_STATUS_LABELS[r.status] },
             wibCell(r.qcHandoverAt),
             wibCell(r.qcReceivedAt),
+            // Teks, supaya Excel tidak membacanya sebagai tanggal.
+            { type: String, value: boxLabel({ ...r, koliCount: r.koli }) ?? '1/1' },
         ]),
     ];
 }

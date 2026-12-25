@@ -3,11 +3,13 @@
 import React from 'react';
 import { Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { SuratJalan } from '@/lib/surat-jalan';
+import { mergedRowSpans, type SuratJalan } from '@/lib/surat-jalan';
 
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 
 export function SuratJalanSheet({ doc }: { doc: SuratJalan }) {
+  const spans = mergedRowSpans(doc.merge?.keys ?? doc.rows.map(() => null));
+
   return (
     <div className="bg-white text-slate-900 min-h-screen">
       <style>{'@page { size: A4; margin: 12mm; } @media print { body { background: #fff; } }'}</style>
@@ -52,9 +54,19 @@ export function SuratJalanSheet({ doc }: { doc: SuratJalan }) {
           <tbody>
             {doc.rows.map((row, i) => (
               <tr key={i} className="break-inside-avoid">
-                {[i + 1, ...row].map((cell, j) => (
-                  <td key={j} className="border border-slate-300 px-2 py-1 align-top break-words">{cell}</td>
-                ))}
+                {[i + 1, ...row].map((cell, j) => {
+                  // Kolom pertama adalah nomor urut, jadi indeks kolom dokumen bergeser satu.
+                  const span = doc.merge?.columns.includes(j - 1) ? spans[i] : 1;
+                  return span === 0 ? null : (
+                    <td
+                      key={j}
+                      rowSpan={span}
+                      className={`border border-slate-300 px-2 py-1 break-words ${span > 1 ? 'align-middle' : 'align-top'}`}
+                    >
+                      {cell}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
             {doc.rows.length === 0 && (

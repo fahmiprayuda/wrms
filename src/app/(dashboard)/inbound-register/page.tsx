@@ -1,5 +1,5 @@
 import React from 'react';
-import { MERGED_KOLI } from '@/constants/koli';
+import { boxLabel } from '@/constants/koli';
 import Link from 'next/link';
 import { AlertTriangle, Download } from 'lucide-react';
 import {
@@ -163,7 +163,7 @@ export default async function InboundRegisterPage({
                 <td className="py-2.5 px-4 whitespace-nowrap">{dateTime.format(r.receivedAt)}</td>
                 <td className="py-2.5 px-4 font-mono">{r.rmaNumber}</td>
                 <td className="py-2.5 px-4 font-mono">{r.trackingNumber}</td>
-                <td className="py-2.5 px-4">{r.koli === MERGED_KOLI ? 'Gabung' : r.koli}</td>
+                <td className="py-2.5 px-4">{r.boxIndex ? boxLabel({ ...r, koliCount: r.koli }) : r.koli}</td>
                 <td className="py-2.5 px-4">{r.logistics}</td>
                 <td className="py-2.5 px-4">{r.driverName || '-'}</td>
                 <td className="py-2.5 px-4">{r.receiverName}</td>

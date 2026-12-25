@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
 import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
-import { findKoliProblem } from '@/lib/shared-awb';
+import { assignBoxes, findKoliProblem } from '@/lib/shared-awb';
 import { z } from 'zod';
 
 export const REPEAT_SHIPMENT_TYPES = [
@@ -262,7 +263,8 @@ export class HandoverService {
 
       // 4. Update data ReturnOrder yang cocok
       const updatedOrderIds: string[] = [];
-      for (const item of validated.scannedItems) {
+      for (const item of assignBoxes(validated.scannedItems, () => randomUUID())) {
+        const box = { boxId: item.boxId, boxIndex: item.boxIndex, boxRmaCount: item.boxRmaCount };
         const existing = await tx.returnOrder.findFirst({
           // Hanya lewat RMA: satu AWB bisa membawa beberapa RMA.
           where: { rmaNumber: { equals: item.rmaNumber, mode: 'insensitive' } },
@@ -297,6 +299,7 @@ export class HandoverService {
                 trackingNumber: shipmentAwb,
                 courierName: validated.logisticsPartner || existing.courierName,
                 koliCount: item.koliCount,
+                ...box,
                 notes: item.supplementaryNotes || defaultNotesMap[resolvedShipmentType],
                 handoverAt: new Date(),
                 handoverManifestId: manifest.id,
@@ -354,6 +357,7 @@ export class HandoverService {
                   trackingNumber: item.trackingNumber || existing.trackingNumber,
                   courierName: validated.logisticsPartner || existing.courierName,
                   koliCount: item.koliCount,
+                  ...box,
                   handoverAt: handoverTime,
                   handoverManifestId: manifest.id,
                   receivedById,
@@ -408,6 +412,7 @@ export class HandoverService {
                   trackingNumber: finalAwb,
                   courierName: finalCourier,
                   koliCount: item.koliCount,
+                  ...box,
                   handoverAt: handoverTime,
                   handoverManifestId: manifest.id,
                   receivedById,

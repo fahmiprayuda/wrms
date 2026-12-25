@@ -73,6 +73,9 @@ export interface ShipmentWithInspection {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   handoverAt: string | Date;
   qcHandoverAt?: string | Date | null;
   qcHandoverManifest?: {
@@ -541,7 +544,7 @@ export function ShipmentQcFormCard({
           </div>
           {shipment && (
             <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-              Resi: {shipment.trackingNumber} ({shipment.courierName}) • {koliLabel(shipment.koliCount)} • Tiba:{' '}
+              Resi: {shipment.trackingNumber} ({shipment.courierName}) • {koliLabel(shipment)} • Tiba:{' '}
               {new Date(shipment.handoverAt).toLocaleString('id-ID', {
                 dateStyle: 'medium',
                 timeStyle: 'short',

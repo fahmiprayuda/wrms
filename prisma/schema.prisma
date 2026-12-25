@@ -357,6 +357,9 @@ model ReturnShipment {
   trackingNumber              String /// Boleh sama dengan kedatangan sebelumnya (kasus ketinggalan di hub)
   courierName                 String
   koliCount                   Int          @default(1)
+  boxId                       String? /// Sama untuk semua RMA yang berada dalam satu box; kosong bila box hanya berisi 1 RMA
+  boxIndex                    Int? /// Urutan RMA dalam box (1, 2, ...)
+  boxRmaCount                 Int? /// Jumlah RMA dalam box
   notes                       String?
   handoverAt                  DateTime     @default(now())
   handoverManifestId          String?
