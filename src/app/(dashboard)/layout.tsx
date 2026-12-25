@@ -2,6 +2,7 @@ import React from 'react';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { Sidebar } from '@/components/layout/sidebar';
+import { PresencePing } from '@/components/layout/presence-ping';
 import { Header } from '@/components/layout/header';
 
 export default async function DashboardLayout({
@@ -17,6 +18,7 @@ export default async function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+      <PresencePing />
       {/* Sidebar Navigation */}
       <Sidebar userRole={session.user.role} />
 

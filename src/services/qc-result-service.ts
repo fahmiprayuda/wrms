@@ -81,12 +81,12 @@ export class QcResultService {
     /** Jumlah barang selesai per petugas pada rentang tanggal WIB, dihitung dari hasil terbaru. */
     static async countByInspector(from: string, to: string) {
         const conditions = [Prisma.sql`TRUE`, ...rangeConditions(parseInspectedRange(from, to))];
-        return await prisma.$queryRaw<{ id: string; name: string; done: number }[]>`
-            SELECT u.id, u.name, COUNT(*)::int AS done
+        return await prisma.$queryRaw<{ id: string; name: string; lastSeenAt: Date | null; done: number }[]>`
+            SELECT u.id, u.name, u."lastSeenAt", COUNT(*)::int AS done
             FROM ${latestRecords} r
             JOIN users u ON u.id = r."inspectorId"
             WHERE ${Prisma.join(conditions, ' AND ')}
-            GROUP BY u.id, u.name`;
+            GROUP BY u.id, u.name, u."lastSeenAt"`;
     }
 
     static async getResults(filter: QcResultFilter) {
