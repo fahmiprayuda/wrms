@@ -1,18 +1,32 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, ShipmentType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
     CUSTODY_AUDIT_ACTIONS,
     CUSTODY_EVENT_LABELS,
     allowsReQc,
     canPerformInvestigationAction,
+    custodyDetail,
     deriveResponsibleParty,
+    foundEvidenceProblem,
+    INVESTIGATION_RESOLVER_ROLES,
     investigationActionSchema,
+    isArrivalInspected,
+    missingReportBlock,
+    packageCaseStatus,
+    reportMissingSchema,
     resolveInvestigationTransition,
     type CustodyEvent,
     type InvestigationActionInput,
     type InvestigationState,
+    type MissingPackage,
     type ResponsibleParty,
 } from '@/lib/investigation';
+import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
+import { settleOrderIfComplete } from '@/lib/order-settlement';
+import { currentItemsFirst } from '@/lib/qc-result';
+import { lockOrders } from '@/lib/row-lock';
+import { createShipmentFromOrder } from '@/services/qc-rejection-service';
+import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 
 type Tx = Prisma.TransactionClient;
 
@@ -24,6 +38,34 @@ export const BLOCKING_INVESTIGATION_STATUSES = ['OPEN', 'PENDING_BAC', 'CLOSED_L
 
 /** Status investigasi yang masih berjalan (belum final). */
 export const ACTIVE_STATUSES = ['OPEN', 'PENDING_BAC'] as const;
+
+const blocking = { some: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } };
+const comeback = { in: [...COMEBACK_SHIPMENT_TYPES] as ShipmentType[] };
+
+/** Barang yang semua paketnya sedang dicari atau hilang; padanan query dari `packageCaseStatus` (Issue #85). */
+export const packageMissingWhere: Prisma.ReturnItemWhereInput = {
+    currentGrade: null,
+    OR: [
+        {
+            previousItemId: null,
+            returnOrder: {
+                shipments: {
+                    some: { shipmentType: { notIn: comeback.in } },
+                    every: { OR: [{ shipmentType: comeback }, { investigations: blocking }] },
+                },
+            },
+        },
+        {
+            previousItemId: { not: null },
+            returnOrder: {
+                shipments: {
+                    some: { shipmentType: comeback, investigations: blocking },
+                    none: { shipmentType: comeback, investigations: { none: blocking.some }, inspectionRecords: { none: {} } },
+                },
+            },
+        },
+    ],
+};
 
 // ---------------------------------------------------------------------------
 // Dipakai dari service lain (di dalam transaksi mereka)
@@ -115,7 +157,8 @@ export async function completeReQcInvestigationWithinTx(
     await tx.auditLog.create({
         data: {
             entityType: 'ReturnItem',
-            entityId: updated.returnItemId,
+            // Hanya kasus dari Packer yang bisa dibuka untuk revisi QC, dan kasus itu selalu menunjuk ke barang.
+            entityId: updated.returnItemId!,
             action: 'INVESTIGATION_RESOLVED',
             previousState: { status: state.status, rootCause: state.rootCause },
             newState: {
@@ -145,6 +188,7 @@ export interface InvestigationTimelineEntry {
     performedByName: string | null;
     receiveMethod: 'SCAN' | 'MANUAL' | null;
     detail: string | null;
+    qcManifestId: string | null;
 }
 
 function readReceiveMethod(newState: Prisma.JsonValue | null): 'SCAN' | 'MANUAL' | null {
@@ -155,57 +199,40 @@ function readReceiveMethod(newState: Prisma.JsonValue | null): 'SCAN' | 'MANUAL'
     return null;
 }
 
-function readDetail(action: string, newState: Prisma.JsonValue | null): string | null {
-    if (!newState || typeof newState !== 'object' || Array.isArray(newState)) return null;
-    const s = newState as Record<string, unknown>;
-    const parts: string[] = [];
-    if (typeof s.manifestNumber === 'string') parts.push(`Manifest ${s.manifestNumber}`);
-    if (typeof s.qcManifestNumber === 'string') parts.push(`Manifest ${s.qcManifestNumber}`);
-    if (action === 'QC_MANIFEST_RECEIVED') {
-        if (s.receiveMethod === 'MANUAL' && typeof s.manualReason === 'string') {
-            parts.push(`Manual: ${s.manualReason}`);
-        }
-        if (s.receiveMethod === 'SCAN' && typeof s.scannedCode === 'string') {
-            parts.push(`Scan: ${s.scannedCode}`);
-        }
-    }
-    if (typeof s.reason === 'string') parts.push(s.reason);
-    if (typeof s.bacNumber === 'string') parts.push(`BAC ${s.bacNumber}`);
-    return parts.length > 0 ? parts.join(' · ') : null;
+interface CustodyTarget {
+    /** ID investigasi. */
+    key: string;
+    itemId: string | null;
+    order: { id: string; qcHandoverManifestId: string | null };
+    shipments: { id: string; qcHandoverManifestId: string | null }[];
 }
 
 /**
- * Kumpulkan event serah terima untuk sebuah barang dari audit log:
- * event level barang, level order (Inbound), dan level shipment (penerimaan QC).
+ * Kumpulkan event serah terima untuk setiap investigasi dari audit log: event level barang, order (Inbound),
+ * kedatangan (penerimaan QC), dan penutupan manifest Inbound → QC.
  */
-async function loadCustodyEvents(
-    db: Tx | typeof prisma,
-    items: Array<{ itemId: string; orderId: string; shipmentIds: string[] }>
-) {
-    const entityIds = Array.from(
-        new Set(items.flatMap((i) => [i.itemId, i.orderId, ...i.shipmentIds]))
-    );
-    if (entityIds.length === 0) return new Map<string, InvestigationTimelineEntry[]>();
+async function loadCustodyEvents(db: Tx | typeof prisma, targets: CustodyTarget[]) {
+    const manifestOf = (t: CustodyTarget) => new Map([t.order, ...t.shipments].map((e) => [e.id, e.qcHandoverManifestId]));
+    const entityIdsOf = (t: CustodyTarget) => [
+        ...new Set([t.itemId, ...[...manifestOf(t)].flat()].filter((id): id is string => Boolean(id))),
+    ];
+    const result = new Map<string, InvestigationTimelineEntry[]>();
+    if (targets.length === 0) return result;
 
     const logs = await db.auditLog.findMany({
-        where: { entityId: { in: entityIds }, action: { in: CUSTODY_AUDIT_ACTIONS } },
+        where: { entityId: { in: [...new Set(targets.flatMap(entityIdsOf))] }, action: { in: CUSTODY_AUDIT_ACTIONS } },
         include: { performedBy: { select: { id: true, name: true } } },
         orderBy: { performedAt: 'asc' },
     });
-
     const byEntity = new Map<string, typeof logs>();
-    for (const log of logs) {
-        const list = byEntity.get(log.entityId) ?? [];
-        list.push(log);
-        byEntity.set(log.entityId, list);
-    }
+    for (const log of logs) byEntity.set(log.entityId, [...(byEntity.get(log.entityId) ?? []), log]);
 
-    const result = new Map<string, InvestigationTimelineEntry[]>();
-    for (const it of items) {
-        const merged = [it.itemId, it.orderId, ...it.shipmentIds].flatMap((id) => byEntity.get(id) ?? []);
+    for (const t of targets) {
+        const manifests = manifestOf(t);
+        const merged = entityIdsOf(t).flatMap((id) => byEntity.get(id) ?? []);
         merged.sort((a, b) => a.performedAt.getTime() - b.performedAt.getTime());
         result.set(
-            it.itemId,
+            t.key,
             merged.map((log) => ({
                 id: log.id,
                 action: log.action,
@@ -214,7 +241,8 @@ async function loadCustodyEvents(
                 performedAt: log.performedAt,
                 performedByName: log.performedBy?.name ?? null,
                 receiveMethod: readReceiveMethod(log.newState),
-                detail: readDetail(log.action, log.newState),
+                detail: custodyDetail(log.action, log.newState),
+                qcManifestId: log.entityType === 'QcHandoverManifest' ? log.entityId : (manifests.get(log.entityId) ?? null),
             }))
         );
     }
@@ -228,12 +256,63 @@ function toCustodyEvents(timeline: InvestigationTimelineEntry[]): CustodyEvent[]
         performedById: e.performedById,
         performedByName: e.performedByName,
         receiveMethod: e.receiveMethod,
+        qcManifestId: e.qcManifestId,
     }));
 }
 
 // ---------------------------------------------------------------------------
 // Service utama
 // ---------------------------------------------------------------------------
+
+const person = { select: { id: true, name: true } } as const;
+const orderSelect = {
+    id: true,
+    rmaNumber: true,
+    trackingNumber: true,
+    tradeType: true,
+    qcHandoverManifestId: true,
+    shipments: { select: { id: true, qcHandoverManifestId: true } },
+} satisfies Prisma.ReturnOrderSelect;
+const itemSelect = { id: true, sku: true, productName: true, quantity: true, previousItemId: true } satisfies Prisma.ReturnItemSelect;
+
+/** Barang atau paket yang diinvestigasi, beserta RMA-nya. */
+const subjectInclude = {
+    returnItem: { select: { ...itemSelect, returnOrder: { select: orderSelect } } },
+    returnShipment: {
+        select: {
+            id: true,
+            trackingNumber: true,
+            shipmentSeq: true,
+            shipmentType: true,
+            qcHandoverManifestId: true,
+            returnOrder: { select: { ...orderSelect, returnItems: { orderBy: { createdAt: 'asc' }, select: itemSelect } } },
+        },
+    },
+} satisfies Prisma.ItemInvestigationInclude;
+
+type InvestigationSubject = Prisma.ItemInvestigationGetPayload<{ include: typeof subjectInclude }>;
+
+/** Kasus dari Packer menunjuk ke barang, kasus dari QC menunjuk ke kedatangan paket. */
+function subjectOf(inv: InvestigationSubject) {
+    if (inv.returnShipment) {
+        const { returnOrder: order, ...shipment } = inv.returnShipment;
+        return {
+            source: 'QC' as const,
+            order,
+            item: currentItemsFirst(order.returnItems)[0] ?? null,
+            shipment,
+            entity: { entityType: 'ReturnShipment', entityId: shipment.id },
+        };
+    }
+    if (!inv.returnItem) throw new Error('Investigasi tidak menunjuk ke barang atau paket mana pun.');
+    const { returnOrder: order, ...item } = inv.returnItem;
+    return { source: 'PACKER' as const, order, item, shipment: null, entity: { entityType: 'ReturnItem', entityId: item.id } };
+}
+
+const custodyTargetOf = (inv: InvestigationSubject): CustodyTarget => {
+    const { order, item, shipment } = subjectOf(inv);
+    return { key: inv.id, itemId: shipment ? null : (item?.id ?? null), order, shipments: shipment ? [shipment] : order.shipments };
+};
 
 export class InvestigationService {
     /**
@@ -243,31 +322,12 @@ export class InvestigationService {
      */
     static async getInvestigations() {
         const include = {
-            returnItem: {
-                select: {
-                    id: true,
-                    sku: true,
-                    productName: true,
-                    quantity: true,
-                    currentGrade: true,
-                    packingStatus: true,
-                    returnOrderId: true,
-                    returnOrder: {
-                        select: {
-                            id: true,
-                            rmaNumber: true,
-                            trackingNumber: true,
-                            tradeType: true,
-                            shipments: { select: { id: true } },
-                        },
-                    },
-                },
-            },
+            ...subjectInclude,
             packerManifest: { select: { id: true, manifestNumber: true, receivedByPackerName: true } },
-            openedBy: { select: { id: true, name: true } },
-            resolvedBy: { select: { id: true, name: true } },
-            bacRecordedBy: { select: { id: true, name: true } },
-            responsibleUser: { select: { id: true, name: true } },
+            openedBy: person,
+            resolvedBy: person,
+            bacRecordedBy: person,
+            responsibleUser: person,
         } satisfies Prisma.ItemInvestigationInclude;
 
         const [active, closed] = await Promise.all([
@@ -284,36 +344,92 @@ export class InvestigationService {
             }),
         ]);
 
-        const all = [...active, ...closed];
-        const timelines = await loadCustodyEvents(
-            prisma,
-            all.map((inv) => ({
-                itemId: inv.returnItemId,
-                orderId: inv.returnItem.returnOrderId,
-                shipmentIds: inv.returnItem.returnOrder.shipments.map((s) => s.id),
-            }))
-        );
+        const timelines = await loadCustodyEvents(prisma, [...active, ...closed].map(custodyTargetOf));
 
-        const enrich = (inv: (typeof all)[number]) => {
-            const timeline = timelines.get(inv.returnItemId) ?? [];
+        const enrich = ({ returnItem, returnShipment, ...inv }: (typeof active)[number]) => {
+            const { source, order, item, shipment } = subjectOf({ ...inv, returnItem, returnShipment });
+            const timeline = timelines.get(inv.id) ?? [];
             const responsible: ResponsibleParty = deriveResponsibleParty(toCustodyEvents(timeline));
             return {
                 ...inv,
-                returnItem: {
-                    ...inv.returnItem,
-                    returnOrder: {
-                        id: inv.returnItem.returnOrder.id,
-                        rmaNumber: inv.returnItem.returnOrder.rmaNumber,
-                        trackingNumber: inv.returnItem.returnOrder.trackingNumber,
-                        tradeType: inv.returnItem.returnOrder.tradeType,
-                    },
-                },
+                source,
+                rmaNumber: order.rmaNumber,
+                trackingNumber: shipment?.trackingNumber ?? order.trackingNumber,
+                item: item && { sku: item.sku, productName: item.productName, quantity: item.quantity },
+                shipment: shipment && { shipmentSeq: shipment.shipmentSeq, shipmentType: shipment.shipmentType },
                 timeline,
                 responsible,
             };
         };
 
         return { active: active.map(enrich), closed: closed.map(enrich) };
+    }
+
+    /** Paket yang sedang dicari, untuk mencocokkan hasil scan di halaman QC (Issue #85). */
+    static async getMissingPackages(): Promise<MissingPackage[]> {
+        const cases = await prisma.itemInvestigation.findMany({
+            where: { status: { in: [...ACTIVE_STATUSES] }, returnShipmentId: { not: null } },
+            select: { id: true, returnShipment: { select: { trackingNumber: true, returnOrder: { select: { rmaNumber: true } } } } },
+        });
+        return cases.map((c) => ({
+            investigationId: c.id,
+            rmaNumber: c.returnShipment!.returnOrder.rmaNumber,
+            trackingNumber: c.returnShipment!.trackingNumber,
+        }));
+    }
+
+    /** QC melaporkan paket yang sudah diterima tetapi tidak ditemukan saat mau diperiksa (Issue #85). */
+    static async reportMissing(input: unknown, user: { id: string; role: string | null | undefined }) {
+        if (!(INVESTIGATION_RESOLVER_ROLES as readonly string[]).includes(user.role ?? '')) {
+            throw new Error('Hanya petugas QC, Warehouse Lead, atau Super Admin yang bisa melaporkan paket tidak ditemukan.');
+        }
+        const { returnOrderId, shipmentId, notes } = reportMissingSchema.parse(input);
+
+        return await prisma.$transaction(async (tx) => {
+            // Bergantian dengan penilaian QC, pengisian data barang, dan laporan lain untuk RMA yang sama.
+            await lockOrders(tx, [returnOrderId]);
+            const order = await tx.returnOrder.findUnique({
+                where: { id: returnOrderId },
+                include: {
+                    qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
+                    returnItems: { select: { inspectionRecords: { select: { shipmentId: true } } } },
+                    shipments: {
+                        include: {
+                            qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
+                            investigations: { select: { status: true } },
+                        },
+                    },
+                },
+            });
+            if (!order) throw new Error('RMA tidak ditemukan.');
+            const shipment = shipmentId ? order.shipments.find((s) => s.id === shipmentId) : null;
+            if (shipmentId ? !shipment : order.shipments.length > 0) throw new Error('Pilih kedatangan paket yang tidak ditemukan.');
+
+            const arrival = shipment ?? order;
+            const blocked = missingReportBlock({
+                rmaNumber: order.rmaNumber,
+                qcReceivedAt: arrival.qcReceivedAt,
+                manifest: arrival.qcHandoverManifest,
+                inspected: isArrivalInspected(order.returnItems.flatMap((i) => i.inspectionRecords), shipment ?? null),
+                investigations: shipment?.investigations,
+            });
+            if (blocked) throw new Error(blocked);
+
+            const target = shipment ?? (await createShipmentFromOrder(tx, order));
+            const investigation = await tx.itemInvestigation.create({
+                data: { returnShipmentId: target.id, packerNotes: notes, openedById: user.id },
+            });
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'ReturnShipment',
+                    entityId: target.id,
+                    action: 'INVESTIGATION_OPENED',
+                    newState: { investigationId: investigation.id, rmaNumber: order.rmaNumber, reason: notes },
+                    performedById: user.id,
+                },
+            });
+            return { investigationId: investigation.id, rmaNumber: order.rmaNumber };
+        });
     }
 
     /**
@@ -338,29 +454,20 @@ export class InvestigationService {
         const now = new Date();
 
         return await prisma.$transaction(async (tx) => {
-            const investigation = await tx.itemInvestigation.findUnique({
-                where: { id: validated.investigationId },
-                include: {
-                    returnItem: {
-                        select: {
-                            id: true,
-                            sku: true,
-                            returnOrderId: true,
-                            returnOrder: { select: { rmaNumber: true, shipments: { select: { id: true } } } },
-                        },
-                    },
-                },
-            });
-
-            if (!investigation) {
-                throw new Error('Investigasi tidak ditemukan.');
-            }
+            const findCase = () =>
+                tx.itemInvestigation.findUnique({ where: { id: validated.investigationId }, include: subjectInclude });
+            const found = await findCase();
+            if (!found) throw new Error('Investigasi tidak ditemukan.');
+            await lockOrders(tx, [subjectOf(found).order.id]);
+            // Dibaca ulang setelah RMA terkunci: petugas lain bisa saja baru menyelesaikannya.
+            const investigation = (await findCase())!;
+            const { source, order, item, shipment, entity } = subjectOf(investigation);
 
             const current: InvestigationState = {
                 status: investigation.status,
                 rootCause: investigation.rootCause,
             };
-            const next = resolveInvestigationTransition(current, validated.action);
+            const next = resolveInvestigationTransition(current, validated.action, source);
 
             const data: Prisma.ItemInvestigationUpdateInput = {
                 status: next.status,
@@ -372,14 +479,22 @@ export class InvestigationService {
                 investigationId: investigation.id,
                 status: next.status,
                 rootCause: next.rootCause,
-                sku: investigation.returnItem.sku,
-                rmaNumber: investigation.returnItem.returnOrder.rmaNumber,
+                sku: item?.sku ?? null,
+                rmaNumber: order.rmaNumber,
             };
 
             if (validated.action === 'FOUND_AT_QC') {
+                if (shipment) {
+                    const problem = foundEvidenceProblem(validated, { rmaNumber: order.rmaNumber, trackingNumber: shipment.trackingNumber });
+                    if (problem) throw new Error(problem);
+                    if (validated.scannedCode) await assertNotSharedAwb(tx, validated.scannedCode, order.rmaNumber);
+                    auditState.scannedCode = validated.scannedCode ?? null;
+                    auditState.reason = validated.notes || 'Paket ketemu';
+                } else {
+                    auditState.reason = validated.notes || 'Fisik ditemukan di meja QC';
+                }
                 data.resolvedAt = now;
                 data.resolvedBy = { connect: { id: userId } };
-                auditState.reason = validated.notes || 'Fisik ditemukan di meja QC';
             } else if (validated.action === 'REQUEST_REQC') {
                 auditAction = 'INVESTIGATION_REQC_REQUESTED';
                 auditState.reason = validated.notes || 'Dibuka untuk revisi data QC (re-QC)';
@@ -390,16 +505,8 @@ export class InvestigationService {
             } else if (validated.action === 'RECORD_BAC') {
                 auditAction = 'INVESTIGATION_BAC_RECORDED';
 
-                const timelines = await loadCustodyEvents(tx, [
-                    {
-                        itemId: investigation.returnItemId,
-                        orderId: investigation.returnItem.returnOrderId,
-                        shipmentIds: investigation.returnItem.returnOrder.shipments.map((s) => s.id),
-                    },
-                ]);
-                const responsible = deriveResponsibleParty(
-                    toCustodyEvents(timelines.get(investigation.returnItemId) ?? [])
-                );
+                const timelines = await loadCustodyEvents(tx, [custodyTargetOf(investigation)]);
+                const responsible = deriveResponsibleParty(toCustodyEvents(timelines.get(investigation.id) ?? []));
 
                 data.bacNumber = validated.bacNumber;
                 data.bacRecordedAt = now;
@@ -425,8 +532,7 @@ export class InvestigationService {
 
             await tx.auditLog.create({
                 data: {
-                    entityType: 'ReturnItem',
-                    entityId: investigation.returnItemId,
+                    ...entity,
                     action: auditAction,
                     previousState: { status: current.status, rootCause: current.rootCause },
                     newState: auditState as Prisma.InputJsonValue,
@@ -434,9 +540,32 @@ export class InvestigationService {
                 },
             });
 
+            if (validated.action === 'RECORD_BAC') {
+                if (shipment) await cancelReQcOfLostItems(tx, order.id);
+                await settleOrderIfComplete(tx, order.id, userId, `Barang dinyatakan hilang (BAC ${validated.bacNumber})`);
+            }
+
             return updated;
         });
     }
+}
+
+/** Barang yang datang lagi lalu hilang tidak perlu QC ulang; tanpa ini RMA-nya tidak pernah selesai. */
+async function cancelReQcOfLostItems(tx: Tx, orderId: string) {
+    const order = await tx.returnOrder.findUniqueOrThrow({
+        where: { id: orderId },
+        select: {
+            needsReQc: true,
+            returnItems: { where: { outboundReleasedAt: null }, select: { previousItemId: true, currentGrade: true } },
+            shipments: {
+                orderBy: { shipmentSeq: 'asc' },
+                select: { shipmentType: true, investigations: { select: { status: true } } },
+            },
+        },
+    });
+    if (!order.needsReQc || order.returnItems.length === 0) return;
+    if (!order.returnItems.every((i) => packageCaseStatus(i, order.shipments) === 'CLOSED_LOST')) return;
+    await tx.returnOrder.update({ where: { id: orderId }, data: { needsReQc: false, reQcReason: null } });
 }
 
 export { allowsReQc };

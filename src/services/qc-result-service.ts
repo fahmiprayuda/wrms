@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { containsPattern, parseInspectedRange, qcEditLock } from '@/lib/qc-result';
+import { missingPackageLock, packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 
 export const QC_RESULT_PAGE_SIZE = 50;
@@ -29,7 +30,14 @@ const scHandoverSelect = {
 /** Data RMA yang dibutuhkan aturan kunci edit. */
 export const qcLockOrderSelect = {
     ...scHandoverSelect,
-    shipments: { orderBy: { shipmentSeq: 'asc' }, select: { id: true, qcReceivedAt: true, ...scHandoverSelect } },
+    shipments: { orderBy: { shipmentSeq: 'asc' }, select: {
+            id: true,
+            shipmentType: true,
+            qcReceivedAt: true,
+            ...scHandoverSelect,
+            investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { status: true } },
+        },
+    },
 } satisfies Prisma.ReturnOrderSelect;
 
 type LockItem = Prisma.ReturnItemGetPayload<{ include: typeof qcLockItemInclude }>;
@@ -42,6 +50,13 @@ export function getQcEditLock(item: LockItem, order: LockOrder, shipmentId: stri
         ? order.shipments.find((s) => s.id === shipmentId)
         : (order.shipments.findLast((s) => s.warehouseHandoverAt) ?? order.shipments.at(-1) ?? order);
     if (!scHandover) return 'Kedatangan bukan bagian dari RMA ini.';
+    // Barang yang paketnya tidak ada juga tidak bisa dinilai lewat kedatangan lain (Issue #85).
+    const packageCase = packageCaseStatus(item, order.shipments);
+    const missing = missingPackageLock([
+        ...('investigations' in scHandover ? scHandover.investigations : []),
+        ...(packageCase ? [{ status: packageCase }] : []),
+    ]);
+    if (missing) return missing;
 
     return qcEditLock({
         ...item,

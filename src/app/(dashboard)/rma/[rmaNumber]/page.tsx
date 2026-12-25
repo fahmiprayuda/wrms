@@ -123,6 +123,7 @@ export default async function RmaDetailPage({
     where: {
       OR: [
         { entityType: 'ReturnOrder', entityId: order.id },
+        { entityType: 'ReturnShipment', entityId: { in: order.shipments.map((s) => s.id) } },
         ...(itemIds.length > 0
           ? [{ entityType: 'ReturnItem', entityId: { in: itemIds } }]
           : []),

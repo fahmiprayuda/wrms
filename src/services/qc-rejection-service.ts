@@ -42,26 +42,32 @@ async function moveBoxKoli(tx: Tx, shipment: Shipment, where: Prisma.ReturnShipm
     return 0;
 }
 
-/** RMA lama tanpa baris kedatangan dibuatkan dulu, supaya penolakannya memakai jalur yang sama. */
+/** Baris kedatangan untuk RMA lama yang belum punya, supaya kasusnya memakai jalur yang sama. */
+export function createShipmentFromOrder(tx: Tx, o: Prisma.ReturnOrderGetPayload<object>) {
+    return tx.returnShipment.create({
+        data: {
+            returnOrderId: o.id,
+            trackingNumber: o.trackingNumber,
+            courierName: o.courierName,
+            koliCount: o.koliCount,
+            handoverAt: o.handoverAt ?? o.receivedAt,
+            handoverManifestId: o.handoverManifestId,
+            receivedById: o.receivedById,
+            qcHandoverAt: o.qcHandoverAt,
+            qcHandoverManifestId: o.qcHandoverManifestId,
+            qcReceivedAt: o.qcReceivedAt,
+            qcReceivedById: o.qcReceivedById,
+            qcReceiveMethod: o.qcReceiveMethod,
+            qcReceiveManualReason: o.qcReceiveManualReason,
+        },
+    });
+}
+
 async function ensureShipments(tx: Tx, manifestId: string): Promise<void> {
     const legacy = await tx.returnOrder.findMany({
         where: { qcHandoverManifestId: manifestId, qcReceivedAt: null, status: 'UNDER_INSPECTION', shipments: { none: {} } },
     });
-    for (const o of legacy) {
-        await tx.returnShipment.create({
-            data: {
-                returnOrderId: o.id,
-                trackingNumber: o.trackingNumber,
-                courierName: o.courierName,
-                koliCount: o.koliCount,
-                handoverAt: o.handoverAt ?? o.receivedAt,
-                handoverManifestId: o.handoverManifestId,
-                receivedById: o.receivedById,
-                qcHandoverAt: o.qcHandoverAt,
-                qcHandoverManifestId: manifestId,
-            },
-        });
-    }
+    for (const o of legacy) await createShipmentFromOrder(tx, o);
 }
 
 async function rejectShipment(

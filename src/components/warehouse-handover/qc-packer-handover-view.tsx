@@ -9,7 +9,6 @@ import {
     PackageCheck,
     Clock,
     FileText,
-    SearchX,
     Loader2,
     CheckCircle2,
     AlertCircle,
@@ -19,7 +18,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { DispositionBadge } from '@/components/ui/badge';
 import type { PackerManifestSummary } from '@/lib/packer-manifest';
-import { QcInvestigationTab, type InvestigationRow } from '@/components/warehouse-handover/qc-investigation-tab';
 
 interface StaffOption {
     id: string;
@@ -56,12 +54,9 @@ interface QcPackerHandoverViewProps {
     packerStaff: StaffOption[];
     waitingManifests: QcPackerManifest[];
     historyManifests: QcPackerManifest[];
-    investigationsActive: InvestigationRow[];
-    investigationsClosed: InvestigationRow[];
-    currentRole: string | null;
 }
 
-type SubTab = 'READY' | 'WAITING' | 'INVESTIGATION' | 'HISTORY';
+type SubTab = 'READY' | 'WAITING' | 'HISTORY';
 
 function formatDateTime(value: string | Date | null | undefined) {
     if (!value) return '—';
@@ -83,9 +78,6 @@ export function QcPackerHandoverView({
     packerStaff,
     waitingManifests,
     historyManifests,
-    investigationsActive,
-    investigationsClosed,
-    currentRole,
 }: QcPackerHandoverViewProps) {
     const router = useRouter();
     const [subTab, setSubTab] = useState<SubTab>('READY');
@@ -181,7 +173,6 @@ export function QcPackerHandoverView({
     const tabs: Array<{ key: SubTab; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'READY', label: 'Siap Diserahkan', count: items.length, icon: PackageCheck },
         { key: 'WAITING', label: 'Menunggu Packer', count: waiting.length, icon: Clock },
-        { key: 'INVESTIGATION', label: 'Investigasi', count: investigationsActive.length, icon: SearchX },
         { key: 'HISTORY', label: 'Riwayat', count: history.length, icon: FileText },
     ];
 
@@ -342,14 +333,6 @@ export function QcPackerHandoverView({
                         ))
                     )}
                 </div>
-            )}
-
-            {subTab === 'INVESTIGATION' && (
-                <QcInvestigationTab
-                    active={investigationsActive}
-                    closed={investigationsClosed}
-                    currentRole={currentRole}
-                />
             )}
 
             {subTab === 'HISTORY' && (

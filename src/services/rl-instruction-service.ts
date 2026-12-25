@@ -16,7 +16,8 @@ import {
     instructionInputSchema,
 } from '@/lib/rl-instruction';
 import type { ImportRow } from '@/lib/rl-instruction-xlsx';
-import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
+import { packageCaseStatus } from '@/lib/investigation';
+import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 
 const itemInclude = positionInclude;
 
@@ -27,7 +28,7 @@ function reasonFor(item: ItemWithContext) {
         handoverComplete: item.returnOrder.isHandoverComplete,
         orderCancelled: item.returnOrder.status === 'CANCELLED',
         released: Boolean(item.outboundReleasedAt),
-        underInvestigation: item.investigations.length > 0,
+        underInvestigation: item.investigations.length > 0 || packageCaseStatus(item, item.returnOrder.shipments) !== null,
         hasActiveTicket: item.instructions.length > 0,
     });
 }
@@ -53,6 +54,7 @@ const waitingWhere: Prisma.ReturnItemWhereInput = {
     returnOrder: { isHandoverComplete: true, status: { not: 'CANCELLED' } },
     investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
     instructions: { none: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+    NOT: packageMissingWhere,
 };
 
 const ticketInclude = {

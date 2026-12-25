@@ -3,6 +3,7 @@
 import { effectiveWeightKg } from '@/lib/sc-checklist';
 import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder, RmaRejectionCase } from '@/types/views';
+import { CUSTODY_EVENT_LABELS, custodyDetail } from '@/lib/investigation';
 import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import React, { useState } from 'react';
 import { koliLabel } from '@/constants/koli';
@@ -31,7 +32,7 @@ import {
 
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
-  auditLogs?: { id: string; action: string; performedAt: string | Date; performedBy: { name: string } | null }[];
+  auditLogs?: { id: string; action: string; performedAt: string | Date; newState: unknown; performedBy: { name: string } | null }[];
   rejections?: RmaRejectionCase[];
 }
 
@@ -317,6 +318,19 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
       actorName: log.performedBy?.name || 'Petugas QC',
       icon: <ClipboardCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
       dotColor: 'border-sky-300 bg-sky-50',
+    });
+  }
+
+  for (const log of auditLogs.filter((l) => l.action.startsWith('INVESTIGATION_'))) {
+    timelineSteps.push({
+      key: `investigation-${log.id}`,
+      title: CUSTODY_EVENT_LABELS[log.action] ?? log.action,
+      timestamp: log.performedAt,
+      actorLabel: 'Oleh',
+      actorName: log.performedBy?.name || '—',
+      extra: custodyDetail(log.action, log.newState) ?? undefined,
+      icon: <PackageX className="w-3.5 h-3.5 text-rose-600" />,
+      dotColor: 'border-rose-300 bg-rose-50',
     });
   }
 

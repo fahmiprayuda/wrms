@@ -4,14 +4,14 @@ import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseMa
 import { canReturnFromQc } from '@/lib/rl-instruction';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
-import { Scale, PackageCheck, RotateCcw } from 'lucide-react';
+import { Scale, PackageCheck, RotateCcw, SearchX } from 'lucide-react';
 import { ReQcReturnView, type ReQcReturnTicket } from '@/components/warehouse-handover/re-qc-return-view';
 import { QcScHandoverView } from '@/components/warehouse-handover/qc-handover-client-view';
 import {
     QcPackerHandoverView,
     type QcPackerManifest,
 } from '@/components/warehouse-handover/qc-packer-handover-view';
-import type { InvestigationRow } from '@/components/warehouse-handover/qc-investigation-tab';
+import { QcInvestigationTab, type InvestigationRow } from '@/components/warehouse-handover/qc-investigation-tab';
 
 interface StaffOption {
     id: string;
@@ -38,12 +38,13 @@ interface QcHandoverLanesProps {
     reQcTickets: ReQcReturnTicket[];
 }
 
-type Lane = 'SC' | 'PACKER' | 'REQC';
+type Lane = 'SC' | 'PACKER' | 'REQC' | 'INVESTIGATION';
 
 /**
- * /qc-handover memuat 2 jalur serah terima dari QC:
+ * /qc-handover memuat jalur serah terima dari QC dan barang yang fisiknya sedang dicari:
  *  - QC -> Stock Control : barang non-ship-out (timbang + manifest + checklist SC).
  *  - QC -> Packer        : barang ship-out (Return to MP / Customer), manifest + validasi Packer di /packer.
+ *  - Investigasi         : ditolak Packer, atau tidak ditemukan QC sebelum dinilai.
  */
 export function QcHandoverLanes({
     initialReadyOrders,
@@ -66,6 +67,7 @@ export function QcHandoverLanes({
         { key: 'SC', label: 'QC → Stock Control', hint: 'Non-ship-out', icon: Scale },
         { key: 'PACKER', label: 'QC → Packer', hint: 'Ship-out', icon: PackageCheck },
         { key: 'REQC', label: `QC Ulang → SC (${reQcTickets.length})`, hint: 'Balik ke storage', icon: RotateCcw },
+        { key: 'INVESTIGATION', label: `Investigasi (${investigationsActive.length})`, hint: 'Barang tidak ditemukan', icon: SearchX },
     ];
 
     return (
@@ -114,6 +116,10 @@ export function QcHandoverLanes({
                 <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
                     <ReQcReturnView tickets={reQcTickets} staff={staff} canAct={canReturnFromQc(currentRole)} />
                 </div>
+            ) : lane === 'INVESTIGATION' ? (
+                <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
+                    <QcInvestigationTab active={investigationsActive} closed={investigationsClosed} currentRole={currentRole} />
+                </div>
             ) : (
                 <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
                     <QcPackerHandoverView
@@ -121,9 +127,6 @@ export function QcHandoverLanes({
                         packerStaff={packerStaff}
                         waitingManifests={packerWaitingManifests}
                         historyManifests={packerHistoryManifests}
-                        investigationsActive={investigationsActive}
-                        investigationsClosed={investigationsClosed}
-                        currentRole={currentRole}
                     />
                 </div>
             )}

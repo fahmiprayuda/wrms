@@ -93,6 +93,8 @@ interface QcManifestReceiptPanelProps {
   manifests: IncomingQcManifest[];
   currentUser: { id: string; role: string | null };
   onValidated: () => void;
+  /** Menangani scan paket yang sedang diinvestigasi; `true` bila kodenya milik paket seperti itu. */
+  onMissingScan: (code: string) => Promise<boolean>;
 }
 
 function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
@@ -146,6 +148,7 @@ export function QcManifestReceiptPanel({
   manifests,
   currentUser,
   onValidated,
+  onMissingScan,
 }: QcManifestReceiptPanelProps) {
   const [filterMode, setFilterMode] = useState<'PENDING' | 'ALL'>('PENDING');
   const [scanInput, setScanInput] = useState('');
@@ -255,6 +258,12 @@ export function QcManifestReceiptPanel({
     e.preventDefault();
     const code = scanInput.trim().toUpperCase();
     if (!code) return;
+
+    if (await onMissingScan(code)) {
+      setFeedback(null);
+      setScanInput('');
+      return;
+    }
 
     // Cek apakah cocok dengan nomor manifest — cukup filter ke manifest tsb
     const matchedManifest = enriched.find(

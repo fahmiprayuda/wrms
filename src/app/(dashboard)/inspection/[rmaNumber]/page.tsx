@@ -6,6 +6,8 @@ import { InspectionService } from '@/services/inspection-service';
 import { getQcEditLock } from '@/services/qc-result-service';
 import { ItemCompletionForm } from '@/components/inspection/item-completion-form';
 import { itemCompletionBlock } from '@/lib/item-completion';
+import { isArrivalInspected, isPackageMissing, missingReportBlock, packageCaseStatus } from '@/lib/investigation';
+import type { MissingReport } from '@/components/inspection/report-missing-button';
 import { MasterDataService } from '@/services/master-data-service';
 import { InspectionFormClientView } from '@/components/inspection/inspection-form-client-view';
 
@@ -54,6 +56,23 @@ export default async function InspectionRmaPage({
 
   const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : '/inspection';
 
+  const records = order.returnItems.flatMap((i) => i.inspectionRecords);
+  /** Paket yang belum dinilai bisa dilaporkan tidak ditemukan; yang sudah punya kasus menampilkan alasannya di form. */
+  const reports: MissingReport[] = (order.shipments.length > 0 ? order.shipments : [null])
+    .filter((s) => (s?.qcReceivedAt ?? order.qcReceivedAt) && !isArrivalInspected(records, s) && !(s && isPackageMissing(s)))
+    .map((s) => ({
+      returnOrderId: order.id,
+      shipmentId: s?.id ?? null,
+      rmaNumber: order.rmaNumber,
+      trackingNumber: s?.trackingNumber ?? order.trackingNumber,
+      blockedReason: missingReportBlock({
+        rmaNumber: order.rmaNumber,
+        qcReceivedAt: s ? s.qcReceivedAt : order.qcReceivedAt,
+        manifest: s?.qcHandoverManifest,
+        inspected: false,
+      }),
+    }));
+
   if (order.returnItems.length === 0) {
     const master = await MasterDataService.lookupByRma(order.rmaNumber);
     return (
@@ -69,7 +88,8 @@ export default async function InspectionRmaPage({
               }
             : null
         }
-        blockedReason={itemCompletionBlock({ ...order, itemCount: 0 })}
+        blockedReason={itemCompletionBlock({ ...order, itemCount: 0, packageCase: packageCaseStatus(null, order.shipments) })}
+        report={reports.find((r) => r.shipmentId === shipmentId) ?? reports[0] ?? null}
         returnHref={returnHref}
       />
     );
@@ -93,6 +113,7 @@ export default async function InspectionRmaPage({
       focusedShipmentId={shipmentId || null}
       forceNewForm={newForm === '1'}
       locks={locks}
+      reports={reports}
       returnHref={returnHref}
     />
   );

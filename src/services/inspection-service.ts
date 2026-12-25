@@ -1,9 +1,11 @@
-import { isSameCode, sharedAwbMessage } from '@/lib/shared-awb';
 import type { Prisma, TradeType } from '@prisma/client';
 import { lockOrders, lockOrdersOfItems } from '@/lib/row-lock';
 import { canCompleteItemData, completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
 import { MasterDataService } from '@/services/master-data-service';
 import { canReceiveForQc } from '@/lib/qc-rejection';
+import { assertNotSharedAwb } from '@/services/shared-awb-guard';
+import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
+import { isPackageMissing, packageCaseStatus } from '@/lib/investigation';
 import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
@@ -38,17 +40,6 @@ export interface InspectionSubmissionResult {
   itemSku: string;
   productName: string;
   autoExecutedToPacker: boolean;
-}
-
-/** Scan AWB tidak membuktikan RMA mana yang diterima bila AWB itu membawa beberapa RMA. */
-async function assertNotSharedAwb(tx: Prisma.TransactionClient, scannedCode: string, rmaNumber: string) {
-  if (isSameCode(scannedCode, rmaNumber)) return;
-  const sameAwb = { trackingNumber: { equals: scannedCode.trim(), mode: 'insensitive' as const } };
-  const orders = await tx.returnOrder.findMany({
-    where: { OR: [sameAwb, { shipments: { some: sameAwb } }] },
-    select: { rmaNumber: true },
-  });
-  if (orders.length > 1) throw new Error(sharedAwbMessage(scannedCode, orders.map((o) => o.rmaNumber)));
 }
 
 export class InspectionService {
@@ -331,10 +322,14 @@ export class InspectionService {
       await lockOrders(tx, [returnOrderId]);
       const order = await tx.returnOrder.findUnique({
         where: { id: returnOrderId },
-        include: { _count: { select: { returnItems: true } } },
+        include: { _count: { select: { returnItems: true } }, shipments: qcLockOrderSelect.shipments },
       });
       if (!order) throw new Error('RMA tidak ditemukan.');
-      const blocked = itemCompletionBlock({ ...order, itemCount: order._count.returnItems });
+      const blocked = itemCompletionBlock({
+        ...order,
+        itemCount: order._count.returnItems,
+        packageCase: packageCaseStatus(null, order.shipments),
+      });
       if (blocked) throw new Error(blocked);
 
       const master = await MasterDataService.lookupByRma(order.rmaNumber, tx);
@@ -392,7 +387,15 @@ export class InspectionService {
       {
         OR: [
           { needsReQc: true },
-          { shipments: { some: { qcReceivedAt: { not: null }, inspectionRecords: { none: {} } } } },
+          {
+            shipments: {
+              some: {
+                qcReceivedAt: { not: null },
+                inspectionRecords: { none: {} },
+                investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
+              },
+            },
+          },
           { shipments: { none: {} }, returnItems: { some: { inspectionRecords: { none: {} } } } },
         ],
       },
@@ -456,9 +459,11 @@ export class InspectionService {
           orderBy: { shipmentSeq: 'asc' },
           include: {
             handoverManifest: { select: { manifestNumber: true } },
+            investigations: qcLockOrderSelect.shipments.select.investigations,
             qcHandoverManifest: {
               select: {
                 manifestNumber: true,
+                completedAt: true,
                 handedOverBy: { select: { name: true } },
               },
             },
@@ -481,11 +486,14 @@ export class InspectionService {
       },
     });
 
-    return orders.map((order) => {
+    return orders.flatMap((order) => {
       const returnItems = currentItemsFirst(order.returnItems);
+      // Paket yang sedang dicari atau hilang ada di tab Investigasi (Issue #85).
+      if (packageCaseStatus(returnItems[0] ?? null, order.shipments)) return [];
       return {
         ...order,
         returnItems,
+        shipments: order.shipments.filter((s) => !isPackageMissing(s)),
         /** Kedatangan lama yang hasil QC-nya terkunci, jadi tidak ikut QC ulang. */
         lockedShipmentIds: order.shipments
           .filter((s) => returnItems[0] && getQcEditLock(returnItems[0], order, s.id))
@@ -535,7 +543,8 @@ export class InspectionService {
           orderBy: { shipmentSeq: 'asc' },
           include: {
             handoverManifest: { select: { manifestNumber: true } },
-            qcHandoverManifest: { select: { manifestNumber: true } },
+            investigations: qcLockOrderSelect.shipments.select.investigations,
+            qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
           },
         },
         receivedBy: {

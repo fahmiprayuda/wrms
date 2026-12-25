@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Info, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
 import { Input } from '@/components/ui/input';
 import { TRADE_TYPE_LABELS, type TradeType } from '@/types/domain';
 
@@ -26,12 +27,13 @@ interface ItemCompletionFormProps {
   prefill: MasterPrefill | null;
   /** Alasan data belum boleh dilengkapi. */
   blockedReason: string | null;
+  report: MissingReport | null;
   returnHref: string;
 }
 
 const EMPTY_ITEM: DraftItem = { sku: '', productName: '', quantity: '1', merchantName: '' };
 
-export function ItemCompletionForm({ order, prefill, blockedReason, returnHref }: ItemCompletionFormProps) {
+export function ItemCompletionForm({ order, prefill, blockedReason, report, returnHref }: ItemCompletionFormProps) {
   const router = useRouter();
   const [tradeType, setTradeType] = useState<TradeType | ''>(prefill?.tradeType ?? '');
   const [items, setItems] = useState<DraftItem[]>(
@@ -85,6 +87,11 @@ export function ItemCompletionForm({ order, prefill, blockedReason, returnHref }
             AWB <span className="font-mono">{order.trackingNumber || '—'}</span>
           </p>
         </div>
+        {report && (
+          <div className="ml-auto">
+            <ReportMissingButton {...report} onReported={() => router.push('/inspection')} />
+          </div>
+        )}
       </div>
 
       {blockedReason ? (

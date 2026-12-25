@@ -1,6 +1,9 @@
 /** Kapan sebuah RMA boleh SETTLED (Issue #55). */
 import type { Prisma } from '@prisma/client';
 import { isShipOutDisposition } from '@/constants/rma';
+import { packageCaseStatus } from '@/lib/investigation';
+import { RmaStateMachine } from '@/services/rma-service';
+import type { RmaStatus } from '@/types/domain';
 
 export interface SettlementItem {
   packingStatus: string;
@@ -41,8 +44,14 @@ export async function settleOrderIfComplete(
     select: {
       status: true,
       needsReQc: true,
+      shipments: {
+        orderBy: { shipmentSeq: 'asc' },
+        select: { shipmentType: true, investigations: { select: { status: true } } },
+      },
       returnItems: {
         select: {
+          previousItemId: true,
+          currentGrade: true,
           packingStatus: true,
           currentBinId: true,
           outboundReleasedAt: true,
@@ -57,8 +66,11 @@ export async function settleOrderIfComplete(
     },
   });
   if (!order || order.needsReQc) return false;
-  if (order.status !== 'GRADED' && order.status !== 'DISPOSITION_PENDING') return false;
-  if (!order.returnItems.every(isItemFinished)) return false;
+  const isLost = (item: (typeof order.returnItems)[number] | null) => packageCaseStatus(item, order.shipments) === 'CLOSED_LOST';
+  // RMA di luar Master Data yang hilang sebelum datanya dilengkapi tidak punya baris barang (Issue #85).
+  const allLost = order.returnItems.length > 0 ? order.returnItems.every(isLost) : isLost(null);
+  if (!RmaStateMachine.canSettle(order.status as RmaStatus, allLost)) return false;
+  if (!allLost && !order.returnItems.every((item) => isItemFinished(item) || isLost(item))) return false;
 
   const openReQc = await tx.rlInstruction.count({
     where: { type: 'RE_QC', activeKey: { not: null }, returnItem: { returnOrderId: orderId } },

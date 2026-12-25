@@ -47,6 +47,14 @@ export class RmaStateMachine {
   }
 
   /**
+   * Boleh menjadi SETTLED. RMA yang belum dinilai hanya boleh bila semua barangnya dinyatakan hilang (Issue #85).
+   */
+  static canSettle(currentStatus: RmaStatus, allLost: boolean): boolean {
+    if (currentStatus === RmaStatus.GRADED || currentStatus === RmaStatus.DISPOSITION_PENDING) return true;
+    return currentStatus === RmaStatus.UNDER_INSPECTION && allLost;
+  }
+
+  /**
    * Cek apakah transisi valid tanpa throw error.
    */
   static canTransition(currentStatus: RmaStatus, targetStatus: RmaStatus): boolean {

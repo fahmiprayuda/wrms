@@ -94,3 +94,11 @@ describe('RmaStateMachine', () => {
     });
   });
 });
+
+it('RMA yang belum dinilai hanya bisa selesai bila semua barangnya hilang (Issue #85)', () => {
+  expect(RmaStateMachine.canSettle('UNDER_INSPECTION', false)).toBe(false);
+  expect(RmaStateMachine.canSettle('UNDER_INSPECTION', true)).toBe(true);
+  expect(RmaStateMachine.canSettle('GRADED', false)).toBe(true);
+  expect(RmaStateMachine.canSettle('RECEIVED', true)).toBe(false);
+  expect(RmaStateMachine.canSettle('SETTLED', true)).toBe(false);
+});

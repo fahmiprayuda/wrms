@@ -2,6 +2,7 @@ import React from 'react';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { InspectionService } from '@/services/inspection-service';
+import { InvestigationService } from '@/services/investigation-service';
 import { InspectionClientView } from '@/components/inspection/inspection-client-view';
 
 export const metadata = {
@@ -13,15 +14,17 @@ export const dynamic = 'force-dynamic';
 
 export default async function InspectionPage() {
   const session = await auth();
-  const [userId, orders, manifests] = await Promise.all([
+  const [userId, orders, manifests, missingPackages] = await Promise.all([
     resolveAuthenticatedUserId(session),
     InspectionService.getInspectionQueue(),
     InspectionService.getIncomingQcManifests(),
+    InvestigationService.getMissingPackages(),
   ]);
   return (
     <InspectionClientView
       initialOrders={orders}
       initialManifests={manifests}
+      missingPackages={missingPackages}
       currentUser={{ id: userId ?? '', role: session?.user?.role ?? null }}
     />
   );

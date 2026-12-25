@@ -31,6 +31,7 @@ describe('itemCompletionBlock', () => {
         expect(itemCompletionBlock({ ...order, qcReceivedAt: null })).toContain('belum diterima QC');
         expect(itemCompletionBlock({ ...order, itemCount: 1 })).toContain('sudah lengkap');
         expect(itemCompletionBlock({ ...order, status: 'CANCELLED' })).toContain('dibatalkan');
+        expect(itemCompletionBlock({ ...order, packageCase: 'OPEN' })).toContain('diinvestigasi');
     });
 });
 

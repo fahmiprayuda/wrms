@@ -5,7 +5,14 @@ import {
     canPerformInvestigationAction,
     investigationActionSchema,
     deriveResponsibleParty,
+    foundEvidenceProblem,
     isActiveInvestigation,
+    isArrivalInspected,
+    matchMissingScan,
+    missingPackageLock,
+    missingReportBlock,
+    packageCaseStatus,
+    reportMissingSchema,
     type CustodyEvent,
     type InvestigationState,
 } from '@/lib/investigation';
@@ -181,5 +188,97 @@ describe('deriveResponsibleParty (penerima terakhir yang mengonfirmasi fisik)', 
 
     it('tanpa event sama sekali: tidak ada penanggung jawab, rantai tidak lengkap', () => {
         expect(deriveResponsibleParty([])).toMatchObject({ userId: null, stage: null, incompleteChain: true });
+    });
+});
+
+describe('penanggung jawab setelah Selesai Terima (Issue #85)', () => {
+    const at = (m: number) => new Date(Date.UTC(2026, 11, 25, 8, m));
+    const scan: CustodyEvent = { action: 'QC_MANIFEST_RECEIVED', performedById: 'budi', performedAt: at(1), receiveMethod: 'SCAN', qcManifestId: 'm1' };
+    const close: CustodyEvent = { action: 'QC_HANDOVER_COMPLETED', performedById: 'dewi', performedAt: at(5), qcManifestId: 'm1' };
+
+    it('yang menutup serah terima, walaupun yang men-scan orang lain', () => {
+        expect(deriveResponsibleParty([scan, close])).toMatchObject({ userId: 'dewi', stage: 'QC_RECEIPT', lacksScanEvidence: false });
+    });
+
+    it('memakai petugas yang men-scan bila belum ditutup atau yang ditutup manifest lain', () => {
+        expect(deriveResponsibleParty([scan]).userId).toBe('budi');
+        expect(deriveResponsibleParty([scan, { ...close, qcManifestId: 'm2' }]).userId).toBe('budi');
+    });
+
+    it('barang yang sudah diterima Packer tetap tanggung jawab Packer walaupun manifest QC ditutup belakangan', () => {
+        const packer: CustodyEvent = { action: 'PACKER_RECEIPT_CONFIRMED', performedById: 'pak', performedAt: at(3) };
+        expect(deriveResponsibleParty([scan, packer, close])).toMatchObject({ userId: 'pak', stage: 'PACKER_RECEIPT' });
+    });
+});
+
+describe('paket tidak ditemukan QC (Issue #85)', () => {
+    const open = [{ status: 'OPEN' }];
+    const lost = [{ status: 'CLOSED_LOST' }];
+
+    it('hasil QC tidak bisa direvisi, dan ketemu tidak berarti ketinggalan saat diserahkan ke Packer', () => {
+        const pending: InvestigationState = { status: 'PENDING_BAC', rootCause: 'NOT_FOUND' };
+        expect(resolveInvestigationTransition(pending, 'FOUND_AT_QC', 'QC')).toEqual({ status: 'RESOLVED', rootCause: null });
+        expect(() => resolveInvestigationTransition(pending, 'REQUEST_REQC', 'QC')).toThrow(/belum dinilai/);
+    });
+
+    it('ketemu butuh scan yang cocok, atau alasan bila barcode rusak', () => {
+        const target = { rmaNumber: 'RMA1', trackingNumber: 'AWB1' };
+        expect(foundEvidenceProblem({ scannedCode: 'awb1' }, target)).toBeNull();
+        expect(foundEvidenceProblem({ scannedCode: 'RMA2', notes: 'barcode rusak' }, target)).toMatch(/tidak cocok/);
+        expect(foundEvidenceProblem({}, target)).toMatch(/Scan paketnya/);
+        expect(foundEvidenceProblem({ notes: 'barcode sobek' }, target)).toBeNull();
+    });
+
+    it('laporan wajib berisi catatan', () => {
+        expect(reportMissingSchema.safeParse({ returnOrderId: 'o', notes: ' abc ' }).success).toBe(false);
+        expect(reportMissingSchema.safeParse({ returnOrderId: 'o', shipmentId: null, notes: 'rak meja 2' }).success).toBe(true);
+    });
+
+    it('hanya paket yang sudah Selesai Terima, belum dinilai, dan belum punya kasus yang bisa dilaporkan', () => {
+        const done = { manifestNumber: 'QC-1', completedAt: new Date() };
+        const p = { rmaNumber: 'RMA1', qcReceivedAt: new Date(), manifest: done, inspected: false };
+        expect(missingReportBlock(p)).toBeNull();
+        expect(missingReportBlock({ ...p, manifest: null })).toBeNull();
+        expect(missingReportBlock({ ...p, qcReceivedAt: null })).toMatch(/belum di-scan/);
+        expect(missingReportBlock({ ...p, manifest: { ...done, completedAt: null } })).toMatch(/Selesai Terima/);
+        expect(missingReportBlock({ ...p, inspected: true })).toMatch(/sudah dinilai/);
+        expect(missingReportBlock({ ...p, investigations: open })).toMatch(/sedang diinvestigasi/);
+        expect(missingReportBlock({ ...p, investigations: [{ status: 'RESOLVED' }] })).toBeNull();
+        expect(missingPackageLock(lost)).toMatch(/hilang/);
+    });
+
+    it('hasil QC lama tanpa ID kedatangan milik kedatangan pertama', () => {
+        const legacy = [{ shipmentId: null }];
+        expect(isArrivalInspected(legacy, { id: 's1', shipmentSeq: 1 })).toBe(true);
+        expect(isArrivalInspected(legacy, { id: 's2', shipmentSeq: 2 })).toBe(false);
+        expect(isArrivalInspected([{ shipmentId: 's2' }], { id: 's1', shipmentSeq: 1 })).toBe(false);
+    });
+
+    it('barang hanya tertahan bila semua paket yang membawanya tidak ada', () => {
+        const item = { previousItemId: null, currentGrade: null };
+        const main = (investigations?: { status: string }[]) => ({ shipmentType: 'MAIN', investigations });
+        const extra = (investigations?: { status: string }[]) => ({ shipmentType: 'SUPPLEMENTARY', investigations });
+        expect(packageCaseStatus(item, [main(open)])).toBe('OPEN');
+        expect(packageCaseStatus(null, [main(lost)])).toBe('CLOSED_LOST');
+        expect(packageCaseStatus(item, [main(), extra(lost)])).toBeNull();
+        expect(packageCaseStatus({ ...item, currentGrade: 'A' }, [main(lost)])).toBeNull();
+        expect(packageCaseStatus(item, [main(lost), extra(open)])).toBe('OPEN');
+        expect(packageCaseStatus(item, [])).toBeNull();
+    });
+
+    it('barang yang datang lagi mengikuti kedatangan ulangnya, bukan kedatangan pertama', () => {
+        const comeback = { previousItemId: 'i1', currentGrade: null };
+        const main = { shipmentType: 'MAIN' };
+        expect(packageCaseStatus(comeback, [main, { shipmentType: 'RETURN_FROM_SC', investigations: lost }])).toBe('CLOSED_LOST');
+        expect(packageCaseStatus(comeback, [main, { shipmentType: 'RETURN_FROM_SC' }])).toBeNull();
+    });
+
+    it('scan mencocokkan paket yang dicari dan menolak kode yang bisa berarti paket lain', () => {
+        const m = { investigationId: 'c1', rmaNumber: 'RMA1', trackingNumber: 'AWB1' };
+        expect(matchMissingScan([m], [], 'rma1')).toEqual({ found: m });
+        expect(matchMissingScan([m], [], 'RMA9')).toBeNull();
+        expect(matchMissingScan([m], [{ rmaNumber: 'RMA1', trackingNumber: 'AWB2' }], 'RMA1')).toMatchObject({ problem: expect.stringContaining('Scan AWB') });
+        expect(matchMissingScan([m], [{ rmaNumber: 'RMA1', trackingNumber: 'AWB2' }], 'AWB1')).toEqual({ found: m });
+        expect(matchMissingScan([m], [{ rmaNumber: 'RMA2', trackingNumber: 'AWB1' }], 'AWB1')).toMatchObject({ problem: expect.stringContaining('Scan Kode RMA') });
     });
 });
