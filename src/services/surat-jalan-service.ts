@@ -1,4 +1,5 @@
 /** Menyusun isi surat jalan dan daftar arsipnya (Issue #49). Hanya membaca. */
+import { MERGED_KOLI } from '@/constants/koli';
 import { prisma } from '@/lib/prisma';
 import { SHIP_OUT_DISPOSITION_TYPES } from '@/constants/rma';
 import {
@@ -54,6 +55,7 @@ function packagesOf(manifest: {
         .map((o) => ({ rmaNumber: o.rmaNumber, label: o.rmaNumber, awb: o.trackingNumber, courierName: o.courierName, koli: o.koliCount }));
     return [...fromShipments, ...legacy];
 }
+const koliCell = (koli: number) => (koli === MERGED_KOLI ? 'Gabung' : koli);
 const packageTotals = (p: Package[]) => [`${p.length} paket`, `${p.reduce((n, x) => n + x.koli, 0)} koli`];
 
 const packageInclude = {
@@ -79,7 +81,7 @@ async function courierInbound(id: string) {
             ['No Polisi', m.vehiclePlate ?? '-'],
         ] as [string, string][],
         columns: ['No RMA', 'No AWB', 'Koli'],
-        rows: packages.map((p) => [p.label, p.awb, p.koli]),
+        rows: packages.map((p) => [p.label, p.awb, koliCell(p.koli)]),
         totals: packageTotals(packages),
         notes: m.notes,
     };
@@ -99,7 +101,7 @@ async function inboundQc(id: string) {
         to: { role: 'Quality Control', name: m.receivedByQcName ?? '' },
         meta: [] as [string, string][],
         columns: ['No RMA', 'No AWB', 'Ekspedisi', 'Koli'],
-        rows: packages.map((p) => [p.label, p.awb, p.courierName, p.koli]),
+        rows: packages.map((p) => [p.label, p.awb, p.courierName, koliCell(p.koli)]),
         totals: packageTotals(packages),
         notes: m.notes,
     };

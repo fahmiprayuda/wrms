@@ -50,12 +50,15 @@ describe('parseMasterImport', () => {
         expect(parse(cells).rejected[0].reason).toContain('terlalu panjang');
     });
 
-    it('menolak data RMA yang berbeda antar baris, SKU dobel, dan AWB ganda', () => {
+    it('menolak data RMA yang berbeda antar baris, dan SKU dobel', () => {
         expect(parse(row(), row({ 9: 'SKU-2', 3: 'SiCepat' })).rejected[1].reason).toContain('Kurir berbeda');
         expect(parse(row(), row()).rejected[1].reason).toContain('dobel');
-        const shared = parse(row(), row({ 0: 'RMA2' }));
-        expect(shared.orders).toEqual([]);
-        expect(shared.rejected).toHaveLength(2);
+    });
+
+    it('menerima satu AWB untuk beberapa RMA', () => {
+        const { orders, rejected } = parse(row(), row({ 0: 'RMA2' }));
+        expect(rejected).toEqual([]);
+        expect(orders.map((o) => o.rmaNumber)).toEqual(['RMA1', 'RMA2']);
     });
 
     it('menolak header yang tidak sesuai', () => {
@@ -72,9 +75,7 @@ describe('classifyImport', () => {
         expect(classifyImport([order], [{ ...order, senderName: 'Ani' }]).updated).toHaveLength(1);
     });
 
-    it('menolak AWB milik RMA lain', () => {
-        const result = classifyImport([order], [{ ...order, rmaNumber: 'RMA9' }]);
-        expect(result.rejected[0].reason).toContain('RMA9');
-        expect(result.created).toEqual([]);
+    it('menerima AWB yang sudah dipakai RMA lain', () => {
+        expect(classifyImport([order], [{ ...order, rmaNumber: 'RMA9' }]).created).toHaveLength(1);
     });
 });

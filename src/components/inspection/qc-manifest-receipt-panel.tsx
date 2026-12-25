@@ -1,5 +1,7 @@
 'use client';
 
+import { koliLabel } from '@/constants/koli';
+import { rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import {
@@ -261,6 +263,13 @@ export function QcManifestReceiptPanel({
       return;
     }
 
+    const awbRmas = rmasOfAwb(allRows, code);
+    if (awbRmas.length > 1) {
+      setFeedback({ type: 'warning', message: sharedAwbMessage(code, awbRmas) });
+      setScanInput('');
+      return;
+    }
+
     const pendingRow = matchedRows.find((r) => !r.qcReceivedAt);
     if (!pendingRow) {
       const first = matchedRows[0];
@@ -482,7 +491,7 @@ export function QcManifestReceiptPanel({
                             {row.quantity}
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
-                            {row.koliCount}
+                            {koliLabel(row.koliCount)}
                           </td>
                           <td className="py-2.5 px-4">
                             {isReceived ? (

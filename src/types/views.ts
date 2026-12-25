@@ -19,6 +19,8 @@ type LookupResult = NonNullable<Awaited<ReturnType<typeof HandoverService.lookup
 export type LookupFeedback = Partial<Extract<LookupResult, { source: 'OPERATIONAL' }>> & {
   notFound?: boolean;
   query?: string;
+  /** Terisi bila AWB yang di-scan membawa beberapa RMA. */
+  rmaNumbers?: string[];
 };
 
 export type RmaDetailOrder = Prisma.ReturnOrderGetPayload<{

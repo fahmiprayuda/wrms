@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { createScanDetector } from '@/lib/scan-detector';
 import type { RepeatShipmentType } from '@/services/handover-service';
@@ -120,7 +121,7 @@ export function RepeatArrivalDialog({
           <div className="col-span-2">
             <span className="text-[10px] uppercase text-slate-500 block">Produk</span>
             <span className="font-medium text-slate-900">
-              {arrival.productName} ({arrival.koliCount} Koli)
+              {arrival.productName} ({koliLabel(arrival.koliCount)})
             </span>
           </div>
         </div>

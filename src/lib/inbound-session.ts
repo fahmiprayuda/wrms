@@ -1,13 +1,7 @@
 /** Aturan daftar paket pada sesi serah terima kurir. Murni, aman di client. */
-export interface SessionPackage {
-    rmaNumber: string;
-    trackingNumber: string;
-}
+import { isSameCode } from '@/lib/shared-awb';
 
-/** Paket di daftar yang RMA atau AWB-nya sama dengan salah satu kode, atau null. */
-export function findScannedPackage<T extends SessionPackage>(items: T[], ...codes: (string | null | undefined)[]): T | null {
-    const wanted = new Set(codes.map((c) => c?.trim().toLowerCase()).filter(Boolean));
-    return (
-        items.find((it) => wanted.has(it.rmaNumber.toLowerCase()) || wanted.has(it.trackingNumber.toLowerCase())) ?? null
-    );
+/** Paket di daftar dengan RMA yang sama, atau null. AWB boleh sama karena bisa berisi beberapa RMA. */
+export function findScannedPackage<T extends { rmaNumber: string }>(items: T[], rma: string): T | null {
+    return items.find((it) => isSameCode(it.rmaNumber, rma)) ?? null;
 }

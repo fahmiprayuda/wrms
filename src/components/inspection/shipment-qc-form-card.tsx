@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
+import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import {
   InspectionGrade,
@@ -540,7 +541,7 @@ export function ShipmentQcFormCard({
           </div>
           {shipment && (
             <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-              Resi: {shipment.trackingNumber} ({shipment.courierName}) • {shipment.koliCount} Koli • Tiba:{' '}
+              Resi: {shipment.trackingNumber} ({shipment.courierName}) • {koliLabel(shipment.koliCount)} • Tiba:{' '}
               {new Date(shipment.handoverAt).toLocaleString('id-ID', {
                 dateStyle: 'medium',
                 timeStyle: 'short',

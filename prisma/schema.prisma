@@ -803,7 +803,7 @@ model MasterRmaOrder {
   id             String    @id @default(cuid())
   rmaNumber      String    @unique
   orderItemId    String?
-  trackingNumber String    @unique
+  trackingNumber String /// Bisa sama untuk beberapa RMA
   courierName    String
   senderName     String
   senderContact  String

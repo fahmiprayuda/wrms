@@ -4,6 +4,7 @@ import { effectiveWeightKg } from '@/lib/sc-checklist';
 import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder } from '@/types/views';
 import React, { useState } from 'react';
+import { koliLabel } from '@/constants/koli';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -98,7 +99,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
         timestamp: sh.handoverAt || order.receivedAt,
         actorLabel: 'Diterima oleh',
         actorName: sh.receivedBy?.name || order.receivedBy?.name || '—',
-        extra: `${sh.trackingNumber} (${sh.courierName}) • ${sh.koliCount} Koli${
+        extra: `${sh.trackingNumber} (${sh.courierName}) • ${koliLabel(sh.koliCount)}${
           sh.handoverManifest?.manifestNumber
             ? ` • ${sh.handoverManifest.manifestNumber}`
             : ''
@@ -198,7 +199,7 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
       timestamp: order.handoverAt || order.receivedAt,
       actorLabel: 'Diterima oleh',
       actorName: order.receivedBy?.name || '—',
-      extra: `${order.trackingNumber} (${order.courierName}) • ${order.koliCount} Koli${
+      extra: `${order.trackingNumber} (${order.courierName}) • ${koliLabel(order.koliCount)}${
         order.handoverManifest?.manifestNumber
           ? ` • ${order.handoverManifest.manifestNumber}`
           : ''

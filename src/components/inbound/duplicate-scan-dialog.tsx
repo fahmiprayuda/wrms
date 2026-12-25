@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { createScanDetector } from '@/lib/scan-detector';
 
@@ -45,13 +46,13 @@ export function DuplicateScanDialog({ duplicate, onClose }: { duplicate: Duplica
       <div className="px-5 py-4 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
         <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
         <h3 id="duplicate-scan-title" className="text-sm font-bold text-slate-900">
-          Paket ini sudah di-scan
+          RMA ini sudah di-scan
         </h3>
       </div>
       <div className="p-5 space-y-3 text-xs text-slate-700">
         <p id="duplicate-scan-detail">
           RMA <strong className="font-mono text-[#0A66C2]">{duplicate.rmaNumber}</strong> (AWB{' '}
-          <span className="font-mono">{duplicate.trackingNumber}</span>, {duplicate.koliCount} koli) sudah ada di daftar
+          <span className="font-mono">{duplicate.trackingNumber}</span>, {koliLabel(duplicate.koliCount)}) sudah ada di daftar
           serah terima.
         </p>
         {scanBlocked && (

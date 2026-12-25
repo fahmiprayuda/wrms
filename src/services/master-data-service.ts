@@ -10,20 +10,15 @@ import { classifyImport, parseMasterImport, type ImportOrder } from '@/lib/maste
  * Saat integrasi ke API Master Data produksi nanti, cukup ubah implementasi di file ini.
  */
 export class MasterDataService {
-  static async lookupByCode(
-    code: string,
+  static async lookupByRma(
+    rmaNumber: string,
     db: Prisma.TransactionClient | typeof prisma = prisma
   ) {
-    const clean = code.trim();
+    const clean = rmaNumber.trim();
     if (!clean) return null;
 
     const master = await db.masterRmaOrder.findFirst({
-      where: {
-        OR: [
-          { rmaNumber: { equals: clean, mode: 'insensitive' } },
-          { trackingNumber: { equals: clean, mode: 'insensitive' } },
-        ],
-      },
+      where: { rmaNumber: { equals: clean, mode: 'insensitive' } },
       include: {
         items: true,
       },
@@ -65,16 +60,11 @@ export class MasterDataService {
 
     const run = async (db: Prisma.TransactionClient) => {
       const existing = await db.masterRmaOrder.findMany({
-        where: {
-          OR: [
-            { rmaNumber: { in: parsed.orders.map((o) => o.rmaNumber) } },
-            { trackingNumber: { in: parsed.orders.map((o) => o.trackingNumber) } },
-          ],
-        },
+        where: { rmaNumber: { in: parsed.orders.map((o) => o.rmaNumber) } },
         include: { items: true },
       });
       const result = classifyImport(parsed.orders, existing);
-      const rejected = [...parsed.rejected, ...result.rejected].sort((a, b) => a.row - b.row);
+      const rejected = parsed.rejected;
       const summary = {
         created: result.created.length,
         updated: result.updated.length,

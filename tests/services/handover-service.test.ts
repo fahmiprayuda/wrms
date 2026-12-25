@@ -27,20 +27,11 @@ describe('HandoverService Unit Tests', () => {
       }
     });
 
-    it('harus menolak jika koliCount < 1', () => {
-      const res = scannedItemSchema.safeParse({
-        rmaNumber: 'RMA100103',
-        trackingNumber: 'INX-JKT-88291',
-        koliCount: 0,
-      });
-      expect(res.success).toBe(false);
-    });
-
     it('membatasi koli 1–99 bilangan bulat dengan pesan yang jelas', () => {
       const parse = (koliCount: number) =>
         scannedItemSchema.safeParse({ rmaNumber: 'RMA100103', trackingNumber: 'INX-JKT-88291', koliCount });
       expect(parse(99).success).toBe(true);
-      for (const koli of [0, 100, 1.5, 19928172635]) {
+      for (const koli of [-1, 100, 1.5, 19928172635]) {
         expect(parse(koli).error?.issues[0].message).toBe('Koli harus 1–99.');
       }
     });
@@ -69,6 +60,16 @@ describe('HandoverService Unit Tests', () => {
     it('harus valid dengan data serah terima lengkap', () => {
       const res = createHandoverSchema.safeParse(validData);
       expect(res.success).toBe(true);
+    });
+
+    it('koli 0 hanya diterima bila box AWB-nya ada di manifest', () => {
+      const parse = (...kolis: number[]) =>
+        createHandoverSchema.safeParse({
+          ...validData,
+          scannedItems: kolis.map((koliCount, i) => ({ rmaNumber: `RMA${i}`, trackingNumber: 'JNE1', koliCount })),
+        });
+      expect(parse(1, 0, 0).success).toBe(true);
+      expect(parse(0).error?.issues[0].message).toContain('Isi koli minimal 1');
     });
 
     it('harus menolak jika nama logistik kosong', () => {

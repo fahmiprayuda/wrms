@@ -263,4 +263,6 @@
 - **[2026-12-25] Milestone: Dashboard Harian & Peringatan Scan Ganda (Issue #77)**:
   - Dashboard hanya memuat kebutuhan harian: barang datang, di QC, akan masuk gudang, akan keluar, progress per petugas QC, dan kapasitas per kategori (`DashboardService`). Tabel tiket terbaru dan tombol pintas dihapus.
   - **ADR:** angka dashboard diturunkan dari aturan yang sudah ada (posisi `/inventory`, hasil terbaru `/qc-results`, `/inbound-register`), bukan dari status RMA, supaya sama dengan halaman rinciannya.
-  - Serah terima kurir memperingatkan paket yang sudah ada di daftar saat AWB atau RMA di-scan, sebelum Koli diisi (`src/lib/inbound-session.ts`).
+  - Serah terima kurir memperingatkan paket yang sudah ada di daftar saat RMA-nya di-scan, sebelum Koli diisi (`src/lib/inbound-session.ts`).
+  - **ADR:** satu AWB bisa membawa beberapa RMA, jadi paket dicocokkan lewat nomor RMA saja dan AWB di Master Data tidak lagi unik. Scan AWB yang berisi beberapa RMA wajib dilanjutkan scan per RMA (`src/lib/shared-awb.ts`).
+  - **ADR:** koli adalah jumlah box fisik. RMA yang ikut box RMA lain di AWB yang sama dicatat 0 koli dan tampil "Gabung", supaya totalnya sama dengan box yang diterima.
