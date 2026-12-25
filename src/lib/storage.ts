@@ -47,3 +47,14 @@ export function summarizeByType(bins: BinOccupancy[]) {
             };
         });
 }
+
+/** Area transit, bukan tempat menyimpan barang. */
+const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'];
+const QC_CATEGORY_BIN_TYPES = ['NOT_MATCH', 'KEEP_LOG', 'KEEP_WH', 'KEEP_PO'];
+
+/** Okupansi tempat penyimpanan saja, kategori hasil QC di urutan pertama. */
+export function summarizeStorage(bins: BinOccupancy[]) {
+    const all = summarizeByType(bins).filter((s) => !TRANSIT_BIN_TYPES.includes(s.binType));
+    const isCategory = (s: { binType: string }) => QC_CATEGORY_BIN_TYPES.includes(s.binType);
+    return [...all.filter(isCategory), ...all.filter((s) => !isCategory(s))];
+}

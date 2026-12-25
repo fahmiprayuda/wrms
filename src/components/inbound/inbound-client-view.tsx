@@ -26,6 +26,8 @@ import { StatusBadge } from '@/components/ui/badge';
 import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
 import { courierMismatch } from '@/lib/courier-match';
 import { isValidKoli, KOLI_RANGE_MESSAGE, MAX_KOLI, MIN_KOLI } from '@/constants/koli';
+import { findScannedPackage } from '@/lib/inbound-session';
+import { DuplicateScanDialog, type DuplicateScan } from './duplicate-scan-dialog';
 import { HandoverQcModal } from './handover-qc-modal';
 import { RepeatArrivalDialog, type RepeatArrival } from './repeat-arrival-dialog';
 
@@ -106,6 +108,7 @@ export function InboundClientView({
   >([]);
 
   const [repeatArrival, setRepeatArrival] = useState<RepeatArrival | null>(null);
+  const [duplicateScan, setDuplicateScan] = useState<DuplicateScan | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [generatedManifest, setGeneratedManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
@@ -310,14 +313,33 @@ export function InboundClientView({
     }
   };
 
+  const resetScanForm = () => {
+    setScanAwb('');
+    setScanRma('');
+    setScanKoli(1);
+    setKoliInvalid(false);
+    setLookupFeedback(null);
+  };
+
+  /** Tampilkan peringatan bila paket sudah ada di daftar sesi. */
+  const warnIfScanned = (...codes: (string | null | undefined)[]) => {
+    const existing = findScannedPackage(sessionItems, ...codes);
+    if (!existing) return false;
+    resetScanForm();
+    setLastScannedNotice(null);
+    setDuplicateScan(existing);
+    return true;
+  };
+
   // 1. Scanner Handler: AWB Input (Tembak Resi -> Enter)
   const handleAwbKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = scanAwb.trim();
-      if (!val) return;
+      if (!val || warnIfScanned(val)) return;
 
       const matched = await performLookup(val);
+      if (warnIfScanned(matched?.rmaNumber)) return;
       if (matched?.rmaNumber) {
         // Jika AWB terdaftar dan punya nomor RMA, auto-fill dan langsung lompat ke Koli!
         setScanRma(matched.rmaNumber);
@@ -339,9 +361,10 @@ export function InboundClientView({
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = scanRma.trim();
-      if (!val) return;
+      if (!val || warnIfScanned(val)) return;
 
-      await performLookup(val);
+      const matched = await performLookup(val);
+      if (warnIfScanned(matched?.rmaNumber)) return;
       // Pindahkan pointer langsung ke input Koli & select isinya
       setTimeout(() => {
         koliInputRef.current?.focus();
@@ -385,10 +408,7 @@ export function InboundClientView({
         : `✓ Paket ${payload.rmaNumber} (${payload.koliCount} Koli) berhasil ditambahkan!`
     );
 
-    setScanAwb('');
-    setScanRma('');
-    setScanKoli(1);
-    setLookupFeedback(null);
+    resetScanForm();
     setTimeout(() => {
       awbInputRef.current?.focus();
     }, 30);
@@ -412,11 +432,7 @@ export function InboundClientView({
     }
 
     // Cek duplikasi di sesi sekarang
-    if (sessionItems.some((it) => it.rmaNumber.toLowerCase() === rma.toLowerCase())) {
-      alert(`Paket dengan RMA ${rma} sudah ada di daftar sesi serah terima ini.`);
-      awbInputRef.current?.focus();
-      return;
-    }
+    if (warnIfScanned(rma, awb)) return;
 
     if (!isValidKoli(scanKoli)) {
       setKoliInvalid(true);
@@ -1156,6 +1172,16 @@ export function InboundClientView({
 
       {/* Modal Surat Jalan Serah Terima ke Tim QC */}
       <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />
+
+      {duplicateScan && (
+        <DuplicateScanDialog
+          duplicate={duplicateScan}
+          onClose={() => {
+            setDuplicateScan(null);
+            setTimeout(() => awbInputRef.current?.focus(), 30);
+          }}
+        />
+      )}
 
       {/* Pop-up Alert Deteksi Kedatangan Ulang (Susulan / Balikan SC / Balikan MP) */}
       {repeatArrival && (

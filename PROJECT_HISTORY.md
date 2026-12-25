@@ -259,3 +259,8 @@
 - **[2026-12-24] Perbaikan: Scan Masuk ke Kolom Koli (Issue #75)**:
   - Pop-up kedatangan ulang memakai `<dialog>` modal, jadi form di belakangnya tidak menerima ketikan scanner. Jenis kedatangan wajib dipilih petugas, dan scan saat pop-up terbuka ditolak (`src/lib/scan-detector.ts`).
   - Koli dibatasi 1–99 di halaman dan server (`src/constants/koli.ts`).
+
+- **[2026-12-25] Milestone: Dashboard Harian & Peringatan Scan Ganda (Issue #77)**:
+  - Dashboard hanya memuat kebutuhan harian: barang datang, di QC, akan masuk gudang, akan keluar, progress per petugas QC, dan kapasitas per kategori (`DashboardService`). Tabel tiket terbaru dan tombol pintas dihapus.
+  - **ADR:** angka dashboard diturunkan dari aturan yang sudah ada (posisi `/inventory`, hasil terbaru `/qc-results`, `/inbound-register`), bukan dari status RMA, supaya sama dengan halaman rinciannya.
+  - Serah terima kurir memperingatkan paket yang sudah ada di daftar saat AWB atau RMA di-scan, sebelum Koli diisi (`src/lib/inbound-session.ts`).
