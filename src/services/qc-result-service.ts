@@ -29,7 +29,7 @@ const scHandoverSelect = {
 /** Data RMA yang dibutuhkan aturan kunci edit. */
 export const qcLockOrderSelect = {
     ...scHandoverSelect,
-    shipments: { orderBy: { shipmentSeq: 'asc' }, select: { id: true, ...scHandoverSelect } },
+    shipments: { orderBy: { shipmentSeq: 'asc' }, select: { id: true, qcReceivedAt: true, ...scHandoverSelect } },
 } satisfies Prisma.ReturnOrderSelect;
 
 type LockItem = Prisma.ReturnItemGetPayload<{ include: typeof qcLockItemInclude }>;

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import writeXlsxFile from 'write-excel-file/node';
-import { parseInboundRegisterFilter, parseRegisterRange, toUtcBounds } from '@/services/inbound-register-service';
+import { countedRows, parseInboundRegisterFilter, parseRegisterRange, toUtcBounds } from '@/services/inbound-register-service';
 import { buildInboundRegisterSheet, INBOUND_REGISTER_HEADERS } from '@/lib/inbound-register-xlsx';
 
 const row = {
@@ -18,6 +18,8 @@ const row = {
     status: 'HANDED_OVER_TO_QC' as const,
     qcHandoverAt: new Date('2026-12-23T19:00:00Z'),
     qcReceivedAt: null,
+    note: null,
+    voided: false,
 };
 
 describe('Register Inbound', () => {
@@ -52,7 +54,7 @@ describe('Register Inbound', () => {
     it('menyusun kolom sesuai Excel gudang, jam WIB, dan AWB sebagai teks', async () => {
         const sheet = buildInboundRegisterSheet([row]);
         expect(INBOUND_REGISTER_HEADERS).toEqual([
-            'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC', 'RMA dalam Koli',
+            'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC', 'RMA dalam Koli', 'Keterangan',
         ]);
         expect(sheet[1]).toHaveLength(INBOUND_REGISTER_HEADERS.length);
         expect(sheet[1].slice(7)).toMatchObject([
@@ -60,7 +62,11 @@ describe('Register Inbound', () => {
             { value: new Date('2026-12-24T02:00:00Z') },
             { value: '-' },
             { type: String, value: '1/3' },
+            { type: String, value: '' },
         ]);
+        const voided = { ...row, voided: true, note: 'Salah input' };
+        expect(buildInboundRegisterSheet([voided])[1][3]).toEqual({ type: String, value: '-' });
+        expect(countedRows([row, voided])).toEqual([row]);
         expect(sheet[1][0]).toMatchObject({ value: new Date('2026-12-24T01:30:00Z') });
         expect(sheet[1][2]).toEqual({ type: String, value: '001234567890123456' });
 

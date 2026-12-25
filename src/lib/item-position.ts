@@ -20,6 +20,8 @@ export interface PositionInput {
     graded: boolean;
     /** Kedatangan yang membawa barang ini sudah diserahkan Inbound ke QC. */
     sentToQc: boolean;
+    /** Ditolak QC saat serah terima dan kasusnya masih terbuka di Inbound. */
+    rejectedByQc?: boolean;
     /** Sudah diterima SC tetapi belum di rak. */
     waitingPutaway: boolean;
     investigationStatus: string | null;
@@ -59,5 +61,6 @@ export function getItemPosition(item: PositionInput): ItemPosition {
     if (item.bin && item.bin.binType !== 'INBOUND_STAGING') return at('STORED', item.bin.code);
     if (item.graded) return at('WAITING_SC');
     if (item.sentToQc) return at('QC');
+    if (item.rejectedByQc) return at('INVESTIGATION', 'Investigasi (ditolak QC)');
     return at('INBOUND', item.bin ? `Inbound · ${item.bin.code}` : 'Inbound');
 }

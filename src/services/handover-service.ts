@@ -3,8 +3,11 @@ import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
+import { lockOrders } from '@/lib/row-lock';
 import { MasterDataService } from '@/services/master-data-service';
+import { QcRejectionService } from '@/services/qc-rejection-service';
 import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
+import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
 import { assignBoxes, findKoliProblem } from '@/lib/shared-awb';
 import { z } from 'zod';
 
@@ -14,9 +17,6 @@ export const REPEAT_SHIPMENT_TYPES = [
   'RETURN_FROM_MP',
   'EXCHANGE_REPLACEMENT',
 ] as const;
-
-/** Jenis kedatangan yang berarti barang yang sudah keluar masuk lagi. */
-export const COMEBACK_SHIPMENT_TYPES: readonly string[] = ['RETURN_FROM_SC', 'RETURN_FROM_MP', 'EXCHANGE_REPLACEMENT'];
 
 export type RepeatShipmentType = (typeof REPEAT_SHIPMENT_TYPES)[number];
 
@@ -160,6 +160,19 @@ export async function recreateReleasedItemsWithinTx(
   return gone.length;
 }
 
+/** Kasus "Ditolak QC" yang masih terbuka untuk kedatangan pertama RMA dan paketnya belum datang lagi. */
+function findUnclaimedRejection(db: Prisma.TransactionClient, orderId: string) {
+  return db.qcRejection.findFirst({
+    where: {
+      returnOrderId: orderId,
+      status: 'OPEN',
+      shipmentType: 'MAIN',
+      arrivedShipmentId: null,
+      shipment: { qcHandoverAt: null },
+    },
+  });
+}
+
 export class HandoverService {
   /**
    * Cari data paket retur berdasarkan RMA atau No. Resi (AWB).
@@ -209,13 +222,18 @@ export class HandoverService {
     });
 
     if (order) {
+      const [rejectionAlert, openCase] = await Promise.all([
+        QcRejectionService.getScanAlert(order.id, order.isHandoverComplete),
+        findUnclaimedRejection(prisma, order.id),
+      ]);
+      // Paket pertamanya ditolak QC karena tidak ada, jadi yang datang sekarang adalah kedatangan pertama.
+      const isAlreadyInWarehouse = order.isHandoverComplete && !openCase;
       return {
         ...order,
         source: 'OPERATIONAL' as const,
-        isAlreadyInWarehouse: Boolean(order.isHandoverComplete),
-        suggestedReturnContext: order.isHandoverComplete
-          ? detectRepeatShipmentContext(order)
-          : null,
+        rejectionAlert,
+        isAlreadyInWarehouse,
+        suggestedReturnContext: isAlreadyInWarehouse ? detectRepeatShipmentContext(order) : null,
       };
     }
 
@@ -263,6 +281,12 @@ export class HandoverService {
 
       // 4. Update data ReturnOrder yang cocok
       const updatedOrderIds: string[] = [];
+      const known = await tx.returnOrder.findMany({
+        where: { OR: validated.scannedItems.map((it) => ({ rmaNumber: { equals: it.rmaNumber, mode: 'insensitive' as const } })) },
+        select: { id: true },
+      });
+      if (known.length > 0) await lockOrders(tx, known.map((o) => o.id));
+
       for (const item of assignBoxes(validated.scannedItems, () => randomUUID())) {
         const box = { boxId: item.boxId, boxIndex: item.boxIndex, boxRmaCount: item.boxRmaCount };
         const existing = await tx.returnOrder.findFirst({
@@ -270,7 +294,41 @@ export class HandoverService {
           where: { rmaNumber: { equals: item.rmaNumber, mode: 'insensitive' } },
         });
 
-        if (existing) {
+        const openCase =
+          existing?.isHandoverComplete && !item.isSupplementary ? await findUnclaimedRejection(tx, existing.id) : null;
+
+        if (existing && openCase) {
+          const handoverTime = new Date();
+          const trackingNumber = item.trackingNumber || existing.trackingNumber;
+          const courierName = validated.logisticsPartner || existing.courierName;
+          const last = await tx.returnShipment.aggregate({ where: { returnOrderId: existing.id }, _max: { shipmentSeq: true } });
+          const arrival = await tx.returnShipment.create({
+            data: {
+              returnOrderId: existing.id,
+              shipmentSeq: (last._max.shipmentSeq ?? 0) + 1,
+              shipmentType: 'MAIN',
+              trackingNumber,
+              courierName,
+              koliCount: item.koliCount,
+              ...box,
+              handoverAt: handoverTime,
+              handoverManifestId: manifest.id,
+              receivedById,
+            },
+          });
+          await tx.returnOrder.update({ where: { id: existing.id }, data: { trackingNumber, courierName, koliCount: item.koliCount } });
+          await tx.qcRejection.update({ where: { id: openCase.id }, data: { arrivedShipmentId: arrival.id } });
+          await tx.auditLog.create({
+            data: {
+              entityType: 'ReturnOrder',
+              entityId: existing.id,
+              action: 'QC_REJECTION_PACKAGE_ARRIVED',
+              newState: { rejectionId: openCase.id, trackingNumber, koliCount: item.koliCount, manifestNumber },
+              performedById: receivedById,
+            },
+          });
+          updatedOrderIds.push(existing.id);
+        } else if (existing) {
           if (existing.isHandoverComplete) {
             if (!item.isSupplementary) {
               throw new Error(
@@ -278,10 +336,11 @@ export class HandoverService {
               );
             }
 
-            const existingShipmentCount = await tx.returnShipment.count({
+            const last = await tx.returnShipment.aggregate({
               where: { returnOrderId: existing.id },
+              _max: { shipmentSeq: true },
             });
-            const nextSeq = existingShipmentCount + 1;
+            const nextSeq = (last._max.shipmentSeq ?? 0) + 1;
             const shipmentAwb = item.trackingNumber || existing.trackingNumber;
             const resolvedShipmentType = item.shipmentType || 'SUPPLEMENTARY';
             const defaultNotesMap: Record<RepeatShipmentType, string> = {
@@ -332,6 +391,15 @@ export class HandoverService {
 
             updatedOrderIds.push(existing.id);
           } else {
+            const lost = await tx.qcRejection.findFirst({
+              where: { returnOrderId: existing.id, resolution: 'LOST', reArrivalApprovedAt: null },
+            });
+            if (lost) {
+              throw new Error(
+                `RMA ${existing.rmaNumber} pernah dinyatakan hilang. Minta Warehouse Lead mengizinkannya di tab "Ditolak QC".`
+              );
+            }
+
             const handoverTime = new Date();
             await tx.returnOrder.update({
               where: { id: existing.id },

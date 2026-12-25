@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { mergeQcProgress, summarizeFlow } from '@/lib/dashboard';
 import { summarizeStorage } from '@/lib/storage';
 import { startOfWibDay, todayInWib } from '@/lib/wib';
-import { InboundRegisterService } from '@/services/inbound-register-service';
+import { countedRows, InboundRegisterService } from '@/services/inbound-register-service';
 import { InventoryService } from '@/services/inventory-service';
 import { QcResultService } from '@/services/qc-result-service';
 import { StorageService } from '@/services/storage-service';
@@ -11,7 +11,7 @@ import { StorageService } from '@/services/storage-service';
 export class DashboardService {
     static async getDaily(now: Date = new Date()) {
         const today = todayInWib(now);
-        const [arrivals, flowItems, inspectors, qcResults, bins] = await Promise.all([
+        const [register, flowItems, inspectors, qcResults, bins] = await Promise.all([
             InboundRegisterService.getByRange({ from: today, to: today }),
             InventoryService.getFlowItems(),
             prisma.user.findMany({ where: { role: 'QC_INSPECTOR', isActive: true }, select: { id: true, name: true, lastSeenAt: true } }),
@@ -19,6 +19,7 @@ export class DashboardService {
             StorageService.getBins(),
         ]);
 
+        const arrivals = countedRows(register);
         return {
             today,
             arrivals: {

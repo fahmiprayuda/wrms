@@ -35,6 +35,18 @@ export class RmaStateMachine {
   }
 
   /**
+   * Status RMA setelah paketnya ditolak QC saat serah terima (Issue #83). Satu-satunya jalur mundur:
+   * hanya untuk RMA yang belum dinilai dan tidak punya kedatangan lain di QC. Selain itu status tetap.
+   */
+  static statusAfterQcRejection(
+    currentStatus: RmaStatus,
+    { inspected, hasOtherArrivalAtQc }: { inspected: boolean; hasOtherArrivalAtQc: boolean }
+  ): RmaStatus {
+    const canStepBack = currentStatus === RmaStatus.UNBOXED || currentStatus === RmaStatus.UNDER_INSPECTION;
+    return canStepBack && !inspected && !hasOtherArrivalAtQc ? RmaStatus.RECEIVED : currentStatus;
+  }
+
+  /**
    * Cek apakah transisi valid tanpa throw error.
    */
   static canTransition(currentStatus: RmaStatus, targetStatus: RmaStatus): boolean {

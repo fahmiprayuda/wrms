@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { getInboundStatus, INBOUND_STATUSES, type InboundStatus } from '@/lib/inbound-status';
+import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import { startOfWibDay, todayInWib } from '@/lib/wib';
 
 const MAX_RANGE_DAYS = 366;
@@ -32,6 +33,10 @@ export interface InboundRegisterRow {
     status: InboundStatus;
     qcHandoverAt: Date | null;
     qcReceivedAt: Date | null;
+    /** Keterangan kasus "Ditolak QC" yang sudah selesai. */
+    note: string | null;
+    /** Salah input atau belum sampai: tetap tampil, tetapi tidak dihitung. */
+    voided: boolean;
 }
 
 export type InboundRegisterFilter =
@@ -60,7 +65,12 @@ export function parseInboundRegisterFilter(params: URLSearchParams, now?: Date):
     return { pending: false, range, status: parsed.data };
 }
 
-/** Paket pending: belum di-HO ke QC dan diterima sebelum hari ini (WIB). */
+/** Baris yang masuk hitungan paket dan koli. */
+export const countedRows = <T extends { voided: boolean }>(rows: T[]): T[] => rows.filter((r) => !r.voided);
+
+const notRejected = { qcRejections: { none: { status: 'OPEN' as const } } };
+
+/** Paket pending: belum di-HO ke QC dan diterima sebelum hari ini (WIB). Yang ditolak QC punya tab sendiri. */
 const pendingWhere = (now?: Date) => ({
     handoverAt: { lt: startOfWibDay(now) },
     qcHandoverAt: null,
@@ -80,18 +90,18 @@ export class InboundRegisterService {
     /** Paket pada rentang tanggal terima, semua status, urut dari yang paling awal diterima. */
     static getByRange(range: RegisterRange): Promise<InboundRegisterRow[]> {
         const handoverAt = toUtcBounds(range);
-        return this.findRows({ handoverAt }, { handoverAt });
+        return this.findRows({ handoverAt }, { handoverAt }, { arrivedAt: handoverAt });
     }
 
     static getPending(now?: Date): Promise<InboundRegisterRow[]> {
         const where = pendingWhere(now);
-        return this.findRows(where, { ...where, status: 'RECEIVED' });
+        return this.findRows({ ...where, ...notRejected }, { ...where, status: 'RECEIVED' }, null);
     }
 
     static async countPending(now?: Date): Promise<number> {
         const where = pendingWhere(now);
         const [shipments, legacy] = await Promise.all([
-            prisma.returnShipment.count({ where }),
+            prisma.returnShipment.count({ where: { ...where, ...notRejected } }),
             prisma.returnOrder.count({ where: { ...where, ...legacyWhere, status: 'RECEIVED' } }),
         ]);
         return shipments + legacy;
@@ -100,18 +110,20 @@ export class InboundRegisterService {
     /** Satu baris per kedatangan fisik (RMA + AWB). */
     private static async findRows(
         shipmentWhere: Prisma.ReturnShipmentWhereInput,
-        orderWhere: Prisma.ReturnOrderWhereInput
+        orderWhere: Prisma.ReturnOrderWhereInput,
+        rejectionWhere: Prisma.QcRejectionWhereInput | null
     ): Promise<InboundRegisterRow[]> {
         const manifestSelect = { select: { logisticsPartner: true, driverName: true } };
         const receiverSelect = { select: { name: true } };
 
-        const [shipments, legacyOrders] = await Promise.all([
+        const [shipments, legacyOrders, removed] = await Promise.all([
             prisma.returnShipment.findMany({
                 where: shipmentWhere,
                 include: {
                     returnOrder: { select: { rmaNumber: true } },
                     handoverManifest: manifestSelect,
                     receivedBy: receiverSelect,
+                    qcRejections: { where: { status: 'OPEN' }, select: { id: true } },
                 },
             }),
             // Data lama yang diterima sebelum ada ReturnShipment.
@@ -119,6 +131,13 @@ export class InboundRegisterService {
                 where: { ...orderWhere, ...legacyWhere },
                 include: { handoverManifest: manifestSelect, receivedBy: receiverSelect },
             }),
+            // Kedatangan yang dibatalkan setelah ditolak QC; datanya disalin ke kasusnya.
+            rejectionWhere
+                ? prisma.qcRejection.findMany({
+                      where: { ...rejectionWhere, status: 'SOLVED', resolution: { not: 'FOUND' } },
+                      include: { returnOrder: { select: { rmaNumber: true } }, handoverManifest: manifestSelect, inputBy: receiverSelect },
+                  })
+                : [],
         ]);
 
         const rows: InboundRegisterRow[] = [
@@ -133,9 +152,11 @@ export class InboundRegisterService {
                 logistics: s.handoverManifest?.logisticsPartner ?? s.courierName,
                 driverName: s.handoverManifest?.driverName ?? '',
                 receiverName: s.receivedBy.name,
-                status: getInboundStatus(s),
+                status: getInboundStatus({ ...s, rejected: s.qcRejections.length > 0 }),
                 qcHandoverAt: s.qcHandoverAt,
                 qcReceivedAt: s.qcReceivedAt,
+                note: null,
+                voided: false,
             })),
             ...legacyOrders.map((o) => ({
                 id: o.id,
@@ -151,6 +172,25 @@ export class InboundRegisterService {
                 status: getInboundStatus({ ...o, legacyRmaStatus: o.status }),
                 qcHandoverAt: o.qcHandoverAt,
                 qcReceivedAt: o.qcReceivedAt,
+                note: null,
+                voided: false,
+            })),
+            ...removed.map((r) => ({
+                id: r.id,
+                receivedAt: r.arrivedAt,
+                rmaNumber: r.returnOrder.rmaNumber,
+                trackingNumber: r.trackingNumber,
+                koli: r.koliCount,
+                boxIndex: r.boxIndex,
+                boxRmaCount: r.boxRmaCount,
+                logistics: r.handoverManifest?.logisticsPartner ?? r.courierName,
+                driverName: r.handoverManifest?.driverName ?? '',
+                receiverName: r.inputBy.name,
+                status: 'REJECTED_BY_QC' as const,
+                qcHandoverAt: null,
+                qcReceivedAt: null,
+                note: r.resolution && QC_RESOLUTION_LABELS[r.resolution],
+                voided: isVoided(r.resolution),
             })),
         ];
 

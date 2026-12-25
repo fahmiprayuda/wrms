@@ -39,10 +39,17 @@ export interface QcHandoverCandidate {
   } | null;
 }
 
+export interface QcOfficerOption {
+  id: string;
+  name: string;
+  presence: string;
+}
+
 interface HandoverQcModalProps {
   isOpen: boolean;
   onClose: () => void;
   receivedOrders: QcHandoverCandidate[];
+  qcOfficers: QcOfficerOption[];
   onHandoverSuccess: (handedOverIds: string[], message: string, manifest?: { id: string; manifestNumber: string; createdAt: string }) => void;
 }
 
@@ -50,6 +57,7 @@ export function HandoverQcModal({
   isOpen,
   onClose,
   receivedOrders,
+  qcOfficers,
   onHandoverSuccess,
 }: HandoverQcModalProps) {
   const scannerRef = useRef<HTMLInputElement>(null);
@@ -58,6 +66,7 @@ export function HandoverQcModal({
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanSuccess, setScanSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [receiverId, setReceiverId] = useState('');
 
   useEffect(() => {
     if (isOpen) {
@@ -68,6 +77,7 @@ export function HandoverQcModal({
     } else {
       setScanCode('');
       setStagingOrders([]);
+      setReceiverId('');
       setScanError(null);
       setScanSuccess(null);
     }
@@ -141,7 +151,7 @@ export function HandoverQcModal({
   const leftBehind = missingBoxmates(stagingOrders, receivedOrders.filter(isCandidatePending));
 
   const handleSubmit = async () => {
-    if (stagingOrders.length === 0) return;
+    if (stagingOrders.length === 0 || !receiverId) return;
     const shipmentIds = stagingOrders
       .map((o) => o.shipmentId)
       .filter((id): id is string => Boolean(id));
@@ -156,7 +166,7 @@ export function HandoverQcModal({
       const res = await fetch('/api/inbound/handover-qc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shipmentIds, orderIds }),
+        body: JSON.stringify({ shipmentIds, orderIds, receivedByQcId: receiverId }),
       });
 
       const json = await res.json();
@@ -324,7 +334,25 @@ export function HandoverQcModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-end gap-2 bg-slate-50">
+        <div className="px-6 py-3.5 border-t border-slate-200 flex flex-wrap items-end justify-end gap-2 bg-slate-50">
+          <div className="flex-1 min-w-[220px] space-y-1">
+            <label htmlFor="qc-receiver" className="block text-xs font-semibold text-slate-700">
+              Petugas QC penerima<span className="text-rose-500 ml-0.5">*</span>
+            </label>
+            <select
+              id="qc-receiver"
+              value={receiverId}
+              onChange={(e) => setReceiverId(e.target.value)}
+              className="w-full h-9 px-3 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]"
+            >
+              <option value="" disabled>
+                {qcOfficers.length === 0 ? 'Belum ada petugas QC aktif' : 'Pilih petugas QC'}
+              </option>
+              {qcOfficers.map((o) => (
+                <option key={o.id} value={o.id}>{o.name} ({o.presence})</option>
+              ))}
+            </select>
+          </div>
           <Button variant="outline" size="md" onClick={onClose} disabled={isSubmitting}>
             Batal
           </Button>
@@ -332,7 +360,7 @@ export function HandoverQcModal({
             variant="primary"
             size="md"
             onClick={handleSubmit}
-            disabled={stagingOrders.length === 0 || isSubmitting}
+            disabled={stagingOrders.length === 0 || !receiverId || isSubmitting}
             isLoading={isSubmitting}
             className="gap-1.5"
           >

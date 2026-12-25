@@ -1,7 +1,7 @@
 'use client';
 
 import type { RmaStatus } from '@/types/domain';
-import type { InboundManifestResult, LookupFeedback } from '@/types/views';
+import type { InboundManifestResult, LookupFeedback, QcRejectionCase } from '@/types/views';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -18,6 +18,7 @@ import {
   Check,
   X,
   PackageCheck,
+  PackageX,
   Send,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -29,7 +30,10 @@ import { koliLabel, MAX_KOLI, MERGED_KOLI, MIN_KOLI } from '@/constants/koli';
 import { assignBoxes, findKoliProblem, groupByAwb, isSameCode, koliProblem, withAwb } from '@/lib/shared-awb';
 import { findScannedPackage } from '@/lib/inbound-session';
 import { DuplicateScanDialog, type DuplicateScan } from './duplicate-scan-dialog';
-import { HandoverQcModal } from './handover-qc-modal';
+import { HandoverQcModal, type QcOfficerOption } from './handover-qc-modal';
+import { QcRejectionsTab } from './qc-rejections-tab';
+import { RejectionAlertDialog } from './rejection-alert-dialog';
+import type { RejectionAlert } from '@/lib/qc-rejection';
 import { RepeatArrivalDialog, type RepeatArrival } from './repeat-arrival-dialog';
 
 interface ReceivedOrderRecord {
@@ -39,6 +43,8 @@ interface ReceivedOrderRecord {
   shipmentSeq?: number;
   shipmentType?: string;
   isPendingQc?: boolean;
+  /** Punya kasus "Ditolak QC" yang masih terbuka. */
+  isRejected?: boolean;
   rmaNumber: string;
   trackingNumber: string;
   courierName: string;
@@ -63,14 +69,26 @@ const INBOUND_SESSION_STORAGE_KEY = 'wrms_inbound_handover_session_v1';
 
 interface InboundClientViewProps {
   initialReceivedOrders: ReceivedOrderRecord[];
+  qcOfficers: QcOfficerOption[];
+  rejections: QcRejectionCase[];
+  canResolveRejections: boolean;
 }
 
 export function InboundClientView({
   initialReceivedOrders,
+  qcOfficers,
+  rejections,
+  canResolveRejections,
 }: InboundClientViewProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'handover' | 'received_packages'>('handover');
+  const [activeTab, setActiveTab] = useState<'handover' | 'received_packages' | 'qc_rejections'>('handover');
   const [receivedOrders, setReceivedOrders] = useState<ReceivedOrderRecord[]>(initialReceivedOrders);
+  // Setelah router.refresh(), data server menggantikan perubahan sementara di layar.
+  const [syncedOrders, setSyncedOrders] = useState(initialReceivedOrders);
+  if (syncedOrders !== initialReceivedOrders) {
+    setSyncedOrders(initialReceivedOrders);
+    setReceivedOrders(initialReceivedOrders);
+  }
 
   // ─── Input References (Auto-focus Scanner Loop) ───
   const driverInputRef = useRef<HTMLInputElement>(null);
@@ -113,6 +131,7 @@ export function InboundClientView({
   >([]);
 
   const [repeatArrival, setRepeatArrival] = useState<RepeatArrival | null>(null);
+  const [rejectionAlert, setRejectionAlert] = useState<{ rmaNumber: string; awb: string; alert: RejectionAlert } | null>(null);
   const [duplicateScan, setDuplicateScan] = useState<DuplicateScan | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -254,7 +273,6 @@ export function InboundClientView({
   const [isHandoverQcModalOpen, setIsHandoverQcModalOpen] = useState(false);
   const [receivedSearch, setReceivedSearch] = useState('');
   const [handoverQcNotice, setHandoverQcNotice] = useState<string | null>(null);
-  const [generatedQcManifest, setGeneratedQcManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
 
   const handleHandoverQcSuccess = (
     handedOverIds: string[],
@@ -275,9 +293,6 @@ export function InboundClientView({
       )
     );
     setHandoverQcNotice(message);
-    if (manifest) {
-      setGeneratedQcManifest(manifest);
-    }
     router.refresh();
   };
 
@@ -337,6 +352,12 @@ export function InboundClientView({
     }, 30);
   };
 
+  /** Lanjut ke koli, kecuali RMA punya kasus "Ditolak QC" yang perlu dibaca petugas dulu. */
+  const confirmRma = (rmaNumber: string, awb: string, alert?: RejectionAlert | null) => {
+    if (alert) setRejectionAlert({ rmaNumber, awb, alert });
+    else goToKoli(awb);
+  };
+
   /** Tampilkan peringatan bila RMA sudah ada di daftar sesi. */
   const warnIfScanned = (rma: string) => {
     const existing = findScannedPackage(assignBoxes(sessionItems), rma);
@@ -362,7 +383,7 @@ export function InboundClientView({
       const rma = matched?.rmaNumber;
       if (rma && withAwb(sessionItems, val).length === 0 && !findScannedPackage(sessionItems, rma)) {
         setScanRma(rma);
-        goToKoli(val);
+        confirmRma(rma, val, matched.rejectionAlert);
         return;
       }
       // AWB bisa berisi RMA lain, jadi RMA-nya harus di-scan sendiri.
@@ -389,7 +410,7 @@ export function InboundClientView({
       }
       const awb = scanAwb.trim() || matched?.trackingNumber || '';
       setScanAwb(awb);
-      goToKoli(awb);
+      confirmRma(val, awb, matched?.rejectionAlert);
     }
   };
 
@@ -650,6 +671,7 @@ export function InboundClientView({
     o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
   const pendingQcOrders = groupByAwb(receivedOrders.filter(isEntryPendingQc));
   const pendingQcCount = pendingQcOrders.length;
+  const openRejectionCount = rejections.filter((r) => r.status === 'OPEN').length;
   const filteredReceivedOrders = pendingQcOrders.filter((o) => {
     const q = receivedSearch.trim().toLowerCase();
     if (!q) return true;
@@ -722,6 +744,26 @@ export function InboundClientView({
                 }`}
             >
               {pendingQcCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('qc_rejections')}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${activeTab === 'qc_rejections'
+              ? 'border-[#0A66C2] text-[#0A66C2]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <PackageX className="w-4 h-4" />
+            <span>Ditolak QC</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${openRejectionCount > 0
+                ? 'bg-rose-100 text-rose-700 font-semibold'
+                : 'bg-slate-100 text-slate-700'
+                }`}
+            >
+              {openRejectionCount}
             </span>
           </button>
         </div>
@@ -1203,6 +1245,11 @@ export function InboundClientView({
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <StatusBadge status={order.status as RmaStatus} />
+                          {order.isRejected && (
+                            <span className="ml-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                              Ditolak QC
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1214,19 +1261,36 @@ export function InboundClientView({
         </div>
       )}
 
+      {activeTab === 'qc_rejections' && <QcRejectionsTab cases={rejections} canResolve={canResolveRejections} />}
+
       {/* Modal Handover QC (Crosscheck Tembak Paket) */}
       <HandoverQcModal
         isOpen={isHandoverQcModalOpen}
         onClose={() => setIsHandoverQcModalOpen(false)}
         receivedOrders={receivedOrders}
+        qcOfficers={qcOfficers}
         onHandoverSuccess={handleHandoverQcSuccess}
       />
 
       {/* Modal Bukti Serah Terima Resmi */}
       <SuratJalanDialog type="kurir-inbound" manifest={generatedManifest} onClose={() => { setGeneratedManifest(null); focusNextInput(); }} />
 
-      {/* Modal Surat Jalan Serah Terima ke Tim QC */}
-      <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />
+      {rejectionAlert && (
+        <RejectionAlertDialog
+          rmaNumber={rejectionAlert.rmaNumber}
+          alert={rejectionAlert.alert}
+          onCancel={() => {
+            setRejectionAlert(null);
+            resetScanForm();
+            focusNextInput();
+          }}
+          onContinue={() => {
+            const { awb } = rejectionAlert;
+            setRejectionAlert(null);
+            goToKoli(awb);
+          }}
+        />
+      )}
 
       {duplicateScan && (
         <DuplicateScanDialog

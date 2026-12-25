@@ -138,6 +138,19 @@ enum ShipmentType {
   EXCHANGE_REPLACEMENT /// Barang pengganti tukar guling dari supplier
 }
 
+/// Status kasus paket yang ditolak QC saat serah terima dari Inbound (Issue #83)
+enum QcRejectionStatus {
+  OPEN /// Investigasi, masih tanggung jawab Inbound
+  SOLVED
+}
+
+enum QcRejectionResolution {
+  MISINPUT /// Salah input: RMA ini tidak pernah datang
+  NOT_ARRIVED /// Barang belum sampai
+  FOUND /// Barang ketemu, tertutup otomatis saat QC men-scan paketnya
+  LOST /// Barang hilang, ditutup dengan nomor BAC
+}
+
 enum QcOptionType {
   CATEGORY /// Kategori hasil QC (Notmatch, Keep Log, Keep WH, Keep PO, dll)
   ACTION /// Action tindak lanjut barang (Kembali ke Gudang, MP, Customer, SC, Klaim, Destroy)
@@ -149,15 +162,15 @@ enum QcOptionType {
 
 /// User - Authentication & Role-Based Access Control
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String
-  password  String
-  role      UserRole
-  isActive  Boolean  @default(true)
+  id         String    @id @default(cuid())
+  email      String    @unique
+  name       String
+  password   String
+  role       UserRole
+  isActive   Boolean   @default(true)
   lastSeenAt DateTime? /// Terakhir membuka aplikasi, untuk status online
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   // Relations
   receivedReturnOrders    ReturnOrder[]               @relation("ReceivedByUser")
@@ -166,6 +179,13 @@ model User {
   qcReceivedShipments     ReturnShipment[]            @relation("ShipmentQcReceivedByUser")
   handoverManifests       HandoverManifest[]          @relation("ManifestReceivedByUser")
   qcHandoverManifests     QcHandoverManifest[]        @relation("QcManifestHandedOverByUser")
+  qcManifestsAssigned     QcHandoverManifest[]        @relation("QcManifestReceivedByUser")
+  qcManifestsCompleted    QcHandoverManifest[]        @relation("QcManifestCompletedByUser")
+  qcRejectionsInput       QcRejection[]               @relation("QcRejectionInputByUser")
+  qcRejectionsHandedOver  QcRejection[]               @relation("QcRejectionHandedOverByUser")
+  qcRejectionsRejected    QcRejection[]               @relation("QcRejectionRejectedByUser")
+  qcRejectionsResolved    QcRejection[]               @relation("QcRejectionResolvedByUser")
+  qcRejectionsReArrival   QcRejection[]               @relation("QcRejectionReArrivalByUser")
   whHandoverManifestsSent WarehouseHandoverManifest[] @relation("WhManifestHandedOverByUser")
   whHandoverManifestsRecv WarehouseHandoverManifest[] @relation("WhManifestReceivedByScUser")
   whHandoverOrdersSent    ReturnOrder[]               @relation("OrderWhHandedOverByUser")
@@ -188,14 +208,14 @@ model User {
   scShipmentValidationsPerformed  ReturnShipment[] @relation("ShipmentScValidatedByUser")
   scShipmentDiscrepanciesResolved ReturnShipment[] @relation("ShipmentScResolvedByUser")
 
-  instructionsCreated      RlInstruction[]    @relation("InstructionCreatedByUser")
-  instructionsHandled      RlInstruction[]    @relation("InstructionHandledByUser")
-  instructionsClosed       RlInstruction[]    @relation("InstructionClosedByUser")
-  itemsOutboundReleased    ReturnItem[]       @relation("ItemOutboundReleasedByUser")
-  kolisWeighed             Koli[]                    @relation("KoliWeighedByUser")
-  courierManifestsSent     CourierHandoverManifest[] @relation("CourierManifestHandedOverByUser")
-  reQcManifestsSent        ReQcManifest[]            @relation("ReQcManifestHandedOverByUser")
-  reQcManifestsReceived    ReQcManifest[]            @relation("ReQcManifestReceivedByUser")
+  instructionsCreated   RlInstruction[]           @relation("InstructionCreatedByUser")
+  instructionsHandled   RlInstruction[]           @relation("InstructionHandledByUser")
+  instructionsClosed    RlInstruction[]           @relation("InstructionClosedByUser")
+  itemsOutboundReleased ReturnItem[]              @relation("ItemOutboundReleasedByUser")
+  kolisWeighed          Koli[]                    @relation("KoliWeighedByUser")
+  courierManifestsSent  CourierHandoverManifest[] @relation("CourierManifestHandedOverByUser")
+  reQcManifestsSent     ReQcManifest[]            @relation("ReQcManifestHandedOverByUser")
+  reQcManifestsReceived ReQcManifest[]            @relation("ReQcManifestReceivedByUser")
 
   // Investigasi barang yang tidak diterima Packer (Issue #36)
   investigationsOpened      ItemInvestigation[] @relation("InvestigationOpenedByUser")
@@ -225,6 +245,7 @@ model HandoverManifest {
   receivedBy      User             @relation("ManifestReceivedByUser", fields: [receivedById], references: [id], onDelete: Restrict)
   returnOrders    ReturnOrder[]
   returnShipments ReturnShipment[]
+  qcRejections    QcRejection[]
 
   @@index([manifestNumber])
   @@index([logisticsPartner])
@@ -234,18 +255,24 @@ model HandoverManifest {
 
 /// QcHandoverManifest - Surat Jalan Serah Terima dari Admin Inbound ke Tim QC
 model QcHandoverManifest {
-  id               String   @id @default(cuid())
-  manifestNumber   String   @unique /// Format: "QC-MNF-YYYYMMDD-XXXX"
-  totalKoli        Int      @default(0)
-  totalPackages    Int      @default(0)
+  id               String    @id @default(cuid())
+  manifestNumber   String    @unique /// Format: "QC-MNF-YYYYMMDD-XXXX"
+  totalKoli        Int       @default(0)
+  totalPackages    Int       @default(0)
   notes            String?
   handedOverById   String /// Admin Inbound yang menyerahkan
-  receivedByQcName String? /// Nama petugas QC yang menerima (opsional)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  receivedByQcId   String? /// Petugas QC penerima yang dipilih Inbound; kosong untuk manifest lama
+  receivedByQcName String? /// Nama petugas QC penerima saat manifest dibuat
+  completedAt      DateTime? /// Waktu Selesai Terima; surat jalan baru bisa dicetak setelah ini
+  completedById    String? /// Yang menutup serah terima, jadi penanggung jawab paketnya
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   // Relations
   handedOverBy    User             @relation("QcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  receivedByQc    User?            @relation("QcManifestReceivedByUser", fields: [receivedByQcId], references: [id], onDelete: Restrict)
+  completedBy     User?            @relation("QcManifestCompletedByUser", fields: [completedById], references: [id], onDelete: Restrict)
+  qcRejections    QcRejection[]
   returnOrders    ReturnOrder[]
   returnShipments ReturnShipment[]
 
@@ -281,18 +308,18 @@ model WarehouseHandoverManifest {
 
 /// ReturnOrder - Core RMA entity representing a return merchandise authorization
 model ReturnOrder {
-  id                          String    @id @default(cuid())
-  rmaNumber                   String    @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
+  id                          String         @id @default(cuid())
+  rmaNumber                   String         @unique /// Format / Kunci Utama: "RMA123456" / "RMA-YYYYMMDD-XXXXX"
   orderItemId                 String? /// No. Order ID - Item (contoh: 12312312312-123123123123)
   trackingNumber              String /// Nomor Resi (AWB) dari ekspedisi
   courierName                 String /// Nama kurir / logistik
   senderName                  String
   senderContact               String
-  tradeType                   TradeType @default(TD) /// TD (1P) / TC (Konsinyasi) / CC (Marketplace)
-  koliCount                   Int       @default(1) /// Jumlah koli fisik paket ini
+  tradeType                   TradeType      @default(TD) /// TD (1P) / TC (Konsinyasi) / CC (Marketplace)
+  koliCount                   Int            @default(1) /// Jumlah koli fisik paket ini
   notes                       String?
-  status                      RmaStatus @default(RECEIVED)
-  isHandoverComplete          Boolean   @default(false) /// Apakah sudah ada bukti serah terima kurir
+  status                      RmaStatus      @default(RECEIVED)
+  isHandoverComplete          Boolean        @default(false) /// Apakah sudah ada bukti serah terima kurir
   handoverAt                  DateTime?
   handoverManifestId          String?
   qcHandoverAt                DateTime? /// Waktu admin menekan tombol "Serahkan ke Tim QC"
@@ -308,12 +335,12 @@ model ReturnOrder {
   warehouseReceivedById       String? /// ID user Admin Gudang yang menerima
   warehouseHandoverManifestId String? /// Referensi ke surat jalan QC -> Stock Control
   weightKg                    Float? /// Berat produk (kg) saat serah terima QC -> SC
-  needsReQc                   Boolean   @default(false) /// True jika ada susulan atau balik dari SC
+  needsReQc                   Boolean        @default(false) /// True jika ada susulan atau balik dari SC
   reQcReason                  String? /// Alasan perlu QC ulang
   receivedById                String
-  receivedAt                  DateTime  @default(now())
-  createdAt                   DateTime  @default(now())
-  updatedAt                   DateTime  @updatedAt
+  receivedAt                  DateTime       @default(now())
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
 
   // Validasi Fisik SC (Issue #21 - Fix Alur Stock Control)
   scValidationStatus ScValidationStatus @default(PENDING)
@@ -337,6 +364,7 @@ model ReturnOrder {
   scResolvedBy              User?                      @relation("OrderScResolvedByUser", fields: [scResolvedById], references: [id], onDelete: SetNull)
   returnItems               ReturnItem[]
   shipments                 ReturnShipment[]
+  qcRejections              QcRejection[]
 
   @@index([status])
   @@index([rmaNumber])
@@ -351,18 +379,18 @@ model ReturnOrder {
 /// ReturnShipment - Mencatat setiap kedatangan fisik paket dari kurir/ekspedisi
 /// 1 ReturnOrder (1 RMA = 1 set stok ReturnItem) bisa memiliki banyak ReturnShipment
 model ReturnShipment {
-  id                          String       @id @default(cuid())
+  id                          String         @id @default(cuid())
   returnOrderId               String
-  shipmentSeq                 Int          @default(1) /// Urutan kedatangan: 1, 2, 3...
-  shipmentType                ShipmentType @default(MAIN)
+  shipmentSeq                 Int            @default(1) /// Urutan kedatangan: 1, 2, 3...
+  shipmentType                ShipmentType   @default(MAIN)
   trackingNumber              String /// Boleh sama dengan kedatangan sebelumnya (kasus ketinggalan di hub)
   courierName                 String
-  koliCount                   Int          @default(1)
+  koliCount                   Int            @default(1)
   boxId                       String? /// Sama untuk semua RMA yang berada dalam satu box; kosong bila box hanya berisi 1 RMA
   boxIndex                    Int? /// Urutan RMA dalam box (1, 2, ...)
   boxRmaCount                 Int? /// Jumlah RMA dalam box
   notes                       String?
-  handoverAt                  DateTime     @default(now())
+  handoverAt                  DateTime       @default(now())
   handoverManifestId          String?
   qcHandoverAt                DateTime?
   qcHandoverManifestId        String?
@@ -377,8 +405,8 @@ model ReturnShipment {
   warehouseReceivedById       String?
   warehouseHandoverManifestId String?
   receivedById                String
-  createdAt                   DateTime     @default(now())
-  updatedAt                   DateTime     @updatedAt
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
 
   // Validasi Fisik SC (Issue #21 - Fix Alur Stock Control)
   scValidationStatus ScValidationStatus @default(PENDING)
@@ -402,12 +430,71 @@ model ReturnShipment {
   scValidatedBy             User?                      @relation("ShipmentScValidatedByUser", fields: [scValidatedById], references: [id], onDelete: SetNull)
   scResolvedBy              User?                      @relation("ShipmentScResolvedByUser", fields: [scResolvedById], references: [id], onDelete: SetNull)
   inspectionRecords         InspectionRecord[]
+  qcRejections              QcRejection[]              @relation("QcRejectionShipment")
+  qcRejectionArrivals       QcRejection[]              @relation("QcRejectionArrivedShipment")
 
   @@unique([returnOrderId, shipmentSeq])
   @@index([returnOrderId])
   @@index([trackingNumber])
   @@index([scValidationStatus])
   @@map("return_shipments")
+}
+
+/// QcRejection - Paket yang ditolak QC saat serah terima dari Inbound (Issue #83).
+/// Data kedatangan disalin, karena baris ReturnShipment-nya dihapus saat kasus ditutup selain "ketemu".
+model QcRejection {
+  id             String            @id @default(cuid())
+  activeKey      String?           @unique /// ID kedatangan selama kasus terbuka, mencegah kasus dobel
+  returnOrderId  String
+  shipmentId     String? /// Kosong setelah kedatangannya dibatalkan
+  qcManifestId   String /// Manifest terakhir tempat paket ini ditolak
+  status         QcRejectionStatus @default(OPEN)
+  reason         String /// Alasan QC menolak
+  handedOverById String /// Petugas Inbound yang menyerahkan ke QC
+  rejectedById   String
+  rejectedAt     DateTime          @default(now())
+
+  // Salinan kedatangan
+  shipmentType       ShipmentType
+  trackingNumber     String
+  courierName        String
+  koliCount          Int
+  boxId              String?
+  boxIndex           Int?
+  boxRmaCount        Int?
+  arrivedAt          DateTime
+  handoverManifestId String?
+  inputById          String /// Petugas yang menginput kedatangan ini
+
+  // Penyelesaian
+  resolution            QcRejectionResolution?
+  resolutionNotes       String?
+  correctRmaNumber      String? /// RMA yang benar, untuk salah input
+  bacNumber             String? /// Wajib untuk barang hilang
+  resolvedById          String?
+  resolvedAt            DateTime?
+  arrivedShipmentId     String? /// Kedatangan RMA ini yang di-scan saat kasus masih terbuka
+  reArrivalApprovedById String? /// Lead yang mengizinkan RMA hilang diterima lagi
+  reArrivalApprovedAt   DateTime?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  returnOrder         ReturnOrder        @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  shipment            ReturnShipment?    @relation("QcRejectionShipment", fields: [shipmentId], references: [id], onDelete: SetNull)
+  arrivedShipment     ReturnShipment?    @relation("QcRejectionArrivedShipment", fields: [arrivedShipmentId], references: [id], onDelete: SetNull)
+  qcManifest          QcHandoverManifest @relation(fields: [qcManifestId], references: [id], onDelete: Restrict)
+  handoverManifest    HandoverManifest?  @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
+  inputBy             User               @relation("QcRejectionInputByUser", fields: [inputById], references: [id], onDelete: Restrict)
+  handedOverBy        User               @relation("QcRejectionHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  rejectedBy          User               @relation("QcRejectionRejectedByUser", fields: [rejectedById], references: [id], onDelete: Restrict)
+  resolvedBy          User?              @relation("QcRejectionResolvedByUser", fields: [resolvedById], references: [id], onDelete: Restrict)
+  reArrivalApprovedBy User?              @relation("QcRejectionReArrivalByUser", fields: [reArrivalApprovedById], references: [id], onDelete: Restrict)
+
+  @@index([returnOrderId])
+  @@index([status])
+  @@index([correctRmaNumber])
+  @@index([arrivedAt])
+  @@map("qc_rejections")
 }
 
 /// ReturnItem - Individual items within a return order
@@ -494,38 +581,38 @@ enum InstructionStatus {
 
 /// RlInstruction - Tiket instruksi RL per barang. Barang tidak bergerak tanpa instruksi.
 model RlInstruction {
-  id               String            @id @default(cuid())
-  ticketNumber     String            @unique /// Format: "TKT-YYYYMMDD-XXXXXX"
-  returnItemId     String
+  id                   String            @id @default(cuid())
+  ticketNumber         String            @unique /// Format: "TKT-YYYYMMDD-XXXXXX"
+  returnItemId         String
   /// Berisi returnItemId selama tiket OPEN/IN_PROGRESS, NULL setelah ditutup.
   /// Unique index-nya menjamin satu barang hanya punya satu tiket aktif.
-  activeKey        String?           @unique
-  type             InstructionType
-  status           InstructionStatus @default(OPEN)
-  destinationName  String?
-  scheduledDate    DateTime?
-  destinationBinId String?
-  reason           String?
-  logisticsPartner String?
-  outboundAwb      String?
-  sentToQcAt       DateTime? /// QC ulang: SC menyerahkan fisik ke QC
-  qcDoneAt         DateTime? /// QC ulang: QC selesai, menunggu QC menyerahkan kembali
+  activeKey            String?           @unique
+  type                 InstructionType
+  status               InstructionStatus @default(OPEN)
+  destinationName      String?
+  scheduledDate        DateTime?
+  destinationBinId     String?
+  reason               String?
+  logisticsPartner     String?
+  outboundAwb          String?
+  sentToQcAt           DateTime? /// QC ulang: SC menyerahkan fisik ke QC
+  qcDoneAt             DateTime? /// QC ulang: QC selesai, menunggu QC menyerahkan kembali
   reQcSentManifestId   String? /// Surat jalan SC -> QC
   reQcReturnManifestId String? /// Surat jalan QC -> SC; SC baru bisa menerima setelah terisi
-  createdById      String
-  handledById      String?
-  handledAt        DateTime?
-  rejectReason     String?
-  closedById       String?
-  closedAt         DateTime?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  createdById          String
+  handledById          String?
+  handledAt            DateTime?
+  rejectReason         String?
+  closedById           String?
+  closedAt             DateTime?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
 
-  returnItem     ReturnItem    @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
-  destinationBin InventoryBin? @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
-  createdBy      User          @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
-  handledBy      User?         @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
-  closedBy       User?         @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
+  returnItem         ReturnItem    @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  destinationBin     InventoryBin? @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
+  createdBy          User          @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  handledBy          User?         @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
+  closedBy           User?         @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
   reQcSentManifest   ReQcManifest? @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
   reQcReturnManifest ReQcManifest? @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
 
@@ -583,8 +670,8 @@ model PackerHandoverManifest {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  handedOverBy     User         @relation("PackerManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
-  receivedByPacker User?        @relation("PackerManifestReceivedByUser", fields: [receivedByPackerId], references: [id], onDelete: SetNull)
+  handedOverBy     User                @relation("PackerManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
+  receivedByPacker User?               @relation("PackerManifestReceivedByUser", fields: [receivedByPackerId], references: [id], onDelete: SetNull)
   returnItems      ReturnItem[]
   investigations   ItemInvestigation[]
 
