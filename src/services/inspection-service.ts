@@ -1,6 +1,8 @@
 import { isSameCode, sharedAwbMessage } from '@/lib/shared-awb';
 import type { Prisma, TradeType } from '@prisma/client';
-import { lockOrdersOfItems } from '@/lib/row-lock';
+import { lockOrders, lockOrdersOfItems } from '@/lib/row-lock';
+import { canCompleteItemData, completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
+import { MasterDataService } from '@/services/master-data-service';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
@@ -303,6 +305,48 @@ export class InspectionService {
         productName: item.productName,
         autoExecutedToPacker,
       };
+    });
+  }
+
+  /**
+   * Lengkapi data barang RMA yang diterima tanpa Master Data (Issue #81).
+   * RMA dikunci supaya dua petugas tidak membuat barang dobel.
+   */
+  static async completeItemData(input: unknown, userId: string, role: string | null | undefined) {
+    if (!canCompleteItemData(role)) throw new Error('Hanya QC, Warehouse Lead, atau Super Admin yang bisa melengkapi data barang.');
+    const { returnOrderId, tradeType, items } = completeItemDataSchema.parse(input);
+
+    return await prisma.$transaction(async (tx) => {
+      await lockOrders(tx, [returnOrderId]);
+      const order = await tx.returnOrder.findUnique({
+        where: { id: returnOrderId },
+        include: { _count: { select: { returnItems: true } } },
+      });
+      if (!order) throw new Error('RMA tidak ditemukan.');
+      const blocked = itemCompletionBlock({ ...order, itemCount: order._count.returnItems });
+      if (blocked) throw new Error(blocked);
+
+      const master = await MasterDataService.lookupByRma(order.rmaNumber, tx);
+      await tx.returnItem.createMany({ data: items.map((item) => ({ ...item, returnOrderId })) });
+      await tx.returnOrder.update({
+        where: { id: returnOrderId },
+        data: {
+          tradeType,
+          orderItemId: order.orderItemId || master?.orderItemId || null,
+          notes: order.notes || master?.notes || '',
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          entityType: 'ReturnOrder',
+          entityId: returnOrderId,
+          action: 'ITEM_DATA_COMPLETED',
+          previousState: { tradeType: order.tradeType, items: [] },
+          newState: { tradeType, items, fromMasterData: Boolean(master) },
+          performedById: userId,
+        },
+      });
+      return { rmaNumber: order.rmaNumber };
     });
   }
 

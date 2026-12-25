@@ -8,7 +8,7 @@ export const MASTER_IMPORT_HEADERS = [
 export const MAX_MASTER_IMPORT_ROWS = 5000;
 export const MAX_MASTER_IMPORT_BYTES = 2 * 1024 * 1024;
 
-const OWNERSHIP = { TD: 'FIRST_PARTY', TC: 'FBB', CC: 'MERCHANT' } as const;
+export const OWNERSHIP_BY_TRADE_TYPE = { TD: 'FIRST_PARTY', TC: 'FBB', CC: 'MERCHANT' } as const;
 
 /** Titik koma supaya Excel berbahasa Indonesia langsung memecahnya per kolom. BOM agar terbaca UTF-8. */
 export const buildTemplateCsv = () => `\uFEFF${MASTER_IMPORT_HEADERS.join(';')}\r\n`;
@@ -179,7 +179,7 @@ export function parseMasterImport(data: unknown[][]): { orders: ImportOrder[]; r
             productName,
             quantity,
             tradeType: head.tradeType,
-            ownershipType: OWNERSHIP[head.tradeType],
+            ownershipType: OWNERSHIP_BY_TRADE_TYPE[head.tradeType],
             merchantName: head.tradeType === 'TD' ? null : merchantName,
         });
         orders.set(key, order);

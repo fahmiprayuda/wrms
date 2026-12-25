@@ -29,7 +29,7 @@ import {
 
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
-  auditLogs?: unknown[];
+  auditLogs?: { id: string; action: string; performedAt: string | Date; performedBy: { name: string } | null }[];
 }
 
 function formatDateTime(val?: string | Date | null) {
@@ -50,7 +50,7 @@ function getShipmentLabel(shipmentType?: string, seq?: number) {
   return `Follow-up #${seq || 2}`;
 }
 
-export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
+export function RmaDetailClientView({ order, auditLogs = [] }: RmaDetailClientViewProps) {
   const router = useRouter();
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
@@ -255,6 +255,18 @@ export function RmaDetailClientView({ order }: RmaDetailClientViewProps) {
         dotColor: 'border-emerald-300 bg-emerald-50',
       });
     }
+  }
+
+  for (const log of auditLogs.filter((l) => l.action === 'ITEM_DATA_COMPLETED')) {
+    timelineSteps.push({
+      key: `item-data-${log.id}`,
+      title: 'Data Barang Dilengkapi QC',
+      timestamp: log.performedAt,
+      actorLabel: 'Dilengkapi oleh',
+      actorName: log.performedBy?.name || 'Petugas QC',
+      icon: <ClipboardCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
+      dotColor: 'border-sky-300 bg-sky-50',
+    });
   }
 
   for (const disp of dispositionActions) {

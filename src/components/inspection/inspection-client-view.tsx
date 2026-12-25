@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { koliLabel } from '@/constants/koli';
 import { rmasOfAwb } from '@/lib/shared-awb';
 import Link from 'next/link';
+import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import { useRouter } from 'next/navigation';
 import {
   ScanBarcode,
@@ -404,11 +405,15 @@ export function InspectionClientView({
                           </td>
                           <td className="py-3 px-4 max-w-xs">
                             <div className="font-medium text-slate-900 truncate" title={item?.productName}>
-                              {item?.productName || '—'}
+                              {item?.productName ?? (
+                                <span className="inline-flex px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px]">
+                                  {INCOMPLETE_ITEM_LABEL}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                            {item?.quantity || 1}
+                            {item?.quantity ?? '—'}
                           </td>
                           <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
                             {koliLabel(shipment ?? order)}
@@ -430,7 +435,7 @@ export function InspectionClientView({
                               href={targetHref}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
                             >
-                              <span>Inspect QC</span>
+                              <span>{item ? 'Inspect QC' : 'Lengkapi Data'}</span>
                               <ArrowRight className="w-3 h-3" />
                             </Link>
                           </td>

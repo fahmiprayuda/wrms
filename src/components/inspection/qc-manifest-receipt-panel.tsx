@@ -4,6 +4,7 @@ import { koliLabel } from '@/constants/koli';
 import { groupByAwb, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import {
   ScanBarcode,
   CheckCircle2,
@@ -72,9 +73,10 @@ interface ManifestRow {
   isSupplementary: boolean;
   shipmentType?: string;
   shipmentSeq?: number;
-  productName: string;
+  /** Null bila RMA belum punya data barang. */
+  productName: string | null;
   sku: string;
-  quantity: number;
+  quantity: number | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedByName?: string | null;
 }
@@ -101,9 +103,9 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       isSupplementary: sh.shipmentType !== 'MAIN',
       shipmentType: sh.shipmentType,
       shipmentSeq: sh.shipmentSeq,
-      productName: firstItem?.productName || '—',
+      productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
-      quantity: firstItem?.quantity || 1,
+      quantity: firstItem?.quantity ?? null,
       qcReceivedAt: sh.qcReceivedAt,
       qcReceivedByName: sh.qcReceivedBy?.name || null,
     };
@@ -120,9 +122,9 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       courierName: ord.courierName,
       koliCount: ord.koliCount,
       isSupplementary: false,
-      productName: firstItem?.productName || '—',
+      productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
-      quantity: firstItem?.quantity || 1,
+      quantity: firstItem?.quantity ?? null,
       qcReceivedAt: ord.qcReceivedAt,
       qcReceivedByName: ord.qcReceivedBy?.name || null,
     };
@@ -491,13 +493,17 @@ export function QcManifestReceiptPanel({
                           <td className="py-2.5 px-4 max-w-xs">
                             <div
                               className="font-medium text-slate-900 truncate"
-                              title={row.productName}
+                              title={row.productName ?? undefined}
                             >
-                              {row.productName}
+                              {row.productName ?? (
+                                <span className="inline-flex px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px]">
+                                  {INCOMPLETE_ITEM_LABEL}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                            {row.quantity}
+                            {row.quantity ?? '—'}
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
                             {koliLabel(row)}

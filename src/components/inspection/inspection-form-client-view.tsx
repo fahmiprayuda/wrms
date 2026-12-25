@@ -45,7 +45,7 @@ export function InspectionFormClientView({
   returnHref,
 }: InspectionFormClientViewProps) {
   const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
-  const item = order.returnItems?.[0];
+  const item = order.returnItems[0];
   const allShipments = order.shipments || [];
   const visibleShipments = focusedShipmentId
     ? allShipments.filter((sh) => sh.id === focusedShipmentId)
@@ -84,23 +84,6 @@ export function InspectionFormClientView({
       ),
     }));
   };
-
-  if (!item) {
-    return (
-      <div className="max-w-4xl mx-auto p-6 bg-white rounded-lg border border-slate-200 text-center space-y-3">
-        <div className="text-sm font-bold text-slate-900">
-          RMA {order.rmaNumber} belum memiliki rincian SKU barang.
-        </div>
-        <Link
-          href={returnHref}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A66C2] hover:underline"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Kembali</span>
-        </Link>
-      </div>
-    );
-  }
 
   return (
     <div className="p-6 space-y-6 max-w-5xl mx-auto">

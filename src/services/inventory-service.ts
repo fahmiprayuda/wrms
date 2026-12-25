@@ -88,6 +88,15 @@ const inWarehouseWhere = {
     AND: [{ OR: [{ returnOrder: { isHandoverComplete: true } }, { currentBinId: { not: null } }] }],
 } satisfies Prisma.ReturnItemWhereInput;
 
+/** RMA di luar Master Data: fisiknya sudah di gudang, baris barangnya baru dibuat saat QC melengkapi data (Issue #81). */
+const orderWithoutItemsWhere = {
+    returnItems: { none: {} },
+    isHandoverComplete: true,
+    status: { not: 'CANCELLED' },
+} satisfies Prisma.ReturnOrderWhereInput;
+
+const stageWithoutItems = (order: { qcHandoverAt: Date | null }): PositionStage => (order.qcHandoverAt ? 'QC' : 'INBOUND');
+
 export interface InventoryFilter {
     query?: string;
     stage?: string;
@@ -96,16 +105,31 @@ export interface InventoryFilter {
 }
 
 export class InventoryService {
-    /** Tahap dan tujuan setiap barang di gudang, untuk ringkasan dashboard. */
+    /** Tahap dan tujuan setiap barang di gudang, untuk ringkasan dashboard. RMA tanpa data barang dihitung satu barang. */
     static async getFlowItems() {
-        const items = await prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude });
-        return items.map((item) => ({
-            stage: positionOf(item).stage,
-            qcReceivedAt: arrivalOf(item).qcReceivedAt,
-            reQc: item.instructions[0]?.type === 'RE_QC' ? item.instructions[0] : null,
-            instructionType: item.instructions[0]?.type ?? null,
-            dispositionType: item.dispositionActions[0]?.actionType ?? null,
-        }));
+        const [items, ordersWithoutItems] = await Promise.all([
+            prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude }),
+            prisma.returnOrder.findMany({
+                where: orderWithoutItemsWhere,
+                select: { qcHandoverAt: true, qcReceivedAt: true },
+            }),
+        ]);
+        return [
+            ...items.map((item) => ({
+                stage: positionOf(item).stage,
+                qcReceivedAt: arrivalOf(item).qcReceivedAt,
+                reQc: item.instructions[0]?.type === 'RE_QC' ? item.instructions[0] : null,
+                instructionType: item.instructions[0]?.type ?? null,
+                dispositionType: item.dispositionActions[0]?.actionType ?? null,
+            })),
+            ...ordersWithoutItems.map((order) => ({
+                stage: stageWithoutItems(order),
+                qcReceivedAt: order.qcReceivedAt,
+                reQc: null,
+                instructionType: null,
+                dispositionType: null,
+            })),
+        ];
     }
 
     static async getInventory({ query, stage, tradeType, page = 1 }: InventoryFilter) {
@@ -129,8 +153,45 @@ export class InventoryService {
         };
 
         // Posisi dihitung di aplikasi, jadi filter posisi dan paginasi dilakukan setelah query.
-        const items = await prisma.returnItem.findMany({ where, include: positionInclude });
-        const rows = items
+        const [items, ordersWithoutItems] = await Promise.all([
+            prisma.returnItem.findMany({ where, include: positionInclude }),
+            // Tipe trade-nya belum diketahui, jadi tidak ikut filter tipe trade.
+            tradeType
+                ? []
+                : prisma.returnOrder.findMany({
+                      where: {
+                          ...orderWithoutItemsWhere,
+                          ...(contains
+                              ? {
+                                    OR: [
+                                        { rmaNumber: contains },
+                                        { trackingNumber: contains },
+                                        { shipments: { some: { trackingNumber: contains } } },
+                                    ],
+                                }
+                              : {}),
+                      },
+                  }),
+        ]);
+        const incompleteRows = ordersWithoutItems.map((order) => {
+            const since = order.handoverAt ?? order.createdAt;
+            const orderStage = stageWithoutItems(order);
+            return {
+                id: order.id,
+                rmaNumber: order.rmaNumber,
+                awb: order.trackingNumber,
+                sku: null,
+                productName: null,
+                quantity: null,
+                tradeType: null,
+                grade: null,
+                position: { stage: orderStage, label: POSITION_STAGES[orderStage] },
+                since,
+                days: daysInWarehouse(since),
+                ticketNumber: null,
+            };
+        });
+        const itemRows = items
             .map((item) => {
                 const since = arrivalOf(item).arrivedAt ?? item.createdAt;
                 return {
@@ -147,7 +208,8 @@ export class InventoryService {
                     days: daysInWarehouse(since),
                     ticketNumber: item.instructions[0]?.ticketNumber ?? null,
                 };
-            })
+            });
+        const rows = [...itemRows, ...incompleteRows]
             .filter((row) => !stage || !(stage in POSITION_STAGES) || row.position.stage === (stage as PositionStage))
             .sort((a, b) => a.since.getTime() - b.since.getTime());
 
@@ -156,7 +218,7 @@ export class InventoryService {
         return {
             rows: rows.slice((current - 1) * INVENTORY_PAGE_SIZE, current * INVENTORY_PAGE_SIZE),
             total: rows.length,
-            totalQty: rows.reduce((n, r) => n + r.quantity, 0),
+            totalQty: rows.reduce((n, r) => n + (r.quantity ?? 0), 0),
             page: current,
             pageCount,
         };
