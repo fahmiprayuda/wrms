@@ -10,6 +10,8 @@ const row = {
     rmaNumber: 'RMA-001',
     trackingNumber: '001234567890123456',
     koli: 2,
+    boxIndex: 1,
+    boxRmaCount: 3,
     logistics: 'JNE',
     driverName: 'Budi',
     receiverName: 'Sari',
@@ -50,13 +52,14 @@ describe('Register Inbound', () => {
     it('menyusun kolom sesuai Excel gudang, jam WIB, dan AWB sebagai teks', async () => {
         const sheet = buildInboundRegisterSheet([row]);
         expect(INBOUND_REGISTER_HEADERS).toEqual([
-            'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC',
+            'Tanggal', 'No RMA', 'No AWB', 'Koli', 'Logistik', 'Kurir', 'Penerima', 'Status', 'Waktu HO ke QC', 'Waktu Diterima QC', 'RMA dalam Koli',
         ]);
         expect(sheet[1]).toHaveLength(INBOUND_REGISTER_HEADERS.length);
         expect(sheet[1].slice(7)).toMatchObject([
             { value: 'Handed Over to QC' },
             { value: new Date('2026-12-24T02:00:00Z') },
             { value: '-' },
+            { type: String, value: '1/3' },
         ]);
         expect(sheet[1][0]).toMatchObject({ value: new Date('2026-12-24T01:30:00Z') });
         expect(sheet[1][2]).toEqual({ type: String, value: '001234567890123456' });

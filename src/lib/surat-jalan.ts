@@ -26,6 +26,8 @@ export interface SuratJalan {
     meta: [string, string][];
     columns: string[];
     rows: (string | number)[][];
+    /** Kolom yang selnya digabung untuk baris berurutan dengan kunci yang sama. */
+    merge?: { columns: number[]; keys: (string | null)[] };
     totals: string[];
     notes: string | null;
 }
@@ -55,3 +57,13 @@ export function wasOnScRoute(
 
 export const sumQty = (items: { quantity: number }[]) => items.reduce((n, i) => n + i.quantity, 0);
 export const formatKg = (kg: number | null | undefined) => (kg == null ? '-' : `${Number(kg.toFixed(3))} kg`);
+
+/** Jumlah baris yang digabung per baris: 1 = biasa, 0 = sudah tercakup baris di atasnya. */
+export function mergedRowSpans(keys: (string | null)[]): number[] {
+    return keys.map((key, i) => {
+        if (key === null) return 1;
+        if (i > 0 && keys[i - 1] === key) return 0;
+        const end = keys.findIndex((k, j) => j > i && k !== key);
+        return (end === -1 ? keys.length : end) - i;
+    });
+}

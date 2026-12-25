@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { summarizeByType } from '@/lib/storage';
+import { summarizeByType, summarizeStorage } from '@/lib/storage';
 import { daysInWarehouse } from '@/services/inventory-service';
 
 describe('summarizeByType', () => {
@@ -19,5 +19,16 @@ describe('daysInWarehouse', () => {
         // 23:00 WIB dan 01:00 WIB keesokan harinya.
         expect(daysInWarehouse(new Date('2026-12-23T16:00:00Z'), new Date('2026-12-23T18:00:00Z'))).toBe(1);
         expect(daysInWarehouse(new Date('2026-12-23T18:00:00Z'), new Date('2026-12-23T19:00:00Z'))).toBe(0);
+    });
+});
+
+describe('summarizeStorage', () => {
+    it('membuang area transit dan mendahulukan kategori hasil QC', () => {
+        const bins = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING', 'RESTOCK', 'KEEP_WH', 'NOT_MATCH'].map((binType) => ({
+            binType,
+            capacity: 10,
+            currentOccupancy: 1,
+        }));
+        expect(summarizeStorage(bins).map((s) => s.binType)).toEqual(['NOT_MATCH', 'KEEP_WH', 'RESTOCK']);
     });
 });

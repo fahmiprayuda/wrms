@@ -1,3 +1,4 @@
+import { isSameCode, sharedAwbMessage } from '@/lib/shared-awb';
 import type { Prisma, TradeType } from '@prisma/client';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { currentItemsFirst } from '@/lib/qc-result';
@@ -33,6 +34,17 @@ export interface InspectionSubmissionResult {
   itemSku: string;
   productName: string;
   autoExecutedToPacker: boolean;
+}
+
+/** Scan AWB tidak membuktikan RMA mana yang diterima bila AWB itu membawa beberapa RMA. */
+async function assertNotSharedAwb(tx: Prisma.TransactionClient, scannedCode: string, rmaNumber: string) {
+  if (isSameCode(scannedCode, rmaNumber)) return;
+  const sameAwb = { trackingNumber: { equals: scannedCode.trim(), mode: 'insensitive' as const } };
+  const orders = await tx.returnOrder.findMany({
+    where: { OR: [sameAwb, { shipments: { some: sameAwb } }] },
+    select: { rmaNumber: true },
+  });
+  if (orders.length > 1) throw new Error(sharedAwbMessage(scannedCode, orders.map((o) => o.rmaNumber)));
 }
 
 export class InspectionService {
@@ -586,6 +598,7 @@ export class InspectionService {
               `Kode scan "${scannedCode}" tidak cocok dengan RMA/resi paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}).`
             );
           }
+          if (method === 'SCAN') await assertNotSharedAwb(tx, scannedCode as string, sh.returnOrder.rmaNumber);
 
           await tx.returnShipment.update({
             where: { id: sh.id },
@@ -657,6 +670,7 @@ export class InspectionService {
           ) {
             throw new Error(`Kode scan "${scannedCode}" tidak cocok dengan RMA/resi ${ord.rmaNumber}.`);
           }
+          if (method === 'SCAN') await assertNotSharedAwb(tx, scannedCode as string, ord.rmaNumber);
 
           await tx.returnOrder.update({
             where: { id: ord.id },

@@ -24,6 +24,8 @@ export interface InboundRegisterRow {
     rmaNumber: string;
     trackingNumber: string;
     koli: number;
+    boxIndex: number | null;
+    boxRmaCount: number | null;
     logistics: string;
     driverName: string;
     receiverName: string;
@@ -126,6 +128,8 @@ export class InboundRegisterService {
                 rmaNumber: s.returnOrder.rmaNumber,
                 trackingNumber: s.trackingNumber,
                 koli: s.koliCount,
+                boxIndex: s.boxIndex,
+                boxRmaCount: s.boxRmaCount,
                 logistics: s.handoverManifest?.logisticsPartner ?? s.courierName,
                 driverName: s.handoverManifest?.driverName ?? '',
                 receiverName: s.receivedBy.name,
@@ -139,6 +143,8 @@ export class InboundRegisterService {
                 rmaNumber: o.rmaNumber,
                 trackingNumber: o.trackingNumber,
                 koli: o.koliCount,
+                boxIndex: null,
+                boxRmaCount: null,
                 logistics: o.handoverManifest?.logisticsPartner ?? o.courierName,
                 driverName: o.handoverManifest?.driverName ?? '',
                 receiverName: o.receivedBy.name,

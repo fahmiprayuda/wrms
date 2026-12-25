@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { koliLabel } from '@/constants/koli';
+import { rmasOfAwb } from '@/lib/shared-awb';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -102,6 +104,18 @@ export function InspectionClientView({
       e.preventDefault();
       const code = scannedRma.trim().toUpperCase();
       if (!code) return;
+
+      // AWB berisi beberapa RMA: tampilkan semuanya supaya petugas memilih.
+      const packages = queueEntries.map((entry) => ({
+        rmaNumber: entry.order.rmaNumber,
+        trackingNumber: entry.shipment?.trackingNumber || entry.order.trackingNumber,
+      }));
+      if (rmasOfAwb(packages, code).length > 1) {
+        setNotFoundCode('');
+        setScannedRma('');
+        setSearchQuery(code);
+        return;
+      }
 
       const target = queueEntries.find(
         (entry) =>
@@ -397,7 +411,7 @@ export function InspectionClientView({
                             {item?.quantity || 1}
                           </td>
                           <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
-                            {shipment?.koliCount ?? order.koliCount ?? 1}
+                            {koliLabel(shipment ?? order)}
                           </td>
                           <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">

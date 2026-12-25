@@ -185,25 +185,18 @@ export function parseMasterImport(data: unknown[][]): { orders: ImportOrder[]; r
         orders.set(key, order);
     }
 
-    const awbOwners = new Map<string, string[]>();
-    for (const o of orders.values()) awbOwners.set(o.trackingNumber, [...(awbOwners.get(o.trackingNumber) ?? []), o.rmaNumber]);
-
     const valid: ImportOrder[] = [];
     const rejected: ImportRejection[] = [];
     for (const [key, rows] of rowsByRma) {
         const order = orders.get(key);
-        const sharedAwb = order && awbOwners.get(order.trackingNumber)!.length > 1;
         const hasError = rows.some((r) => errors.has(r));
-        if (order && !hasError && !sharedAwb) {
+        if (order && !hasError) {
             valid.push(order);
             continue;
         }
         const rmaNumber = key.startsWith('baris-') ? '' : key;
         for (const row of rows) {
-            const reason =
-                errors.get(row) ??
-                (sharedAwb ? `AWB ${order.trackingNumber} dipakai lebih dari satu RMA di file ini.` : 'Baris lain pada RMA ini salah.');
-            rejected.push({ row, rmaNumber, reason });
+            rejected.push({ row, rmaNumber, reason: errors.get(row) ?? 'Baris lain pada RMA ini salah.' });
         }
     }
     return { orders: valid, rejected: rejected.sort((a, b) => a.row - b.row) };
@@ -230,26 +223,18 @@ const fingerprint = (o: ExistingOrder) =>
             .sort(),
     ]);
 
-/** Bandingkan isi file dengan Master Data: baru, diperbarui, tidak berubah, atau AWB bentrok. */
+/** Bandingkan isi file dengan Master Data: baru, diperbarui, atau tidak berubah. */
 export function classifyImport(orders: ImportOrder[], existing: ExistingOrder[]) {
     const byRma = new Map(existing.map((o) => [o.rmaNumber, o]));
-    const awbOwner = new Map(existing.map((o) => [o.trackingNumber, o.rmaNumber]));
     const created: ImportOrder[] = [];
     const updated: ImportOrder[] = [];
     const unchanged: ImportOrder[] = [];
-    const rejected: ImportRejection[] = [];
 
     for (const order of orders) {
-        const owner = awbOwner.get(order.trackingNumber);
-        if (owner && owner !== order.rmaNumber) {
-            const reason = `AWB ${order.trackingNumber} sudah dipakai ${owner}.`;
-            rejected.push(...order.rows.map((row) => ({ row, rmaNumber: order.rmaNumber, reason })));
-            continue;
-        }
         const current = byRma.get(order.rmaNumber);
         if (!current) created.push(order);
         else if (fingerprint(current) === fingerprint(order)) unchanged.push(order);
         else updated.push(order);
     }
-    return { created, updated, unchanged, rejected };
+    return { created, updated, unchanged };
 }

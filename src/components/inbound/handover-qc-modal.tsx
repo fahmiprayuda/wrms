@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   PackageCheck,
 } from 'lucide-react';
+import { koliLabel } from '@/constants/koli';
+import { missingBoxmates, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -25,6 +27,9 @@ export interface QcHandoverCandidate {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   status: string;
   handoverManifest?: {
     id: string;
@@ -93,6 +98,14 @@ export function HandoverQcModal({
       return;
     }
 
+    const awbRmas = rmasOfAwb(candidates, code);
+    if (awbRmas.length > 1) {
+      setScanError(sharedAwbMessage(code, awbRmas));
+      setScanCode('');
+      scannerRef.current?.focus();
+      return;
+    }
+
     // Prioritaskan kedatangan yang masih menunggu handover ke QC dan belum masuk staging
     const matched =
       candidates.find(
@@ -119,11 +132,13 @@ export function HandoverQcModal({
 
     setStagingOrders((prev) => [matched, ...prev]);
     setScanSuccess(
-      `✓ Crosscheck OK: ${matched.rmaNumber}${matched.shipmentType === 'SUPPLEMENTARY' ? ` (Susulan #${matched.shipmentSeq || 2})` : ''} (${matched.koliCount} Koli) siap diserahkan ke QC.`
+      `✓ Crosscheck OK: ${matched.rmaNumber}${matched.shipmentType === 'SUPPLEMENTARY' ? ` (Susulan #${matched.shipmentSeq || 2})` : ''} (${koliLabel(matched)}) siap diserahkan ke QC.`
     );
     setScanCode('');
     setTimeout(() => scannerRef.current?.focus(), 20);
   };
+
+  const leftBehind = missingBoxmates(stagingOrders, receivedOrders.filter(isCandidatePending));
 
   const handleSubmit = async () => {
     if (stagingOrders.length === 0) return;
@@ -233,6 +248,13 @@ export function HandoverQcModal({
             </div>
           )}
 
+          {leftBehind.length > 0 && (
+            <p role="status" className="p-2.5 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              Satu box dengan paket di daftar, tetapi belum di-scan:{' '}
+              <strong className="font-mono">{leftBehind.map((o) => o.rmaNumber).join(', ')}</strong>
+            </p>
+          )}
+
           {/* Staging Table */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
@@ -277,7 +299,7 @@ export function HandoverQcModal({
                           {ord.trackingNumber}
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
-                          {ord.koliCount} Koli
+                          {koliLabel(ord)}
                         </td>
                         <td className="py-2 px-3 text-right">
                           <button

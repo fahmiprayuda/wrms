@@ -25,7 +25,10 @@ import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/badge';
 import { SuratJalanDialog } from '@/components/surat-jalan/surat-jalan-dialog';
 import { courierMismatch } from '@/lib/courier-match';
-import { isValidKoli, KOLI_RANGE_MESSAGE, MAX_KOLI, MIN_KOLI } from '@/constants/koli';
+import { koliLabel, MAX_KOLI, MERGED_KOLI, MIN_KOLI } from '@/constants/koli';
+import { assignBoxes, findKoliProblem, groupByAwb, isSameCode, koliProblem, withAwb } from '@/lib/shared-awb';
+import { findScannedPackage } from '@/lib/inbound-session';
+import { DuplicateScanDialog, type DuplicateScan } from './duplicate-scan-dialog';
 import { HandoverQcModal } from './handover-qc-modal';
 import { RepeatArrivalDialog, type RepeatArrival } from './repeat-arrival-dialog';
 
@@ -40,6 +43,9 @@ interface ReceivedOrderRecord {
   trackingNumber: string;
   courierName: string;
   koliCount: number;
+  boxId?: string | null;
+  boxIndex?: number | null;
+  boxRmaCount?: number | null;
   status: string;
   handoverAt?: string | Date | null;
   qcHandoverAt?: string | Date | null;
@@ -83,7 +89,8 @@ export function InboundClientView({
   const [scanAwb, setScanAwb] = useState('');
   const [scanRma, setScanRma] = useState('');
   const [scanKoli, setScanKoli] = useState<number>(1);
-  const [koliInvalid, setKoliInvalid] = useState(false);
+  const [koliError, setKoliError] = useState<string | null>(null);
+  const [rmaError, setRmaError] = useState<string | null>(null);
   const [lookupFeedback, setLookupFeedback] = useState<LookupFeedback | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lastScannedNotice, setLastScannedNotice] = useState<string | null>(null);
@@ -106,6 +113,7 @@ export function InboundClientView({
   >([]);
 
   const [repeatArrival, setRepeatArrival] = useState<RepeatArrival | null>(null);
+  const [duplicateScan, setDuplicateScan] = useState<DuplicateScan | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [generatedManifest, setGeneratedManifest] = useState<{ id: string; manifestNumber: string } | null>(null);
@@ -131,7 +139,7 @@ export function InboundClientView({
           setNotes(parsed.notes);
         }
         if (Array.isArray(parsed.sessionItems) && parsed.sessionItems.length > 0) {
-          setSessionItems(parsed.sessionItems);
+          setSessionItems(groupByAwb(parsed.sessionItems));
           setLastScannedNotice(
             `✓ Draft sesi sebelumnya dipulihkan (${parsed.sessionItems.length} paket).`
           );
@@ -204,8 +212,12 @@ export function InboundClientView({
       alert('Kode RMA dan No. Resi (AWB) tidak boleh kosong.');
       return;
     }
-    if (!isValidKoli(editKoli)) {
-      alert(KOLI_RANGE_MESSAGE);
+    const problem = koliProblem(
+      { rmaNumber: cleanRma, trackingNumber: cleanAwb, koliCount: editKoli },
+      sessionItems.filter((_, i) => i !== idx)
+    );
+    if (problem) {
+      alert(problem);
       return;
     }
     const isDuplicate = sessionItems.some(
@@ -217,16 +229,18 @@ export function InboundClientView({
     }
 
     setSessionItems((prev) =>
-      prev.map((it, i) =>
-        i === idx
-          ? {
-            ...it,
-            masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
-            rmaNumber: cleanRma,
-            trackingNumber: cleanAwb,
-            koliCount: editKoli,
-          }
-          : it
+      groupByAwb(
+        prev.map((it, i) =>
+          i === idx
+            ? {
+                ...it,
+                masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
+                rmaNumber: cleanRma,
+                trackingNumber: cleanAwb,
+                koliCount: editKoli,
+              }
+            : it
+        )
       )
     );
     setEditingIndex(null);
@@ -291,12 +305,6 @@ export function InboundClientView({
       const json = await res.json();
       if (json.data) {
         setLookupFeedback(json.data);
-        if (json.data.trackingNumber && !scanAwb) {
-          setScanAwb(json.data.trackingNumber);
-        }
-        if (json.data.rmaNumber && !scanRma) {
-          setScanRma(json.data.rmaNumber);
-        }
         return json.data;
       } else {
         setLookupFeedback({ notFound: true, query: clean });
@@ -310,27 +318,57 @@ export function InboundClientView({
     }
   };
 
+  const resetScanForm = () => {
+    setScanAwb('');
+    setScanRma('');
+    setScanKoli(1);
+    setKoliError(null);
+    setRmaError(null);
+    setLookupFeedback(null);
+  };
+
+  /** RMA berikutnya pada AWB yang sama dianggap satu box, kecuali petugas mengisi koli sendiri. */
+  const goToKoli = (awb: string) => {
+    setScanKoli(withAwb(sessionItems, awb).length > 0 ? MERGED_KOLI : 1);
+    setKoliError(null);
+    setTimeout(() => {
+      koliInputRef.current?.focus();
+      koliInputRef.current?.select();
+    }, 30);
+  };
+
+  /** Tampilkan peringatan bila RMA sudah ada di daftar sesi. */
+  const warnIfScanned = (rma: string) => {
+    const existing = findScannedPackage(assignBoxes(sessionItems), rma);
+    if (!existing) return false;
+    // AWB dipertahankan untuk RMA berikutnya, kecuali yang di-scan di kolom AWB ternyata kode RMA.
+    const awb = isSameCode(scanAwb, rma) ? '' : scanAwb;
+    resetScanForm();
+    setScanAwb(awb);
+    setLastScannedNotice(null);
+    setDuplicateScan(existing);
+    return true;
+  };
+
   // 1. Scanner Handler: AWB Input (Tembak Resi -> Enter)
   const handleAwbKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = scanAwb.trim();
-      if (!val) return;
+      if (!val || warnIfScanned(val)) return;
 
       const matched = await performLookup(val);
-      if (matched?.rmaNumber) {
-        // Jika AWB terdaftar dan punya nomor RMA, auto-fill dan langsung lompat ke Koli!
-        setScanRma(matched.rmaNumber);
-        setTimeout(() => {
-          koliInputRef.current?.focus();
-          koliInputRef.current?.select();
-        }, 30);
-      } else {
-        // Pindah fokus ke RMA input
-        setTimeout(() => {
-          rmaInputRef.current?.focus();
-        }, 30);
+      setRmaError(null);
+      const rma = matched?.rmaNumber;
+      if (rma && withAwb(sessionItems, val).length === 0 && !findScannedPackage(sessionItems, rma)) {
+        setScanRma(rma);
+        goToKoli(val);
+        return;
       }
+      // AWB bisa berisi RMA lain, jadi RMA-nya harus di-scan sendiri.
+      if (rma) setLookupFeedback(null);
+      setScanRma('');
+      setTimeout(() => rmaInputRef.current?.focus(), 30);
     }
   };
 
@@ -339,14 +377,19 @@ export function InboundClientView({
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = scanRma.trim();
-      if (!val) return;
+      if (!val || warnIfScanned(val)) return;
 
-      await performLookup(val);
-      // Pindahkan pointer langsung ke input Koli & select isinya
-      setTimeout(() => {
-        koliInputRef.current?.focus();
-        koliInputRef.current?.select();
-      }, 30);
+      const matched = await performLookup(val);
+      const isAwb = isSameCode(val, scanAwb) || (matched && !isSameCode(matched.rmaNumber ?? '', val));
+      if (isAwb) {
+        setLookupFeedback(null);
+        setScanRma('');
+        setRmaError('Itu No. Resi. Scan Kode RMA.');
+        return;
+      }
+      const awb = scanAwb.trim() || matched?.trackingNumber || '';
+      setScanAwb(awb);
+      goToKoli(awb);
     }
   };
 
@@ -370,7 +413,8 @@ export function InboundClientView({
     shipmentType?: 'SUPPLEMENTARY' | 'RETURN_FROM_SC' | 'RETURN_FROM_MP' | 'EXCHANGE_REPLACEMENT';
     supplementaryNotes: string;
   }) => {
-    setSessionItems((prev) => [...prev, payload]);
+    setSessionItems((prev) => groupByAwb([...prev, payload]));
+    const label = koliLabel(assignBoxes([...sessionItems, payload]).at(-1)!);
 
     const labelMap: Record<string, string> = {
       SUPPLEMENTARY: 'Paket Susulan',
@@ -381,14 +425,11 @@ export function InboundClientView({
 
     setLastScannedNotice(
       payload.isSupplementary
-        ? `✓ ${labelMap[payload.shipmentType || 'SUPPLEMENTARY']} ${payload.rmaNumber} (${payload.koliCount} Koli) ditambahkan!`
-        : `✓ Paket ${payload.rmaNumber} (${payload.koliCount} Koli) berhasil ditambahkan!`
+        ? `✓ ${labelMap[payload.shipmentType || 'SUPPLEMENTARY']} ${payload.rmaNumber} (${label}) ditambahkan!`
+        : `✓ Paket ${payload.rmaNumber} (${label}) berhasil ditambahkan!`
     );
 
-    setScanAwb('');
-    setScanRma('');
-    setScanKoli(1);
-    setLookupFeedback(null);
+    resetScanForm();
     setTimeout(() => {
       awbInputRef.current?.focus();
     }, 30);
@@ -412,28 +453,33 @@ export function InboundClientView({
     }
 
     // Cek duplikasi di sesi sekarang
-    if (sessionItems.some((it) => it.rmaNumber.toLowerCase() === rma.toLowerCase())) {
-      alert(`Paket dengan RMA ${rma} sudah ada di daftar sesi serah terima ini.`);
-      awbInputRef.current?.focus();
-      return;
-    }
+    if (warnIfScanned(rma)) return;
 
-    if (!isValidKoli(scanKoli)) {
-      setKoliInvalid(true);
+    const problem = koliProblem({ rmaNumber: rma, trackingNumber: awb, koliCount: scanKoli }, sessionItems);
+    if (problem) {
+      setKoliError(problem);
       koliInputRef.current?.focus();
       koliInputRef.current?.select();
       return;
     }
 
     const addedKoli = scanKoli;
-    const productName = lookupFeedback?.returnItems?.[0]?.productName || 'Barang Retur Terdaftar';
-    const tradeType = lookupFeedback?.tradeType || 'TD';
-    const merchantName = lookupFeedback?.returnItems?.[0]?.merchantName;
+    // Hasil pencarian hanya dipakai bila memang milik RMA ini.
+    const info = lookupFeedback?.rmaNumber && isSameCode(lookupFeedback.rmaNumber, rma) ? lookupFeedback : null;
+    const productName = info?.returnItems?.[0]?.productName || 'Barang Retur Terdaftar';
+    const tradeType = info?.tradeType || 'TD';
+    const merchantName = info?.returnItems?.[0]?.merchantName;
 
     // Cek apakah RMA sudah pernah diterima sebelumnya di gudang (Susulan / Balikan SC / Balikan MP)
-    if (lookupFeedback?.isAlreadyInWarehouse) {
-      const ctx = lookupFeedback.suggestedReturnContext;
+    if (info?.isAlreadyInWarehouse) {
+      const ctx = info.suggestedReturnContext;
+      const { boxIndex, boxRmaCount } = assignBoxes([
+        ...sessionItems,
+        { rmaNumber: rma, trackingNumber: awb, koliCount: addedKoli },
+      ]).at(-1)!;
       setRepeatArrival({
+        boxIndex,
+        boxRmaCount,
         rmaNumber: rma,
         trackingNumber: awb,
         koliCount: addedKoli,
@@ -456,7 +502,7 @@ export function InboundClientView({
       productName,
       tradeType,
       merchantName,
-      masterCourier: lookupFeedback?.courierName,
+      masterCourier: info?.courierName,
       isSupplementary: false,
       supplementaryNotes: '',
     });
@@ -466,6 +512,12 @@ export function InboundClientView({
   const handleFinalizeHandover = async () => {
     if (sessionItems.length === 0) {
       alert('Belum ada paket yang ditembak barcode.');
+      return;
+    }
+
+    const koliIssue = findKoliProblem(sessionItems);
+    if (koliIssue) {
+      alert(koliIssue);
       return;
     }
 
@@ -517,6 +569,9 @@ export function InboundClientView({
               trackingNumber: rs.trackingNumber,
               courierName: rs.courierName || json.data.logisticsPartner,
               koliCount: rs.koliCount,
+              boxId: rs.boxId,
+              boxIndex: rs.boxIndex,
+              boxRmaCount: rs.boxRmaCount,
               status: rs.qcHandoverAt
                 ? rs.returnOrder?.status || 'UNDER_INSPECTION'
                 : 'RECEIVED',
@@ -585,13 +640,15 @@ export function InboundClientView({
     ? null
     : courierMismatch(logisticsPartner, lookupFeedback?.courierName);
 
+  const sessionBoxes = assignBoxes(sessionItems);
+
   // Total koli di sesi kurir saat ini
   const currentTotalKoli = sessionItems.reduce((acc, it) => acc + it.koliCount, 0);
 
   // Filtering Paket Diterima (Hanya paket yang belum diserahkan ke QC)
   const isEntryPendingQc = (o: ReceivedOrderRecord) =>
     o.isPendingQc !== undefined ? o.isPendingQc : o.status === 'RECEIVED';
-  const pendingQcOrders = receivedOrders.filter(isEntryPendingQc);
+  const pendingQcOrders = groupByAwb(receivedOrders.filter(isEntryPendingQc));
   const pendingQcCount = pendingQcOrders.length;
   const filteredReceivedOrders = pendingQcOrders.filter((o) => {
     const q = receivedSearch.trim().toLowerCase();
@@ -749,7 +806,11 @@ export function InboundClientView({
                     label="Kode RMA"
                     placeholder="Scan RMA"
                     value={scanRma}
-                    onChange={(e) => setScanRma(e.target.value)}
+                    onChange={(e) => {
+                      setScanRma(e.target.value);
+                      setRmaError(null);
+                    }}
+                    error={rmaError ?? undefined}
                     onKeyDown={handleRmaKeyDown}
                     className={SCAN_INPUT_CLASS}
                     required
@@ -762,15 +823,16 @@ export function InboundClientView({
                     ref={koliInputRef}
                     label="Koli"
                     type="number"
-                    min={MIN_KOLI}
+                    min={withAwb(sessionItems, scanAwb).length > 0 ? MERGED_KOLI : MIN_KOLI}
                     max={MAX_KOLI}
                     value={scanKoli}
                     onChange={(e) => {
-                      setScanKoli(Math.max(1, parseInt(e.target.value) || 1));
-                      setKoliInvalid(false);
+                      setScanKoli(Math.max(0, parseInt(e.target.value) || 0));
+                      setKoliError(null);
                     }}
                     onKeyDown={handleKoliKeyDown}
-                    error={koliInvalid ? KOLI_RANGE_MESSAGE : undefined}
+                    error={koliError ?? undefined}
+                    hint={scanKoli === MERGED_KOLI ? 'Satu box dengan RMA sebelumnya' : undefined}
                     required
                   />
                 </div>
@@ -801,7 +863,13 @@ export function InboundClientView({
                 </div>
               )}
 
-              {lookupFeedback && !lookupFeedback.notFound && (
+              {lookupFeedback?.rmaNumbers && (
+                <p role="status" className="text-xs font-medium text-amber-800">
+                  AWB ini berisi {lookupFeedback.rmaNumbers.length} RMA ({lookupFeedback.rmaNumbers.join(', ')}). Scan Kode RMA satu per satu.
+                </p>
+              )}
+
+              {lookupFeedback?.rmaNumber && (
                 <p className="text-xs text-slate-600">
                   ✓ Cocok dengan data master:{' '}
                   <strong className="font-mono text-[#0A66C2]">{lookupFeedback.rmaNumber}</strong> · {lookupFeedback.courierName}
@@ -810,6 +878,12 @@ export function InboundClientView({
                       (Logistik yang dipilih: {logisticsPartner})
                     </span>
                   )}
+                </p>
+              )}
+
+              {scanAwb && !scanRma && !lookupFeedback?.rmaNumbers && withAwb(sessionItems, scanAwb).length > 0 && (
+                <p role="status" className="text-xs font-medium text-amber-800">
+                  AWB ini sudah ada di daftar. Scan Kode RMA berikutnya.
                 </p>
               )}
 
@@ -947,11 +1021,11 @@ export function InboundClientView({
                             {isEditing ? (
                               <input
                                 type="number"
-                                min="1"
-                                max="99"
+                                min={MERGED_KOLI}
+                                max={MAX_KOLI}
                                 required
                                 value={editKoli}
-                                onChange={(e) => setEditKoli(Math.max(1, parseInt(e.target.value) || 1))}
+                                onChange={(e) => setEditKoli(Math.max(0, parseInt(e.target.value) || 0))}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') saveEditingItem(idx);
                                   if (e.key === 'Escape') cancelEditingItem();
@@ -959,7 +1033,9 @@ export function InboundClientView({
                                 className="w-16 px-2 py-1 text-xs font-mono text-right border border-[#0A66C2] rounded bg-white text-slate-900 focus:outline-none"
                               />
                             ) : (
-                              `${item.koliCount} Koli`
+                              <span className={koliProblem(item, sessionItems) ? 'text-rose-700' : undefined}>
+                                {koliProblem(item, sessionItems) ? 'Isi koli' : koliLabel(sessionBoxes[idx])}
+                              </span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right">
@@ -1117,7 +1193,7 @@ export function InboundClientView({
                           {order.trackingNumber}
                         </td>
                         <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
-                          {order.koliCount} Koli
+                          {koliLabel(order)}
                         </td>
                         <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                           {order.handoverAt
@@ -1156,6 +1232,16 @@ export function InboundClientView({
 
       {/* Modal Surat Jalan Serah Terima ke Tim QC */}
       <SuratJalanDialog type="inbound-qc" manifest={generatedQcManifest} onClose={() => setGeneratedQcManifest(null)} />
+
+      {duplicateScan && (
+        <DuplicateScanDialog
+          duplicate={duplicateScan}
+          onClose={() => {
+            setDuplicateScan(null);
+            setTimeout(() => (awbInputRef.current?.value ? rmaInputRef : awbInputRef).current?.focus(), 30);
+          }}
+        />
+      )}
 
       {/* Pop-up Alert Deteksi Kedatangan Ulang (Susulan / Balikan SC / Balikan MP) */}
       {repeatArrival && (

@@ -32,7 +32,7 @@ export const positionInclude = {
         take: 1,
         select: { shipment: { select: { warehouseReceivedAt: true } } },
     },
-    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true } },
+    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true, actionType: true } },
     investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true } },
     instructions: {
         where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
@@ -77,6 +77,15 @@ export function daysInWarehouse(since: Date, now: Date = new Date()): number {
     return Math.max(0, Math.round((Date.parse(todayInWib(now)) - Date.parse(todayInWib(since))) / 86_400_000));
 }
 
+/** Barang yang masih di gudang. */
+const inWarehouseWhere = {
+    outboundReleasedAt: null,
+    investigations: { none: { status: 'CLOSED_LOST' } },
+    returnOrder: { status: { not: 'CANCELLED' } },
+    // Registrasi manual belum punya bukti serah terima kurir, tapi barangnya sudah di bin staging.
+    AND: [{ OR: [{ returnOrder: { isHandoverComplete: true } }, { currentBinId: { not: null } }] }],
+} satisfies Prisma.ReturnItemWhereInput;
+
 export interface InventoryFilter {
     query?: string;
     stage?: string;
@@ -85,16 +94,22 @@ export interface InventoryFilter {
 }
 
 export class InventoryService {
+    /** Tahap dan tujuan setiap barang di gudang, untuk ringkasan dashboard. */
+    static async getFlowItems() {
+        const items = await prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude });
+        return items.map((item) => ({
+            stage: positionOf(item).stage,
+            instructionType: item.instructions[0]?.type ?? null,
+            dispositionType: item.dispositionActions[0]?.actionType ?? null,
+        }));
+    }
+
     static async getInventory({ query, stage, tradeType, page = 1 }: InventoryFilter) {
         const q = query?.trim();
         const contains = q ? { contains: q, mode: 'insensitive' as const } : null;
 
         const where: Prisma.ReturnItemWhereInput = {
-            outboundReleasedAt: null,
-            investigations: { none: { status: 'CLOSED_LOST' } },
-            returnOrder: { status: { not: 'CANCELLED' } },
-            // Registrasi manual belum punya bukti serah terima kurir, tapi barangnya sudah di bin staging.
-            AND: [{ OR: [{ returnOrder: { isHandoverComplete: true } }, { currentBinId: { not: null } }] }],
+            ...inWarehouseWhere,
             ...(tradeType === 'TD' || tradeType === 'TC' || tradeType === 'CC' ? { tradeType } : {}),
             ...(contains
                 ? {

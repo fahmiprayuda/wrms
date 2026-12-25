@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
 import { MasterDataService } from '@/services/master-data-service';
-import { isValidKoli, KOLI_RANGE_MESSAGE } from '@/constants/koli';
+import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
+import { assignBoxes, findKoliProblem } from '@/lib/shared-awb';
 import { z } from 'zod';
 
 export const REPEAT_SHIPMENT_TYPES = [
@@ -29,7 +31,7 @@ export interface SuggestedReturnContext {
 export const scannedItemSchema = z.object({
   rmaNumber: z.string().min(1, 'Kode RMA wajib diisi.').trim(),
   trackingNumber: z.string().min(1, 'Nomor resi (AWB) wajib diisi.').trim(),
-  koliCount: z.number().refine(isValidKoli, KOLI_RANGE_MESSAGE).default(1),
+  koliCount: z.number().refine((n) => n === MERGED_KOLI || isValidKoli(n), KOLI_RANGE_MESSAGE).default(1),
   isSupplementary: z.boolean().optional().default(false),
   shipmentType: z.enum(REPEAT_SHIPMENT_TYPES).optional(),
   supplementaryNotes: z.string().optional().default(''),
@@ -41,7 +43,12 @@ export const createHandoverSchema = z.object({
   driverPhone: z.string().optional().default(''),
   vehiclePlate: z.string().optional().default(''),
   notes: z.string().optional().default(''),
-  scannedItems: z.array(scannedItemSchema).min(1, 'Minimal 1 paket yang diserahterimakan.'),
+  scannedItems: z
+    .array(scannedItemSchema).min(1, 'Minimal 1 paket yang diserahterimakan.')
+    .superRefine((items, ctx) => {
+      const problem = findKoliProblem(items);
+      if (problem) ctx.addIssue({ code: 'custom', message: problem });
+    }),
 });
 
 export type CreateHandoverInput = z.infer<typeof createHandoverSchema>;
@@ -156,19 +163,30 @@ export async function recreateReleasedItemsWithinTx(
 export class HandoverService {
   /**
    * Cari data paket retur berdasarkan RMA atau No. Resi (AWB).
-   * Prioritas: cek tabel operasional (return_orders), lalu fallback ke Master Data (master_rma_orders).
+   * AWB yang membawa beberapa RMA mengembalikan daftar RMA-nya, supaya petugas scan RMA satu per satu.
    */
   static async lookupCode(code: string) {
     const clean = code.trim();
     if (!clean) return null;
 
+    const byRma = await this.lookupRma(clean);
+    if (byRma) return byRma;
+
+    const where = { trackingNumber: { equals: clean, mode: 'insensitive' as const } };
+    const [orders, masters] = await Promise.all([
+      prisma.returnOrder.findMany({ where, select: { rmaNumber: true } }),
+      prisma.masterRmaOrder.findMany({ where, select: { rmaNumber: true } }),
+    ]);
+    const rmaNumbers = [...new Set([...orders, ...masters].map((o) => o.rmaNumber.toUpperCase()))].sort();
+    if (rmaNumbers.length > 1) return { source: 'SHARED_AWB' as const, trackingNumber: clean, rmaNumbers };
+    return rmaNumbers.length === 1 ? await this.lookupRma(rmaNumbers[0]) : null;
+  }
+
+  /** Prioritas: tabel operasional (return_orders), lalu Master Data (master_rma_orders). */
+  private static async lookupRma(rmaNumber: string) {
+
     const order = await prisma.returnOrder.findFirst({
-      where: {
-        OR: [
-          { rmaNumber: { equals: clean, mode: 'insensitive' } },
-          { trackingNumber: { equals: clean, mode: 'insensitive' } },
-        ],
-      },
+      where: { rmaNumber: { equals: rmaNumber, mode: 'insensitive' } },
       include: {
         returnItems: {
           include: {
@@ -201,7 +219,7 @@ export class HandoverService {
       };
     }
 
-    return await MasterDataService.lookupByCode(clean);
+    return await MasterDataService.lookupByRma(rmaNumber);
   }
 
   /**
@@ -245,14 +263,11 @@ export class HandoverService {
 
       // 4. Update data ReturnOrder yang cocok
       const updatedOrderIds: string[] = [];
-      for (const item of validated.scannedItems) {
+      for (const item of assignBoxes(validated.scannedItems, () => randomUUID())) {
+        const box = { boxId: item.boxId, boxIndex: item.boxIndex, boxRmaCount: item.boxRmaCount };
         const existing = await tx.returnOrder.findFirst({
-          where: {
-            OR: [
-              { rmaNumber: { equals: item.rmaNumber, mode: 'insensitive' } },
-              { trackingNumber: { equals: item.trackingNumber, mode: 'insensitive' } },
-            ],
-          },
+          // Hanya lewat RMA: satu AWB bisa membawa beberapa RMA.
+          where: { rmaNumber: { equals: item.rmaNumber, mode: 'insensitive' } },
         });
 
         if (existing) {
@@ -284,6 +299,7 @@ export class HandoverService {
                 trackingNumber: shipmentAwb,
                 courierName: validated.logisticsPartner || existing.courierName,
                 koliCount: item.koliCount,
+                ...box,
                 notes: item.supplementaryNotes || defaultNotesMap[resolvedShipmentType],
                 handoverAt: new Date(),
                 handoverManifestId: manifest.id,
@@ -341,6 +357,7 @@ export class HandoverService {
                   trackingNumber: item.trackingNumber || existing.trackingNumber,
                   courierName: validated.logisticsPartner || existing.courierName,
                   koliCount: item.koliCount,
+                  ...box,
                   handoverAt: handoverTime,
                   handoverManifestId: manifest.id,
                   receivedById,
@@ -352,9 +369,7 @@ export class HandoverService {
           }
         } else {
           // Cek apakah paket ada di Master Data eksternal (master_rma_orders)
-          const master =
-            (await MasterDataService.lookupByCode(item.rmaNumber, tx)) ||
-            (await MasterDataService.lookupByCode(item.trackingNumber, tx));
+          const master = await MasterDataService.lookupByRma(item.rmaNumber, tx);
 
           const handoverTime = new Date();
           const finalAwb = item.trackingNumber || master?.trackingNumber || '';
@@ -397,6 +412,7 @@ export class HandoverService {
                   trackingNumber: finalAwb,
                   courierName: finalCourier,
                   koliCount: item.koliCount,
+                  ...box,
                   handoverAt: handoverTime,
                   handoverManifestId: manifest.id,
                   receivedById,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSuratJalanType, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
+import { isSuratJalanType, mergedRowSpans, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
 import { canReturnFromQc, reQcHandoverSchema } from '@/lib/rl-instruction';
 
 const at = new Date('2026-12-24T05:00:00Z');
@@ -37,5 +37,13 @@ describe('serah terima QC ulang', () => {
     it('hanya tim QC yang menyerahkan kembali', () => {
         expect(canReturnFromQc('QC_INSPECTOR')).toBe(true);
         expect(canReturnFromQc('OPERATOR')).toBe(false);
+    });
+});
+
+describe('mergedRowSpans', () => {
+    it('menggabungkan baris berurutan dengan box yang sama', () => {
+        expect(mergedRowSpans([null, 'a', 'a', 'a', 'b', 'b', null])).toEqual([1, 3, 0, 0, 2, 0, 1]);
+        expect(mergedRowSpans(['a', 'a'])).toEqual([2, 0]);
+        expect(mergedRowSpans([null, null])).toEqual([1, 1]);
     });
 });

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode } from 'lucide-react';
+import { rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import { Button } from '@/components/ui/button';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { formatKg } from '@/lib/surat-jalan';
@@ -226,6 +227,14 @@ function Checklist({
         if (!code) return;
         setScan('');
         setConfirming(false);
+        const awbRmas = rmasOfAwb(
+            manifest.entries.flatMap((x) => x.awbs.map((awb) => ({ rmaNumber: x.rmaNumber, trackingNumber: awb }))),
+            code
+        );
+        if (awbRmas.length > 1) {
+            setMessage({ type: 'error', text: sharedAwbMessage(code, awbRmas) });
+            return;
+        }
         const entry = manifest.entries.find((x) => [x.rmaNumber, ...x.awbs].some((c) => c.toUpperCase() === code));
         if (!entry) {
             setUnlisted((prev) => (prev.includes(code) ? prev : [...prev, code]));

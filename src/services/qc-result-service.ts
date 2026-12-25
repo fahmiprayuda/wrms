@@ -63,9 +63,32 @@ export interface QcResultFilter {
 /** Kolom waktu tersimpan sebagai UTC tanpa zona, jadi pembandingnya tidak boleh ikut zona waktu sesi database. */
 const utc = (date: Date) => Prisma.sql`CAST(${date.toISOString().slice(0, 23)}::text AS timestamp)`;
 
+/** Hasil terbaru per barang per kedatangan. */
+const latestRecords = Prisma.sql`(
+    SELECT DISTINCT ON ("returnItemId", "shipmentId") *
+    FROM inspection_records
+    ORDER BY "returnItemId", "shipmentId", "inspectedAt" DESC, id DESC
+)`;
+
+const rangeConditions = (range: { gte?: Date; lt?: Date }) => [
+    ...(range.gte ? [Prisma.sql`r."inspectedAt" >= ${utc(range.gte)}`] : []),
+    ...(range.lt ? [Prisma.sql`r."inspectedAt" < ${utc(range.lt)}`] : []),
+];
+
 const inspector = { select: { name: true } } as const;
 
 export class QcResultService {
+    /** Jumlah barang selesai per petugas pada rentang tanggal WIB, dihitung dari hasil terbaru. */
+    static async countByInspector(from: string, to: string) {
+        const conditions = [Prisma.sql`TRUE`, ...rangeConditions(parseInspectedRange(from, to))];
+        return await prisma.$queryRaw<{ id: string; name: string; done: number }[]>`
+            SELECT u.id, u.name, COUNT(*)::int AS done
+            FROM ${latestRecords} r
+            JOIN users u ON u.id = r."inspectorId"
+            WHERE ${Prisma.join(conditions, ' AND ')}
+            GROUP BY u.id, u.name`;
+    }
+
     static async getResults(filter: QcResultFilter) {
         const range = parseInspectedRange(filter.from, filter.to);
         const pattern = containsPattern(filter.query.trim());
@@ -73,8 +96,7 @@ export class QcResultService {
             Prisma.sql`TRUE`,
             ...(filter.category ? [Prisma.sql`r."qcCategoryCode" = ${filter.category}`] : []),
             ...(filter.action ? [Prisma.sql`r."qcActionCode" = ${filter.action}`] : []),
-            ...(range.gte ? [Prisma.sql`r."inspectedAt" >= ${utc(range.gte)}`] : []),
-            ...(range.lt ? [Prisma.sql`r."inspectedAt" < ${utc(range.lt)}`] : []),
+            ...rangeConditions(range),
             ...(filter.query.trim()
                 ? [
                       Prisma.sql`(o."rmaNumber" ILIKE ${pattern} OR o."orderItemId" ILIKE ${pattern}
@@ -85,11 +107,7 @@ export class QcResultService {
         ];
         // Filter diterapkan setelah hasil terbaru dipilih, supaya hasil lama tidak muncul kembali.
         const source = Prisma.sql`
-            FROM (
-                SELECT DISTINCT ON ("returnItemId", "shipmentId") *
-                FROM inspection_records
-                ORDER BY "returnItemId", "shipmentId", "inspectedAt" DESC, id DESC
-            ) r
+            FROM ${latestRecords} r
             JOIN return_items i ON i.id = r."returnItemId"
             JOIN return_orders o ON o.id = i."returnOrderId"
             JOIN users u ON u.id = r."inspectorId"
