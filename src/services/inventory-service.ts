@@ -19,10 +19,11 @@ export const positionInclude = {
             isHandoverComplete: true,
             handoverAt: true,
             qcHandoverAt: true,
+            qcReceivedAt: true,
             warehouseReceivedAt: true,
             shipments: {
                 orderBy: { shipmentSeq: 'asc' },
-                select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true },
+                select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true, qcReceivedAt: true },
             },
         },
     },
@@ -48,6 +49,7 @@ function arrivalOf(item: PositionedItem) {
     return {
         arrivedAt: latest?.handoverAt ?? item.returnOrder.handoverAt,
         sentToQc: Boolean(latest ? latest.qcHandoverAt : item.returnOrder.qcHandoverAt),
+        qcReceivedAt: latest ? latest.qcReceivedAt : item.returnOrder.qcReceivedAt,
     };
 }
 
@@ -99,6 +101,8 @@ export class InventoryService {
         const items = await prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude });
         return items.map((item) => ({
             stage: positionOf(item).stage,
+            qcReceivedAt: arrivalOf(item).qcReceivedAt,
+            reQc: item.instructions[0]?.type === 'RE_QC' ? item.instructions[0] : null,
             instructionType: item.instructions[0]?.type ?? null,
             dispositionType: item.dispositionActions[0]?.actionType ?? null,
         }));

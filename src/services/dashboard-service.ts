@@ -2,7 +2,7 @@
 import { prisma } from '@/lib/prisma';
 import { mergeQcProgress, summarizeFlow } from '@/lib/dashboard';
 import { summarizeStorage } from '@/lib/storage';
-import { todayInWib } from '@/lib/wib';
+import { startOfWibDay, todayInWib } from '@/lib/wib';
 import { InboundRegisterService } from '@/services/inbound-register-service';
 import { InventoryService } from '@/services/inventory-service';
 import { QcResultService } from '@/services/qc-result-service';
@@ -14,7 +14,7 @@ export class DashboardService {
         const [arrivals, flowItems, inspectors, qcResults, bins] = await Promise.all([
             InboundRegisterService.getByRange({ from: today, to: today }),
             InventoryService.getFlowItems(),
-            prisma.user.findMany({ where: { role: 'QC_INSPECTOR', isActive: true }, select: { id: true, name: true } }),
+            prisma.user.findMany({ where: { role: 'QC_INSPECTOR', isActive: true }, select: { id: true, name: true, lastSeenAt: true } }),
             QcResultService.countByInspector(today, today),
             StorageService.getBins(),
         ]);
@@ -25,8 +25,8 @@ export class DashboardService {
                 rma: new Set(arrivals.map((a) => a.rmaNumber)).size,
                 koli: arrivals.reduce((n, a) => n + a.koli, 0),
             },
-            flow: summarizeFlow(flowItems),
-            qcProgress: mergeQcProgress(inspectors, qcResults),
+            flow: summarizeFlow(flowItems, startOfWibDay(now)),
+            qcProgress: mergeQcProgress(inspectors, qcResults, now),
             storage: summarizeStorage(bins),
         };
     }
