@@ -271,3 +271,8 @@
   - Kartu ringkasan berikon, progress QC per petugas dalam satu baris, dan kapasitas per kategori dengan filter Semua/Terisi/Kosong. Sumber angkanya tetap `DashboardService`.
   - Font khusus dashboard dimuat lewat `next/font/google`, jadi disajikan dari server sendiri; build pertama butuh akses internet.
   - **ADR:** status online dihitung dari `User.lastSeenAt` yang diisi ping setiap menit selama aplikasi terbuka (`/api/presence`), karena sesi login memakai JWT dan tidak tercatat di server.
+
+- **[2026-12-25] Milestone: RMA di Luar Master Data (Issue #81)**:
+  - RMA yang tidak ada di Master Data tetap diterima dan dihitung sebagai 1 barang di dashboard dan `/inventory`. QC melengkapi SKU, nama produk, quantity, dan tipe trade di `/inspection/[rmaNumber]` sebelum form pemeriksaan terbuka.
+  - **ADR:** baris `ReturnItem` baru dibuat saat QC melengkapi data, bukan baris sementara di Inbound, supaya tidak ada SKU palsu di data operasional. Kepemilikan diturunkan dari tipe trade, sama seperti import Master Data.
+  - **Belum:** integrasi API sistem return management, yang akan membuat pengisian ini hanya jadi cadangan.

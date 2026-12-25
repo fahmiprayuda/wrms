@@ -233,12 +233,12 @@ export function InboundClientView({
         prev.map((it, i) =>
           i === idx
             ? {
-                ...it,
-                masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
-                rmaNumber: cleanRma,
-                trackingNumber: cleanAwb,
-                koliCount: editKoli,
-              }
+              ...it,
+              masterCourier: cleanRma === it.rmaNumber ? it.masterCourier : null,
+              rmaNumber: cleanRma,
+              trackingNumber: cleanAwb,
+              koliCount: editKoli,
+            }
             : it
         )
       )
@@ -266,11 +266,11 @@ export function InboundClientView({
       prev.map((ord) =>
         handedOverIds.includes(ord.id)
           ? {
-              ...ord,
-              isPendingQc: false,
-              status: ord.status === 'RECEIVED' ? 'UNDER_INSPECTION' : ord.status,
-              qcHandoverAt: handoverTimestamp,
-            }
+            ...ord,
+            isPendingQc: false,
+            status: ord.status === 'RECEIVED' ? 'UNDER_INSPECTION' : ord.status,
+            qcHandoverAt: handoverTimestamp,
+          }
           : ord
       )
     );
@@ -559,52 +559,52 @@ export function InboundClientView({
       const sourceShipments =
         json.data.returnShipments && Array.isArray(json.data.returnShipments)
           ? json.data.returnShipments.map((rs: InboundManifestResult['returnShipments'][number]) => ({
-              id: rs.id,
-              orderId: rs.returnOrderId,
-              shipmentId: rs.id,
-              shipmentSeq: rs.shipmentSeq,
-              shipmentType: rs.shipmentType,
-              isPendingQc: !rs.qcHandoverAt,
-              rmaNumber: rs.returnOrder?.rmaNumber || '—',
-              trackingNumber: rs.trackingNumber,
-              courierName: rs.courierName || json.data.logisticsPartner,
-              koliCount: rs.koliCount,
-              boxId: rs.boxId,
-              boxIndex: rs.boxIndex,
-              boxRmaCount: rs.boxRmaCount,
-              status: rs.qcHandoverAt
-                ? rs.returnOrder?.status || 'UNDER_INSPECTION'
-                : 'RECEIVED',
-              handoverAt: rs.handoverAt || json.data.createdAt,
-              qcHandoverAt: rs.qcHandoverAt || null,
-              handoverManifest: {
-                id: json.data.id,
-                manifestNumber: json.data.manifestNumber,
-                logisticsPartner: json.data.logisticsPartner,
-                driverName: json.data.driverName,
-              },
-            }))
+            id: rs.id,
+            orderId: rs.returnOrderId,
+            shipmentId: rs.id,
+            shipmentSeq: rs.shipmentSeq,
+            shipmentType: rs.shipmentType,
+            isPendingQc: !rs.qcHandoverAt,
+            rmaNumber: rs.returnOrder?.rmaNumber || '—',
+            trackingNumber: rs.trackingNumber,
+            courierName: rs.courierName || json.data.logisticsPartner,
+            koliCount: rs.koliCount,
+            boxId: rs.boxId,
+            boxIndex: rs.boxIndex,
+            boxRmaCount: rs.boxRmaCount,
+            status: rs.qcHandoverAt
+              ? rs.returnOrder?.status || 'UNDER_INSPECTION'
+              : 'RECEIVED',
+            handoverAt: rs.handoverAt || json.data.createdAt,
+            qcHandoverAt: rs.qcHandoverAt || null,
+            handoverManifest: {
+              id: json.data.id,
+              manifestNumber: json.data.manifestNumber,
+              logisticsPartner: json.data.logisticsPartner,
+              driverName: json.data.driverName,
+            },
+          }))
           : (json.data.returnOrders || []).map((ro: InboundManifestResult['returnOrders'][number]) => ({
-              id: ro.id,
-              orderId: ro.id,
-              shipmentId: null,
-              shipmentSeq: 1,
-              shipmentType: 'MAIN',
-              isPendingQc: !ro.qcHandoverAt && (ro.status || 'RECEIVED') === 'RECEIVED',
-              rmaNumber: ro.rmaNumber,
-              trackingNumber: ro.trackingNumber,
-              courierName: ro.courierName || json.data.logisticsPartner,
-              koliCount: ro.koliCount,
-              status: ro.status || 'RECEIVED',
-              handoverAt: ro.handoverAt || json.data.createdAt,
-              qcHandoverAt: ro.qcHandoverAt || null,
-              handoverManifest: {
-                id: json.data.id,
-                manifestNumber: json.data.manifestNumber,
-                logisticsPartner: json.data.logisticsPartner,
-                driverName: json.data.driverName,
-              },
-            }));
+            id: ro.id,
+            orderId: ro.id,
+            shipmentId: null,
+            shipmentSeq: 1,
+            shipmentType: 'MAIN',
+            isPendingQc: !ro.qcHandoverAt && (ro.status || 'RECEIVED') === 'RECEIVED',
+            rmaNumber: ro.rmaNumber,
+            trackingNumber: ro.trackingNumber,
+            courierName: ro.courierName || json.data.logisticsPartner,
+            koliCount: ro.koliCount,
+            status: ro.status || 'RECEIVED',
+            handoverAt: ro.handoverAt || json.data.createdAt,
+            qcHandoverAt: ro.qcHandoverAt || null,
+            handoverManifest: {
+              id: json.data.id,
+              manifestNumber: json.data.manifestNumber,
+              logisticsPartner: json.data.logisticsPartner,
+              driverName: json.data.driverName,
+            },
+          }));
 
       if (sourceShipments.length > 0) {
         setReceivedOrders((prev) => {
@@ -999,13 +999,12 @@ export function InboundClientView({
                                 <span>{item.rmaNumber}</span>
                                 {item.isSupplementary && (
                                   <span
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-semibold border ${
-                                      item.shipmentType === 'RETURN_FROM_SC'
+                                    className={`px-1.5 py-0.2 rounded text-[10px] font-semibold border ${item.shipmentType === 'RETURN_FROM_SC'
                                         ? 'bg-purple-100 text-purple-800 border-purple-200'
                                         : item.shipmentType === 'RETURN_FROM_MP'
                                           ? 'bg-rose-100 text-rose-800 border-rose-200'
                                           : 'bg-amber-100 text-amber-800 border-amber-200'
-                                    }`}
+                                      }`}
                                   >
                                     {item.shipmentType === 'RETURN_FROM_SC'
                                       ? 'BALIKAN SC'
@@ -1126,9 +1125,6 @@ export function InboundClientView({
                   />
                 </div>
 
-                <div className="px-3 py-1.5 rounded-md bg-blue-50 border border-blue-200 text-xs font-semibold text-[#0A66C2]">
-                  Belum Diserahkan ke QC ({pendingQcCount})
-                </div>
               </div>
 
               <Button
@@ -1173,13 +1169,12 @@ export function InboundClientView({
                           </Link>
                           {order.shipmentType && order.shipmentType !== 'MAIN' && (
                             <span
-                              className={`ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold border ${
-                                order.shipmentType === 'RETURN_FROM_SC'
+                              className={`ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold border ${order.shipmentType === 'RETURN_FROM_SC'
                                   ? 'bg-purple-100 text-purple-800 border-purple-200'
                                   : order.shipmentType === 'RETURN_FROM_MP'
                                     ? 'bg-rose-100 text-rose-800 border-rose-200'
                                     : 'bg-amber-100 text-amber-800 border-amber-200'
-                              }`}
+                                }`}
                             >
                               {order.shipmentType === 'RETURN_FROM_SC'
                                 ? `BALIKAN SC #${order.shipmentSeq || 2}`
@@ -1198,12 +1193,12 @@ export function InboundClientView({
                         <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                           {order.handoverAt
                             ? new Date(order.handoverAt).toLocaleString('id-ID', {
-                                day: '2-digit',
-                                month: 'long',
-                                year: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
+                              day: '2-digit',
+                              month: 'long',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
                             : '—'}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">

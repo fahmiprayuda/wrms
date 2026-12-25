@@ -4,6 +4,9 @@ import { ArrowLeft, PackageX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { InspectionService } from '@/services/inspection-service';
 import { getQcEditLock } from '@/services/qc-result-service';
+import { ItemCompletionForm } from '@/components/inspection/item-completion-form';
+import { itemCompletionBlock } from '@/lib/item-completion';
+import { MasterDataService } from '@/services/master-data-service';
 import { InspectionFormClientView } from '@/components/inspection/inspection-form-client-view';
 
 export const dynamic = 'force-dynamic';
@@ -49,11 +52,34 @@ export default async function InspectionRmaPage({
     );
   }
 
+  const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : '/inspection';
+
+  if (order.returnItems.length === 0) {
+    const master = await MasterDataService.lookupByRma(order.rmaNumber);
+    return (
+      <ItemCompletionForm
+        order={{ id: order.id, rmaNumber: order.rmaNumber, trackingNumber: order.trackingNumber }}
+        prefill={
+          master && master.returnItems.length > 0
+            ? {
+                tradeType: master.tradeType,
+                items: master.returnItems.map(({ sku, productName, quantity, merchantName }) => ({
+                  sku, productName, quantity, merchantName,
+                })),
+              }
+            : null
+        }
+        blockedReason={itemCompletionBlock({ ...order, itemCount: 0 })}
+        returnHref={returnHref}
+      />
+    );
+  }
+
   // Edit dari QC Result menunjuk barang tertentu; form memakai barang pertama.
   const focused = order.returnItems.find((i) => i.id === itemId);
   if (focused) order.returnItems = [focused, ...order.returnItems.filter((i) => i !== focused)];
   const item = order.returnItems[0];
-  const lockOf = (id: string | null) => (item ? getQcEditLock(item, order, id) : null);
+  const lockOf = (id: string | null) => getQcEditLock(item, order, id);
   const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s.id)])]);
 
   const qcCategories = qcOptions.filter((o) => o.optionType === 'CATEGORY');
@@ -67,7 +93,7 @@ export default async function InspectionRmaPage({
       focusedShipmentId={shipmentId || null}
       forceNewForm={newForm === '1'}
       locks={locks}
-      returnHref={from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : '/inspection'}
+      returnHref={returnHref}
     />
   );
 }

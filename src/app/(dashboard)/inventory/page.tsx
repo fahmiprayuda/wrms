@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import { GradeBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { InventoryService } from '@/services/inventory-service';
 import { POSITION_STAGES } from '@/lib/item-position';
@@ -100,10 +101,16 @@ export default async function InventoryPage({
                   </Link>
                 </td>
                 <td className="py-2.5 px-4 font-mono">{r.awb || '-'}</td>
-                <td className="py-2.5 px-4 font-mono">{r.sku}</td>
-                <td className="py-2.5 px-4">{r.productName}</td>
-                <td className="py-2.5 px-4">{r.quantity}</td>
-                <td className="py-2.5 px-4"><TradeTypeBadge type={r.tradeType as TradeType} /></td>
+                <td className="py-2.5 px-4 font-mono">{r.sku ?? '-'}</td>
+                <td className="py-2.5 px-4">
+                  {r.productName ?? (
+                    <span className="inline-flex px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium">
+                      {INCOMPLETE_ITEM_LABEL}
+                    </span>
+                  )}
+                </td>
+                <td className="py-2.5 px-4">{r.quantity ?? '-'}</td>
+                <td className="py-2.5 px-4">{r.tradeType ? <TradeTypeBadge type={r.tradeType as TradeType} /> : '-'}</td>
                 <td className="py-2.5 px-4"><GradeBadge grade={r.grade as InspectionGrade | null} /></td>
                 <td className="py-2.5 px-4 font-medium">{r.position.label}</td>
                 <td className="py-2.5 px-4 font-mono">{r.days}</td>
