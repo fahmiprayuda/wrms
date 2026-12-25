@@ -3,6 +3,8 @@ import type { Prisma, TradeType } from '@prisma/client';
 import { lockOrders, lockOrdersOfItems } from '@/lib/row-lock';
 import { canCompleteItemData, completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
 import { MasterDataService } from '@/services/master-data-service';
+import { canReceiveForQc } from '@/lib/qc-rejection';
+import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
@@ -71,6 +73,7 @@ export class InspectionService {
         include: {
           ...qcLockItemInclude,
           returnOrder: { include: { shipments: qcLockOrderSelect.shipments } },
+          _count: { select: { inspectionRecords: true } },
         },
       });
 
@@ -82,6 +85,14 @@ export class InspectionService {
 
       const lock = getQcEditLock(item, order, validated.shipmentId);
       if (lock) throw new Error(`Hasil QC ${order.rmaNumber} (${item.sku}) terkunci. ${lock}`);
+
+      const received = validated.shipmentId
+        ? order.shipments.find((s) => s.id === validated.shipmentId)?.qcReceivedAt
+        : order.qcReceivedAt;
+      // Data lama yang sudah pernah dinilai bisa tidak punya catatan penerimaan.
+      if (!received && item._count.inspectionRecords === 0) {
+        throw new Error(`Paket ${order.rmaNumber} belum di-scan terima QC, jadi belum bisa dinilai.`);
+      }
 
       const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
 
@@ -547,6 +558,7 @@ export class InspectionService {
         handedOverBy: {
           select: { id: true, name: true, email: true },
         },
+        completedBy: { select: { name: true } },
         returnShipments: {
           orderBy: { shipmentSeq: 'asc' },
           include: {
@@ -596,8 +608,10 @@ export class InspectionService {
    */
   static async receiveQcManifestItems(
     input: QcReceiveInput,
-    receivedById: string
+    receivedById: string,
+    role: string | null | undefined
   ) {
+    if (!canReceiveForQc(role)) throw new Error('Hanya petugas QC, Warehouse Lead, atau Super Admin yang bisa menerima paket dari Inbound.');
     const validated = qcReceiveSchema.parse(input);
     const shipmentIds = Array.from(new Set(validated.shipmentIds || [])).filter(Boolean);
     const orderIds = Array.from(new Set(validated.orderIds || [])).filter(Boolean);
@@ -609,6 +623,14 @@ export class InspectionService {
 
     return await prisma.$transaction(async (tx) => {
       let receivedCount = 0;
+
+      const [targetShipments, targetOrders] = await Promise.all([
+        tx.returnShipment.findMany({ where: { id: { in: shipmentIds } }, select: { returnOrderId: true, qcHandoverManifestId: true } }),
+        tx.returnOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, qcHandoverManifestId: true } }),
+      ]);
+      const targetIds = [...targetShipments.map((s) => s.returnOrderId), ...targetOrders.map((o) => o.id)];
+      await lockQcManifests(tx, [...targetShipments, ...targetOrders].flatMap((t) => t.qcHandoverManifestId ?? []));
+      if (targetIds.length > 0) await lockOrders(tx, targetIds);
 
       if (shipmentIds.length > 0) {
         const shipments = await tx.returnShipment.findMany({
@@ -665,6 +687,8 @@ export class InspectionService {
               },
             });
           }
+
+          await closeFoundWithinTx(tx, sh, receivedById);
 
           await tx.auditLog.create({
             data: {

@@ -1,4 +1,6 @@
 import React from 'react';
+import { auth } from '@/lib/auth';
+import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { InspectionService } from '@/services/inspection-service';
 import { InspectionClientView } from '@/components/inspection/inspection-client-view';
 
@@ -10,7 +12,9 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function InspectionPage() {
-  const [orders, manifests] = await Promise.all([
+  const session = await auth();
+  const [userId, orders, manifests] = await Promise.all([
+    resolveAuthenticatedUserId(session),
     InspectionService.getInspectionQueue(),
     InspectionService.getIncomingQcManifests(),
   ]);
@@ -18,6 +22,7 @@ export default async function InspectionPage() {
     <InspectionClientView
       initialOrders={orders}
       initialManifests={manifests}
+      currentUser={{ id: userId ?? '', role: session?.user?.role ?? null }}
     />
   );
 }

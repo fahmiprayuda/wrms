@@ -2,7 +2,8 @@
 
 import { effectiveWeightKg } from '@/lib/sc-checklist';
 import { formatKg } from '@/lib/surat-jalan';
-import type { RmaDetailOrder } from '@/types/views';
+import type { RmaDetailOrder, RmaRejectionCase } from '@/types/views';
+import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import React, { useState } from 'react';
 import { koliLabel } from '@/constants/koli';
 import Link from 'next/link';
@@ -15,6 +16,7 @@ import {
   MapPin,
   Package,
   PackageCheck,
+  PackageX,
   Plus,
   RotateCcw,
   Truck,
@@ -30,6 +32,7 @@ import {
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
   auditLogs?: { id: string; action: string; performedAt: string | Date; performedBy: { name: string } | null }[];
+  rejections?: RmaRejectionCase[];
 }
 
 function formatDateTime(val?: string | Date | null) {
@@ -50,7 +53,7 @@ function getShipmentLabel(shipmentType?: string, seq?: number) {
   return `Follow-up #${seq || 2}`;
 }
 
-export function RmaDetailClientView({ order, auditLogs = [] }: RmaDetailClientViewProps) {
+export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: RmaDetailClientViewProps) {
   const router = useRouter();
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
@@ -191,8 +194,8 @@ export function RmaDetailClientView({ order, auditLogs = [] }: RmaDetailClientVi
         });
       }
     });
-  } else {
-    // Fallback untuk data lama tanpa ReturnShipment
+  } else if (!rejections.some((r) => r.returnOrderId === order.id)) {
+    // Data lama tanpa baris kedatangan. RMA yang kedatangannya dibatalkan ditampilkan dari kasusnya.
     timelineSteps.push({
       key: `wh-${order.id}`,
       title: 'Diterima WH Return',
@@ -253,6 +256,54 @@ export function RmaDetailClientView({ order, auditLogs = [] }: RmaDetailClientVi
         ),
         icon: <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />,
         dotColor: 'border-emerald-300 bg-emerald-50',
+      });
+    }
+  }
+
+  for (const r of rejections) {
+    const step = { icon: <PackageX className="w-3.5 h-3.5 text-rose-600" />, dotColor: 'border-rose-300 bg-rose-50' };
+    if (r.returnOrderId !== order.id) {
+      timelineSteps.push({
+        ...step,
+        key: `misinput-${r.id}`,
+        title: `Sebelumnya salah diinput sebagai ${r.returnOrder.rmaNumber}`,
+        timestamp: r.arrivedAt,
+        actorLabel: 'Diinput oleh',
+        actorName: r.inputBy.name,
+      });
+      continue;
+    }
+    if (r.status === 'SOLVED' && !r.shipmentId && r.resolution !== 'FOUND') {
+      timelineSteps.push({
+        ...step,
+        key: `removed-${r.id}`,
+        title: isVoided(r.resolution) ? 'Diterima WH Return (dibatalkan)' : 'Diterima WH Return',
+        timestamp: r.arrivedAt,
+        actorLabel: 'Diinput oleh',
+        actorName: r.inputBy.name,
+        extra: `${r.trackingNumber} (${r.courierName})`,
+      });
+    }
+    timelineSteps.push({
+      ...step,
+      key: `rejected-${r.id}`,
+      title: 'Ditolak QC saat serah terima',
+      timestamp: r.rejectedAt,
+      actorLabel: 'Ditolak oleh',
+      actorName: r.rejectedBy.name,
+      extra: `${r.qcManifest.manifestNumber} • ${r.reason}`,
+    });
+    if (r.resolution && r.resolvedAt) {
+      timelineSteps.push({
+        ...step,
+        key: `solved-${r.id}`,
+        title: `Kasus Ditolak QC selesai: ${QC_RESOLUTION_LABELS[r.resolution]}`,
+        timestamp: r.resolvedAt,
+        actorLabel: 'Diselesaikan oleh',
+        actorName: r.resolvedBy?.name || '—',
+        extra: [r.correctRmaNumber && `Seharusnya ${r.correctRmaNumber}`, r.bacNumber && `BAC ${r.bacNumber}`, r.resolutionNotes]
+          .filter(Boolean)
+          .join(' • ') || undefined,
       });
     }
   }

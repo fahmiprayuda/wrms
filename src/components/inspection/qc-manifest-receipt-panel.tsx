@@ -4,6 +4,9 @@ import { koliLabel } from '@/constants/koli';
 import { groupByAwb, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { PrintLink } from '@/components/surat-jalan/print-link';
+import { CompleteHandoverBar } from '@/components/inspection/complete-handover-bar';
+import { canCompleteHandover } from '@/lib/qc-rejection';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import {
   ScanBarcode,
@@ -55,6 +58,11 @@ export interface IncomingQcManifest {
   totalPackages: number;
   createdAt: string | Date;
   handedOverBy: { id: string; name: string; email?: string };
+  receivedByQcId: string | null;
+  receivedByQcName: string | null;
+  completedAt: string | Date | null;
+  completedBy: { name: string } | null;
+  notes: string | null;
   returnShipments: IncomingManifestShipment[];
   returnOrders: IncomingManifestItemOrder[];
 }
@@ -83,6 +91,7 @@ interface ManifestRow {
 
 interface QcManifestReceiptPanelProps {
   manifests: IncomingQcManifest[];
+  currentUser: { id: string; role: string | null };
   onValidated: () => void;
 }
 
@@ -135,6 +144,7 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
 
 export function QcManifestReceiptPanel({
   manifests,
+  currentUser,
   onValidated,
 }: QcManifestReceiptPanelProps) {
   const [filterMode, setFilterMode] = useState<'PENDING' | 'ALL'>('PENDING');
@@ -162,7 +172,7 @@ export function QcManifestReceiptPanel({
 
   const visibleManifests = enriched
     .filter((entry) => {
-      if (filterMode === 'PENDING' && entry.pendingCount === 0) return false;
+      if (filterMode === 'PENDING' && entry.manifest.completedAt) return false;
       if (scanInput.trim()) {
         const q = scanInput.trim().toLowerCase();
         const matchManifest = entry.manifest.manifestNumber.toLowerCase().includes(q);
@@ -299,7 +309,7 @@ export function QcManifestReceiptPanel({
     });
   };
 
-  const totalPendingManifests = enriched.filter((e) => e.pendingCount > 0).length;
+  const totalPendingManifests = enriched.filter((e) => !e.manifest.completedAt).length;
 
   return (
     <div className="space-y-4">
@@ -385,7 +395,7 @@ export function QcManifestReceiptPanel({
             : 'No handover manifests from Inbound Admin to QC yet.'}
         </div>
       ) : (
-        visibleManifests.map(({ manifest, rows, receivedCount, pendingCount }) => {
+        visibleManifests.map(({ manifest, rows, receivedCount }) => {
           const pendingRows = rows.filter((r) => !r.qcReceivedAt);
 
           return (
@@ -403,20 +413,23 @@ export function QcManifestReceiptPanel({
                   <span
                     className={clsx(
                       'px-2 py-0.5 rounded text-[10px] font-semibold border',
-                      pendingCount === 0
+                      manifest.completedAt
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-amber-50 text-amber-800 border-amber-200'
                     )}
                   >
-                    {pendingCount === 0
-                      ? `Completed (${receivedCount}/${rows.length} received)`
-                      : `${receivedCount}/${rows.length} received • ${pendingCount} pending`}
+                    {manifest.completedAt
+                      ? `Selesai · ${receivedCount} paket diterima`
+                      : `${receivedCount}/${rows.length} sudah di-scan`}
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Handed over by{' '}
                     <strong className="text-slate-700">
                       {manifest.handedOverBy.name}
-                    </strong>{' '}
+                    </strong>
+                    {manifest.receivedByQcName && (
+                      <> to <strong className="text-slate-700">{manifest.receivedByQcName}</strong></>
+                    )}{' '}
                     •{' '}
                     {new Date(manifest.createdAt).toLocaleString('en-GB', {
                       day: '2-digit',
@@ -432,6 +445,12 @@ export function QcManifestReceiptPanel({
                   <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                     <ScanBarcode className="w-3.5 h-3.5 text-[#0A66C2]" />
                     Scan RMA / AWB tiap paket untuk menerima
+                  </span>
+                )}
+                {manifest.completedAt && (
+                  <span className="flex items-center gap-3 text-xs text-slate-600">
+                    {manifest.completedBy && <span>Diterima oleh <strong>{manifest.completedBy.name}</strong></span>}
+                    <PrintLink type="inbound-qc" id={manifest.id} />
                   </span>
                 )}
               </div>
@@ -589,6 +608,21 @@ export function QcManifestReceiptPanel({
                   </tbody>
                 </table>
               </div>
+              {manifest.completedAt
+                ? manifest.notes && <p className="px-4 py-3 border-t border-slate-200 text-xs text-slate-600">{manifest.notes}</p>
+                : (
+                  <CompleteHandoverBar
+                    manifestId={manifest.id}
+                    received={receivedCount}
+                    missing={pendingRows.map((r) => r.rmaNumber)}
+                    canComplete={canCompleteHandover(manifest, currentUser)}
+                    receiverName={manifest.receivedByQcName}
+                    onCompleted={(message) => {
+                      setFeedback({ type: 'success', message });
+                      onValidated();
+                    }}
+                  />
+                )}
             </div>
           );
         })

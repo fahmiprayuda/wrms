@@ -1,5 +1,6 @@
 import type { ReturnOrder } from '@prisma/client';
 import { lockSequence } from '@/lib/sequence-lock';
+import { lockOrders } from '@/lib/row-lock';
 import { releaseInboundStagingWithinTx } from '@/services/storage-service';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
@@ -174,7 +175,7 @@ export class InboundService {
   static async handoverToQc(
     orderIds: string[],
     performedById: string,
-    receivedByQcName?: string,
+    receivedByQcId: string,
     shipmentIds?: string[]
   ) {
     const hasShipments = Array.isArray(shipmentIds) && shipmentIds.length > 0;
@@ -184,6 +185,11 @@ export class InboundService {
     }
 
     return await prisma.$transaction(async (tx) => {
+      const receiver = await tx.user.findUnique({ where: { id: receivedByQcId } });
+      if (!receiver?.isActive || receiver.role !== 'QC_INSPECTOR') {
+        throw new Error('Penerima harus petugas QC yang aktif.');
+      }
+
       const handoverTime = new Date();
       const dateStr = wibDateStamp(handoverTime);
       const todayStart = startOfWibDay(handoverTime);
@@ -197,9 +203,15 @@ export class InboundService {
       const updatedOrders: ReturnOrder[] = [];
 
       if (hasShipments) {
+        const targets = await tx.returnShipment.findMany({
+          where: { id: { in: shipmentIds } },
+          select: { returnOrderId: true },
+        });
+        if (targets.length > 0) await lockOrders(tx, targets.map((t) => t.returnOrderId));
+
         const shipments = await tx.returnShipment.findMany({
           where: { id: { in: shipmentIds } },
-          include: { returnOrder: true },
+          include: { returnOrder: true, qcRejections: { where: { status: 'OPEN' }, select: { arrivedShipmentId: true } } },
         });
 
         if (shipments.length === 0) {
@@ -215,7 +227,8 @@ export class InboundService {
             totalKoli,
             totalPackages,
             handedOverById: performedById,
-            receivedByQcName: receivedByQcName?.trim() || null,
+            receivedByQcId: receiver.id,
+            receivedByQcName: receiver.name,
           },
         });
 
@@ -224,6 +237,9 @@ export class InboundService {
             throw new Error(
               `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah pernah diserahkan ke tim QC.`
             );
+          }
+          if (sh.qcRejections.some((r) => r.arrivedShipmentId)) {
+            throw new Error(`Paket ${sh.returnOrder.rmaNumber} yang ditolak QC sudah digantikan kedatangan baru.`);
           }
 
           await tx.returnShipment.update({
@@ -313,7 +329,8 @@ export class InboundService {
           totalKoli,
           totalPackages,
           handedOverById: performedById,
-          receivedByQcName: receivedByQcName?.trim() || null,
+          receivedByQcId: receiver.id,
+          receivedByQcName: receiver.name,
         },
       });
 
@@ -396,7 +413,7 @@ export const handoverToQcSchema = z
   .object({
     orderIds: z.array(z.string().min(1)).optional().default([]),
     shipmentIds: z.array(z.string().min(1)).optional().default([]),
-    receivedByQcName: z.string().optional(),
+    receivedByQcId: z.string('Petugas QC penerima wajib dipilih.').min(1, 'Petugas QC penerima wajib dipilih.'),
   })
   .refine(
     (data) => data.orderIds.length > 0 || data.shipmentIds.length > 0,

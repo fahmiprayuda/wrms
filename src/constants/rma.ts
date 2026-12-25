@@ -103,3 +103,6 @@ export function generateHandoverManifestNumber(prefix: string, countToday: numbe
   const seqStr = String(countToday + 1).padStart(4, '0');
   return `${prefix}-MNF-${dateStr}-${seqStr}`;
 }
+
+/** Jenis kedatangan yang berarti barang yang sudah keluar masuk lagi. */
+export const COMEBACK_SHIPMENT_TYPES: readonly string[] = ['RETURN_FROM_SC', 'RETURN_FROM_MP', 'EXCHANGE_REPLACEMENT'];

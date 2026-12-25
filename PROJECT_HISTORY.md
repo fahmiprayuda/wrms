@@ -276,3 +276,9 @@
   - RMA yang tidak ada di Master Data tetap diterima dan dihitung sebagai 1 barang di dashboard dan `/inventory`. QC melengkapi SKU, nama produk, quantity, dan tipe trade di `/inspection/[rmaNumber]` sebelum form pemeriksaan terbuka.
   - **ADR:** baris `ReturnItem` baru dibuat saat QC melengkapi data, bukan baris sementara di Inbound, supaya tidak ada SKU palsu di data operasional. Kepemilikan diturunkan dari tipe trade, sama seperti import Master Data.
   - **Belum:** integrasi API sistem return management, yang akan membuat pengisian ini hanya jadi cadangan.
+
+- **[2026-12-25] Milestone: Penerima QC & Ditolak QC (Issue #83)**:
+  - Inbound wajib memilih petugas QC penerima. Semua petugas QC boleh scan, tetapi Selesai Terima hanya oleh penerima itu atau Warehouse Lead. Surat jalan Inbound → QC dicetak setelahnya dan hanya berisi paket yang diterima.
+  - **ADR:** tanggung jawab pindah saat Selesai Terima, bukan saat manifest dibuat. Paket yang belum di-scan dilepas dari manifest dan kembali "belum diserahkan", jadi penyerahan ulangnya memakai alur yang sama. Status RMA mundur lewat `RmaStateMachine.statusAfterQcRejection`, hanya bila belum dinilai.
+  - **ADR:** kasus disimpan di `QcRejection` beserta salinan kedatangannya. Saat diputuskan salah input, belum sampai, atau hilang, baris `ReturnShipment` dihapus supaya semua hitungan benar tanpa filter tambahan dan kedatangan aslinya menjadi kedatangan pertama. Register Inbound dan surat jalan kurir membaca salinannya.
+  - **Belum:** barang yang hilang setelah diterima QC.

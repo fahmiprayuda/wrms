@@ -21,6 +21,7 @@ export const positionInclude = {
             qcHandoverAt: true,
             qcReceivedAt: true,
             warehouseReceivedAt: true,
+            qcRejections: { where: { status: 'OPEN' }, select: { id: true } },
             shipments: {
                 orderBy: { shipmentSeq: 'asc' },
                 select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true, qcReceivedAt: true },
@@ -61,6 +62,7 @@ export function positionOf(item: PositionedItem) {
         bin: item.currentBin,
         graded: Boolean(item.currentGrade),
         sentToQc: arrivalOf(item).sentToQc,
+        rejectedByQc: item.returnOrder.qcRejections.length > 0,
         waitingPutaway: isWaitingPutaway({
             ...item,
             activeReQc: ticket?.type === 'RE_QC',
@@ -95,7 +97,10 @@ const orderWithoutItemsWhere = {
     status: { not: 'CANCELLED' },
 } satisfies Prisma.ReturnOrderWhereInput;
 
-const stageWithoutItems = (order: { qcHandoverAt: Date | null }): PositionStage => (order.qcHandoverAt ? 'QC' : 'INBOUND');
+const withOpenRejections = { qcRejections: { where: { status: 'OPEN' }, select: { id: true } } } satisfies Prisma.ReturnOrderInclude;
+
+const stageWithoutItems = (order: { qcHandoverAt: Date | null; qcRejections: unknown[] }): PositionStage =>
+    order.qcHandoverAt ? 'QC' : order.qcRejections.length > 0 ? 'INVESTIGATION' : 'INBOUND';
 
 export interface InventoryFilter {
     query?: string;
@@ -111,7 +116,7 @@ export class InventoryService {
             prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude }),
             prisma.returnOrder.findMany({
                 where: orderWithoutItemsWhere,
-                select: { qcHandoverAt: true, qcReceivedAt: true },
+                select: { qcHandoverAt: true, qcReceivedAt: true, ...withOpenRejections },
             }),
         ]);
         return [
@@ -171,6 +176,7 @@ export class InventoryService {
                                 }
                               : {}),
                       },
+                      include: withOpenRejections,
                   }),
         ]);
         const incompleteRows = ordersWithoutItems.map((order) => {

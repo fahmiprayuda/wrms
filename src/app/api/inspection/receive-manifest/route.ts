@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await InspectionService.receiveQcManifestItems(parsed.data, userId);
+    const result = await InspectionService.receiveQcManifestItems(parsed.data, userId, session?.user?.role);
 
     return NextResponse.json({
       message:

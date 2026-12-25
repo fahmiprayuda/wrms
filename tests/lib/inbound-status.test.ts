@@ -9,6 +9,8 @@ describe('Status inbound', () => {
         expect(getInboundStatus({ qcHandoverAt: null, qcReceivedAt: null })).toBe('AT_INBOUND');
         expect(getInboundStatus({ qcHandoverAt: at, qcReceivedAt: null })).toBe('HANDED_OVER_TO_QC');
         expect(getInboundStatus({ qcHandoverAt: at, qcReceivedAt: at })).toBe('RECEIVED_BY_QC');
+        expect(getInboundStatus({ qcHandoverAt: null, qcReceivedAt: null, rejected: true })).toBe('REJECTED_BY_QC');
+        expect(getInboundStatus({ qcHandoverAt: at, qcReceivedAt: null, rejected: true })).toBe('HANDED_OVER_TO_QC');
     });
 
     it('memakai status RMA hanya untuk data lama yang waktunya kosong', () => {
@@ -23,6 +25,7 @@ describe('Status inbound', () => {
             AT_INBOUND: 2,
             HANDED_OVER_TO_QC: 0,
             RECEIVED_BY_QC: 1,
+            REJECTED_BY_QC: 0,
         });
     });
 

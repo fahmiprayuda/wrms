@@ -75,7 +75,11 @@ export function ManifestsClientView({ entries }: { entries: ManifestEntry[] }) {
                 <td className="py-2.5 px-4">{e.to}</td>
                 <td className="py-2.5 px-4">{e.summary}</td>
                 <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                  <PrintLink type={e.type} id={e.id} label="Lihat & Cetak" />
+                  {e.pendingLabel ? (
+                    <span className="text-slate-500">{e.pendingLabel}</span>
+                  ) : (
+                    <PrintLink type={e.type} id={e.id} label="Lihat & Cetak" />
+                  )}
                 </td>
               </tr>
             ))}

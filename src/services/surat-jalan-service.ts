@@ -83,10 +83,15 @@ const packageInclude = {
 async function courierInbound(id: string) {
     const m = await prisma.handoverManifest.findUnique({
         where: { id },
-        include: { receivedBy: person, ...packageInclude },
+        include: {
+            receivedBy: person,
+            ...packageInclude,
+            qcRejections: { where: { shipmentId: null }, include: { returnOrder: { select: { rmaNumber: true } } } },
+        },
     });
     if (!m) return null;
-    const packages = packagesOf(m);
+    // Kedatangan yang kemudian dibatalkan tetap ditulis, supaya cetak ulang sama dengan yang ditandatangani kurir.
+    const packages = packagesOf({ ...m, returnShipments: [...m.returnShipments, ...m.qcRejections] });
     return {
         number: m.manifestNumber,
         createdAt: m.createdAt,
@@ -108,16 +113,20 @@ async function courierInbound(id: string) {
 async function inboundQc(id: string) {
     const m = await prisma.qcHandoverManifest.findUnique({
         where: { id },
-        include: { handedOverBy: person, ...packageInclude },
+        include: { handedOverBy: person, completedBy: person, ...packageInclude },
     });
-    if (!m) return null;
+    // Isinya baru pasti setelah QC menutup serah terima.
+    if (!m?.completedAt) return null;
     const packages = packagesOf(m);
     return {
         number: m.manifestNumber,
-        createdAt: m.createdAt,
+        createdAt: m.completedAt,
         from: { role: 'Inbound', name: m.handedOverBy.name },
-        to: { role: 'Quality Control', name: m.receivedByQcName ?? '' },
-        meta: [] as [string, string][],
+        to: { role: 'Quality Control', name: m.completedBy?.name ?? m.receivedByQcName ?? '' },
+        // Ditutup Lead karena penerima yang dipilih berhalangan.
+        meta: (m.receivedByQcId && m.completedById !== m.receivedByQcId
+            ? [['Ditunjuk', m.receivedByQcName ?? '-']]
+            : []) as [string, string][],
         columns: ['No RMA', 'No AWB', 'Ekspedisi', 'Koli'],
         rows: packages.map((p) => [p.label, p.trackingNumber, p.courierName, koliCell(p, packages)]),
         merge: { columns: [1, 2, 3], keys: packages.map((p) => p.boxId) },
@@ -372,6 +381,8 @@ export interface ManifestEntry {
     summary: string;
     /** Semua kata kunci pencarian: nomor, nama, RMA, AWB, koli. */
     keywords: string;
+    /** Alasan belum bisa dicetak. */
+    pendingLabel: string | null;
 }
 
 const HISTORY_LIMIT = 300;
@@ -395,10 +406,17 @@ function entry(
         to,
         summary,
         keywords: [m.manifestNumber, from, to, ...keywords].filter(Boolean).join(' ').toLowerCase(),
+        pendingLabel: null,
     };
 }
 
 export class SuratJalanService {
+    /** Nomor manifest Inbound → QC yang serah terimanya belum ditutup, jadi belum bisa dicetak. */
+    static async getOpenInboundQcNumber(id: string): Promise<string | null> {
+        const m = await prisma.qcHandoverManifest.findUnique({ where: { id }, select: { manifestNumber: true, completedAt: true } });
+        return m && !m.completedAt ? m.manifestNumber : null;
+    }
+
     static async get(type: SuratJalanType, id: string): Promise<SuratJalan | null> {
         const doc = await builders[type](id);
         return doc ? { title: SURAT_JALAN_TITLES[type], ...doc } : null;
@@ -421,7 +439,7 @@ export class SuratJalanService {
 
         const [courier, inbound, sc, toPacker, outbound, toCourier, reqc] = await Promise.all([
             prisma.handoverManifest.findMany({ ...recent, include: { receivedBy: person, ...packages } }),
-            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, ...packages } }),
+            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, completedBy: person, ...packages } }),
             prisma.warehouseHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, ...packages } }),
             prisma.packerHandoverManifest.findMany({ ...recent, include: { handedOverBy: person } }),
             prisma.outboundHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, returnItems: items } }),
@@ -461,9 +479,10 @@ export class SuratJalanService {
             ...courier.map((m) =>
                 entry('kurir-inbound', m, `${m.driverName} (${m.logisticsPartner})`, m.receivedBy.name, `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.vehiclePlate, ...packageWords(m)])
             ),
-            ...inbound.map((m) =>
-                entry('inbound-qc', m, m.handedOverBy.name, m.receivedByQcName ?? '-', `${m.totalPackages} paket · ${m.totalKoli} koli`, packageWords(m))
-            ),
+            ...inbound.map((m) => ({
+                ...entry('inbound-qc', m, m.handedOverBy.name, m.completedBy?.name ?? m.receivedByQcName ?? '-', `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.notes, ...packageWords(m)]),
+                pendingLabel: m.completedAt ? null : 'Menunggu Selesai Terima',
+            })),
             ...sc.map((m) =>
                 entry('qc-sc', m, m.handedOverBy.name, m.receivedByScName, `${m.totalPackages} paket · ${formatKg(m.totalWeightKg)}`, packageWords(m))
             ),

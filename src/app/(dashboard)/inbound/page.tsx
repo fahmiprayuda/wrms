@@ -1,5 +1,9 @@
 import React from 'react';
+import { auth } from '@/lib/auth';
+import { getPresence } from '@/lib/presence';
 import { prisma } from '@/lib/prisma';
+import { canResolveRejection } from '@/lib/qc-rejection';
+import { QcRejectionService } from '@/services/qc-rejection-service';
 import { InboundClientView } from '@/components/inbound/inbound-client-view';
 
 export const metadata = {
@@ -8,7 +12,14 @@ export const metadata = {
 };
 
 export default async function InboundPage() {
-  const [shipments, legacyOrders] = await Promise.all([
+  const [session, rejections, officers, shipments, legacyOrders] = await Promise.all([
+    auth(),
+    QcRejectionService.list(),
+    prisma.user.findMany({
+      where: { role: 'QC_INSPECTOR', isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, lastSeenAt: true },
+    }),
     prisma.returnShipment.findMany({
       orderBy: [{ handoverAt: 'desc' }, { createdAt: 'desc' }],
       include: {
@@ -19,6 +30,7 @@ export default async function InboundPage() {
             status: true,
           },
         },
+        qcRejections: { where: { status: 'OPEN' }, select: { arrivedShipmentId: true } },
         handoverManifest: {
           select: {
             id: true,
@@ -63,7 +75,9 @@ export default async function InboundPage() {
       boxIndex: sh.boxIndex,
       boxRmaCount: sh.boxRmaCount,
       status: sh.qcHandoverAt ? (sh.returnOrder.status === 'RECEIVED' ? 'UNDER_INSPECTION' : sh.returnOrder.status) : 'RECEIVED',
-      isPendingQc: !sh.qcHandoverAt,
+      // Paket yang ditolak dan sudah digantikan kedatangan baru tinggal menunggu keputusan Lead.
+      isPendingQc: !sh.qcHandoverAt && !sh.qcRejections.some((r) => r.arrivedShipmentId),
+      isRejected: sh.qcRejections.length > 0,
       handoverAt: sh.handoverAt,
       qcHandoverAt: sh.qcHandoverAt,
       handoverManifest: sh.handoverManifest,
@@ -86,5 +100,12 @@ export default async function InboundPage() {
     })),
   ];
 
-  return <InboundClientView initialReceivedOrders={receivedEntries} />;
+  return (
+    <InboundClientView
+      initialReceivedOrders={receivedEntries}
+      qcOfficers={officers.map((o) => ({ id: o.id, name: o.name, presence: getPresence(o.lastSeenAt).label }))}
+      rejections={rejections}
+      canResolveRejections={canResolveRejection(session?.user?.role)}
+    />
+  );
 }

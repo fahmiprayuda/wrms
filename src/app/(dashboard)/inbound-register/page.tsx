@@ -3,6 +3,7 @@ import { boxLabel } from '@/constants/koli';
 import Link from 'next/link';
 import { AlertTriangle, Download } from 'lucide-react';
 import {
+  countedRows,
   InboundRegisterService,
   parseInboundRegisterFilter,
   type InboundRegisterFilter,
@@ -34,6 +35,7 @@ const STATUS_CLASSES: Record<InboundStatus, string> = {
   AT_INBOUND: 'bg-amber-50 text-amber-800 border-amber-200',
   HANDED_OVER_TO_QC: 'bg-blue-50 text-[#0A66C2] border-blue-200',
   RECEIVED_BY_QC: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  REJECTED_BY_QC: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 const HEADERS = [
@@ -68,11 +70,12 @@ export default async function InboundRegisterPage({
   const range = filter && !filter.pending ? filter.range : { from: today, to: today };
   const status = (filter && !filter.pending && filter.status) || '';
   const showPending = filter?.pending ?? false;
-  const counts = countByInboundStatus(all);
+  const counts = countByInboundStatus(countedRows(all));
   const exportQuery = showPending
     ? 'pending=1'
     : new URLSearchParams({ ...range, ...(status ? { status } : {}) }).toString();
-  const totalKoli = rows.reduce((sum, r) => sum + r.koli, 0);
+  const counted = countedRows(rows);
+  const totalKoli = counted.reduce((sum, r) => sum + r.koli, 0);
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto">
@@ -140,8 +143,9 @@ export default async function InboundRegisterPage({
       <div className="rounded-lg bg-white border border-slate-200 shadow-2xs overflow-x-auto">
         <p className="px-4 py-3 text-xs text-slate-600 border-b border-slate-200">
           {showPending && <strong className="text-slate-900">Paket Pending, semua tanggal: </strong>}
-          <strong className="text-slate-900">{rows.length}</strong> paket ·{' '}
+          <strong className="text-slate-900">{counted.length}</strong> paket ·{' '}
           <strong className="text-slate-900">{totalKoli}</strong> koli
+          {counted.length < rows.length && ` (${rows.length - counted.length} salah input / belum sampai tidak dihitung)`}
           {!showPending &&
             INBOUND_STATUSES.map((s) => (
               <span key={s} className={`ml-2 inline-block px-2 py-0.5 rounded border font-medium ${STATUS_CLASSES[s]}`}>
@@ -159,7 +163,7 @@ export default async function InboundRegisterPage({
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-800">
             {rows.map((r) => (
-              <tr key={r.id} className="hover:bg-slate-50">
+              <tr key={r.id} className={r.voided ? 'bg-slate-50 text-slate-400' : 'hover:bg-slate-50'}>
                 <td className="py-2.5 px-4 whitespace-nowrap">{dateTime.format(r.receivedAt)}</td>
                 <td className="py-2.5 px-4 font-mono">{r.rmaNumber}</td>
                 <td className="py-2.5 px-4 font-mono">{r.trackingNumber}</td>
@@ -171,6 +175,7 @@ export default async function InboundRegisterPage({
                   <span className={`inline-block px-2 py-0.5 rounded border font-medium ${STATUS_CLASSES[r.status]}`}>
                     {INBOUND_STATUS_LABELS[r.status]}
                   </span>
+                  {r.note && <span className="ml-1.5 font-medium">{r.note}</span>}
                 </td>
                 <td className="py-2.5 px-4 whitespace-nowrap">{formatTime(r.qcHandoverAt)}</td>
                 <td className="py-2.5 px-4 whitespace-nowrap">{formatTime(r.qcReceivedAt)}</td>

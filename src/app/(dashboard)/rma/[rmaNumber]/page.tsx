@@ -134,5 +134,18 @@ export default async function RmaDetailPage({
     },
   });
 
-  return <RmaDetailClientView order={order} auditLogs={auditLogs} />;
+  const person = { select: { name: true } } as const;
+  const rejections = await prisma.qcRejection.findMany({
+    where: { OR: [{ returnOrderId: order.id }, { correctRmaNumber: { equals: order.rmaNumber, mode: 'insensitive' } }] },
+    orderBy: { rejectedAt: 'asc' },
+    include: {
+      returnOrder: { select: { rmaNumber: true } },
+      qcManifest: { select: { manifestNumber: true } },
+      inputBy: person,
+      rejectedBy: person,
+      resolvedBy: person,
+    },
+  });
+
+  return <RmaDetailClientView order={order} auditLogs={auditLogs} rejections={rejections} />;
 }

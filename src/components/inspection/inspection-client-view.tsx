@@ -34,6 +34,7 @@ type QueueOrder = ReturnOrderWithItems & { lockedShipmentIds: string[] };
 interface InspectionClientViewProps {
   initialOrders: QueueOrder[];
   initialManifests?: IncomingQcManifest[];
+  currentUser: { id: string; role: string | null };
 }
 
 interface QueueEntry {
@@ -46,6 +47,7 @@ interface QueueEntry {
 export function InspectionClientView({
   initialOrders,
   initialManifests = [],
+  currentUser,
 }: InspectionClientViewProps) {
   const router = useRouter();
   const orders = initialOrders;
@@ -234,6 +236,7 @@ export function InspectionClientView({
       {activeTab === 'MANIFEST' ? (
         <QcManifestReceiptPanel
           manifests={manifests}
+          currentUser={currentUser}
           onValidated={() => router.refresh()}
         />
       ) : (
