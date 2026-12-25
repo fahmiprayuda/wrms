@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { getItemPosition, POSITION_STAGES, type PositionStage } from '@/lib/item-position';
+import { packageCaseStatus } from '@/lib/investigation';
 import { isWaitingPutaway } from '@/lib/putaway';
 import { todayInWib } from '@/lib/wib';
 
@@ -24,7 +25,14 @@ export const positionInclude = {
             qcRejections: { where: { status: 'OPEN' }, select: { id: true } },
             shipments: {
                 orderBy: { shipmentSeq: 'asc' },
-                select: { trackingNumber: true, handoverAt: true, qcHandoverAt: true, qcReceivedAt: true },
+                select: {
+                    trackingNumber: true,
+                    shipmentType: true,
+                    handoverAt: true,
+                    qcHandoverAt: true,
+                    qcReceivedAt: true,
+                    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { status: true } },
+                },
             },
         },
     },
@@ -68,7 +76,7 @@ export function positionOf(item: PositionedItem) {
             activeReQc: ticket?.type === 'RE_QC',
             blocked: item.investigations.length > 0,
         }),
-        investigationStatus: item.investigations[0]?.status ?? null,
+        investigationStatus: item.investigations[0]?.status ?? packageCaseStatus(item, item.returnOrder.shipments),
         reQc:
             ticket?.type === 'RE_QC'
                 ? { sentToQcAt: ticket.sentToQcAt, qcDoneAt: ticket.qcDoneAt, returnedByQc: Boolean(ticket.reQcReturnManifestId) }
@@ -97,10 +105,17 @@ const orderWithoutItemsWhere = {
     status: { not: 'CANCELLED' },
 } satisfies Prisma.ReturnOrderWhereInput;
 
-const withOpenRejections = { qcRejections: { where: { status: 'OPEN' }, select: { id: true } } } satisfies Prisma.ReturnOrderInclude;
+const withCases = {
+    qcRejections: { where: { status: 'OPEN' }, select: { id: true } },
+    shipments: positionInclude.returnOrder.select.shipments,
+} satisfies Prisma.ReturnOrderInclude;
 
-const stageWithoutItems = (order: { qcHandoverAt: Date | null; qcRejections: unknown[] }): PositionStage =>
-    order.qcHandoverAt ? 'QC' : order.qcRejections.length > 0 ? 'INVESTIGATION' : 'INBOUND';
+function stageWithoutItems(order: Prisma.ReturnOrderGetPayload<{ include: typeof withCases }>): PositionStage {
+    const packageCase = packageCaseStatus(null, order.shipments);
+    if (packageCase) return packageCase === 'CLOSED_LOST' ? 'LOST' : 'INVESTIGATION';
+    if (order.qcHandoverAt) return 'QC';
+    return order.qcRejections.length > 0 ? 'INVESTIGATION' : 'INBOUND';
+}
 
 export interface InventoryFilter {
     query?: string;
@@ -116,7 +131,7 @@ export class InventoryService {
             prisma.returnItem.findMany({ where: inWarehouseWhere, include: positionInclude }),
             prisma.returnOrder.findMany({
                 where: orderWithoutItemsWhere,
-                select: { qcHandoverAt: true, qcReceivedAt: true, ...withOpenRejections },
+                include: withCases,
             }),
         ]);
         return [
@@ -176,7 +191,7 @@ export class InventoryService {
                                 }
                               : {}),
                       },
-                      include: withOpenRejections,
+                      include: withCases,
                   }),
         ]);
         const incompleteRows = ordersWithoutItems.map((order) => {
@@ -216,6 +231,8 @@ export class InventoryService {
                 };
             });
         const rows = [...itemRows, ...incompleteRows]
+            // Hilang sebelum dinilai baru diketahui setelah posisinya dihitung (Issue #85).
+            .filter((row) => row.position.stage !== 'LOST')
             .filter((row) => !stage || !(stage in POSITION_STAGES) || row.position.stage === (stage as PositionStage))
             .sort((a, b) => a.since.getTime() - b.since.getTime());
 

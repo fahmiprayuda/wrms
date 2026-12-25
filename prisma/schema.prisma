@@ -432,6 +432,7 @@ model ReturnShipment {
   inspectionRecords         InspectionRecord[]
   qcRejections              QcRejection[]              @relation("QcRejectionShipment")
   qcRejectionArrivals       QcRejection[]              @relation("QcRejectionArrivedShipment")
+  investigations            ItemInvestigation[]
 
   @@unique([returnOrderId, shipmentSeq])
   @@index([returnOrderId])
@@ -622,17 +623,19 @@ model RlInstruction {
   @@map("rl_instructions")
 }
 
-/// ItemInvestigation - Investigasi barang yang dikembalikan Packer karena fisik tidak diterima (Issue #36).
+/// ItemInvestigation - Investigasi barang yang fisiknya tidak ada: ditolak Packer (Issue #36, menunjuk ke barang)
+/// atau tidak ditemukan QC sebelum dinilai (Issue #85, menunjuk ke kedatangan paket). Tepat satu yang terisi.
 /// Barang dengan investigasi OPEN/PENDING_BAC tidak boleh diserahkan ke Packer.
 model ItemInvestigation {
   id                String                  @id @default(cuid())
-  returnItemId      String
+  returnItemId      String?
+  returnShipmentId  String?
   packerManifestId  String? /// Manifest asal tempat Packer menolak barang
   status            InvestigationStatus     @default(OPEN)
   rootCause         InvestigationRootCause?
   openedAt          DateTime                @default(now())
-  openedById        String /// Packer yang mengembalikan barang
-  packerNotes       String /// Alasan Packer (wajib)
+  openedById        String /// Packer yang mengembalikan barang, atau pelapor di QC
+  packerNotes       String /// Alasan Packer atau catatan pelapor QC (wajib)
   resolvedAt        DateTime?
   resolvedById      String?
   resolutionNotes   String?
@@ -644,7 +647,8 @@ model ItemInvestigation {
   createdAt         DateTime                @default(now())
   updatedAt         DateTime                @updatedAt
 
-  returnItem      ReturnItem              @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  returnItem      ReturnItem?             @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  returnShipment  ReturnShipment?         @relation(fields: [returnShipmentId], references: [id], onDelete: Cascade)
   packerManifest  PackerHandoverManifest? @relation(fields: [packerManifestId], references: [id], onDelete: SetNull)
   openedBy        User                    @relation("InvestigationOpenedByUser", fields: [openedById], references: [id], onDelete: Restrict)
   resolvedBy      User?                   @relation("InvestigationResolvedByUser", fields: [resolvedById], references: [id], onDelete: SetNull)
@@ -652,6 +656,7 @@ model ItemInvestigation {
   responsibleUser User?                   @relation("InvestigationResponsibleUser", fields: [responsibleUserId], references: [id], onDelete: SetNull)
 
   @@index([returnItemId])
+  @@index([returnShipmentId])
   @@index([status])
   @@index([packerManifestId])
   @@map("item_investigations")

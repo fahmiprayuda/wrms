@@ -7,7 +7,7 @@ import { InvestigationService } from '@/services/investigation-service';
 /**
  * GET  /api/investigations : daftar investigasi (aktif + riwayat) beserta timeline serah terima.
  * POST /api/investigations : aksi QC pada investigasi.
- *   { investigationId, action: FOUND_AT_QC | REQUEST_REQC | NOT_FOUND | RECORD_BAC, notes?, bacNumber? }
+ *   { investigationId, action: FOUND_AT_QC | REQUEST_REQC | NOT_FOUND | RECORD_BAC, notes?, bacNumber?, scannedCode? }
  */
 export async function GET() {
     const session = await auth();
@@ -50,7 +50,9 @@ export async function POST(req: NextRequest) {
         const result = await InvestigationService.performAction(parsed.data, userId, session?.user?.role);
 
         const messages: Record<typeof parsed.data.action, string> = {
-            FOUND_AT_QC: 'Investigasi selesai: fisik ditemukan. Barang kembali ke antrean "Siap Diserahkan".',
+            FOUND_AT_QC: result.returnShipmentId
+                ? 'Paket ketemu dan kembali ke Pending QC Queue.'
+                : 'Investigasi selesai: fisik ditemukan. Barang kembali ke antrean "Siap Diserahkan".',
             REQUEST_REQC: 'Barang dibuka untuk revisi data QC. Lakukan QC ulang di halaman Inspection.',
             NOT_FOUND: 'Fisik ditandai tidak ditemukan. Data digantung sampai nomor BAC dicatat.',
             RECORD_BAC: 'Nomor BAC dicatat. Investigasi ditutup sebagai barang hilang.',

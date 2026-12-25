@@ -2,8 +2,10 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
+import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
 import { InspectionGrade } from '@/types/domain';
 import {
   ShipmentQcFormCard,
@@ -19,6 +21,8 @@ interface InspectionFormClientViewProps {
   forceNewForm?: boolean;
   /** Alasan terkunci per ID kedatangan; kunci '' untuk data lama tanpa kedatangan. */
   locks: Record<string, string | null>;
+  /** Kedatangan yang bisa dilaporkan tidak ditemukan. */
+  reports: MissingReport[];
   returnHref: string;
 }
 
@@ -42,10 +46,21 @@ export function InspectionFormClientView({
   focusedShipmentId,
   forceNewForm = false,
   locks,
+  reports,
   returnHref,
 }: InspectionFormClientViewProps) {
   const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
   const item = order.returnItems[0];
+  const router = useRouter();
+
+  const reportButton = (shipmentId: string | null) => {
+    const report = reports.find((r) => r.shipmentId === shipmentId);
+    return report && (
+      <div className="mb-2 flex justify-end">
+        <ReportMissingButton {...report} onReported={() => router.push('/inspection')} />
+      </div>
+    );
+  };
   const allShipments = order.shipments || [];
   const visibleShipments = focusedShipmentId
     ? allShipments.filter((sh) => sh.id === focusedShipmentId)
@@ -181,11 +196,30 @@ export function InspectionFormClientView({
       <div className="space-y-5">
         {visibleShipments.length > 0 ? (
           visibleShipments.map((sh) => (
-            <LockableForm key={`${order.id}-${sh.id}`} lock={locks[sh.id]}>
+            <div key={`${order.id}-${sh.id}`}>
+              {reportButton(sh.id)}
+              <LockableForm lock={locks[sh.id]}>
+                <ShipmentQcFormCard
+                  order={order}
+                  item={item}
+                  shipment={sh}
+                  qcCategories={qcCategories}
+                  qcActions={qcActions}
+                  forceNewForm={forceNewForm}
+                  returnHref={returnHref}
+                  onSaved={handleFormSaved}
+                />
+              </LockableForm>
+            </div>
+          ))
+        ) : (
+          <>
+            {reportButton(null)}
+            <LockableForm lock={locks['']}>
               <ShipmentQcFormCard
                 order={order}
                 item={item}
-                shipment={sh}
+                shipment={null}
                 qcCategories={qcCategories}
                 qcActions={qcActions}
                 forceNewForm={forceNewForm}
@@ -193,20 +227,7 @@ export function InspectionFormClientView({
                 onSaved={handleFormSaved}
               />
             </LockableForm>
-          ))
-        ) : (
-          <LockableForm lock={locks['']}>
-            <ShipmentQcFormCard
-              order={order}
-              item={item}
-              shipment={null}
-              qcCategories={qcCategories}
-              qcActions={qcActions}
-              forceNewForm={forceNewForm}
-              returnHref={returnHref}
-              onSaved={handleFormSaved}
-            />
-          </LockableForm>
+          </>
         )}
       </div>
     </div>

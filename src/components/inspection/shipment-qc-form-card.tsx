@@ -79,6 +79,7 @@ export interface ShipmentWithInspection {
   handoverAt: string | Date;
   qcHandoverAt?: string | Date | null;
   qcHandoverManifest?: {
+    completedAt?: string | Date | null;
     manifestNumber: string;
     handedOverBy?: { name: string } | null;
   } | null;

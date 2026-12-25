@@ -1,5 +1,6 @@
 /** Pelengkapan data barang untuk RMA di luar Master Data (Issue #81). Murni, aman di client. */
 import { z } from 'zod';
+import { missingPackageLock } from '@/lib/investigation';
 import { OWNERSHIP_BY_TRADE_TYPE } from '@/lib/master-data-import';
 
 export const INCOMPLETE_ITEM_LABEL = 'Data belum lengkap';
@@ -50,6 +51,8 @@ export interface CompletionState {
     status: string;
     qcReceivedAt: Date | null;
     itemCount: number;
+    /** Kasus paketnya, bila semua kedatangannya tidak ditemukan (Issue #85). */
+    packageCase?: 'OPEN' | 'CLOSED_LOST' | null;
 }
 
 /** Alasan data barang tidak boleh dilengkapi, atau null bila boleh. */
@@ -57,5 +60,6 @@ export function itemCompletionBlock(order: CompletionState): string | null {
     if (order.status === 'CANCELLED') return `RMA ${order.rmaNumber} sudah dibatalkan.`;
     if (order.itemCount > 0) return `Data barang RMA ${order.rmaNumber} sudah lengkap. Muat ulang halaman.`;
     if (!order.qcReceivedAt) return `RMA ${order.rmaNumber} belum diterima QC. Scan terima paketnya terlebih dahulu.`;
+    if (order.packageCase) return missingPackageLock([{ status: order.packageCase }]);
     return null;
 }

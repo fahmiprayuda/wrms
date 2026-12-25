@@ -282,3 +282,10 @@
   - **ADR:** tanggung jawab pindah saat Selesai Terima, bukan saat manifest dibuat. Paket yang belum di-scan dilepas dari manifest dan kembali "belum diserahkan", jadi penyerahan ulangnya memakai alur yang sama. Status RMA mundur lewat `RmaStateMachine.statusAfterQcRejection`, hanya bila belum dinilai.
   - **ADR:** kasus disimpan di `QcRejection` beserta salinan kedatangannya. Saat diputuskan salah input, belum sampai, atau hilang, baris `ReturnShipment` dihapus supaya semua hitungan benar tanpa filter tambahan dan kedatangan aslinya menjadi kedatangan pertama. Register Inbound dan surat jalan kurir membaca salinannya.
   - **Belum:** barang yang hilang setelah diterima QC.
+
+- **[2026-12-25] Milestone: Barang Hilang setelah Diterima QC (Issue #85)**:
+  - QC melaporkan paket yang tidak ditemukan dari Pending QC Queue atau form pemeriksaan. Kasusnya masuk tab Investigasi di `/qc-handover` bersama tolakan Packer. Scan paketnya di `/inspection` menutup kasus sebagai ketemu; kalau hilang, Warehouse Lead mencatat nomor BAC.
+  - **ADR:** kasus dari QC menunjuk ke kedatangan paket (`ItemInvestigation.returnShipmentId`), bukan ke barang. RMA di luar Master Data jadi bisa dilaporkan sebelum datanya lengkap, dan paket susulan yang hilang tidak menahan barang utamanya. Status barangnya diturunkan di satu tempat (`packageCaseStatus` di `src/lib/investigation.ts`).
+  - **ADR:** penanggung jawab penerimaan QC adalah petugas yang menekan Selesai Terima, bukan yang men-scan. Berlaku juga untuk tolakan Packer. Manifest lama tanpa catatan penutup tetap memakai petugas yang men-scan.
+  - RMA menjadi `SETTLED` setelah BAC dicatat bila tidak ada barang lain yang diproses, termasuk dari `UNDER_INSPECTION` bila semua barangnya hilang (`RmaStateMachine.canSettle`). RMA lama yang BAC-nya sudah tercatat tidak ikut diubah.
+  - **Belum:** barang yang hilang setelah dinilai QC di jalur Stock Control (tertahan di Discrepancy), dan barang yang ketemu setelah BAC.

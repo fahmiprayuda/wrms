@@ -3,6 +3,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { koliLabel } from '@/constants/koli';
 import { rmasOfAwb } from '@/lib/shared-awb';
+import { isArrivalInspected, matchMissingScan, missingReportBlock, type MissingPackage } from '@/lib/investigation';
+import { ReportMissingButton } from '@/components/inspection/report-missing-button';
 import Link from 'next/link';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import { useRouter } from 'next/navigation';
@@ -35,6 +37,8 @@ interface InspectionClientViewProps {
   initialOrders: QueueOrder[];
   initialManifests?: IncomingQcManifest[];
   currentUser: { id: string; role: string | null };
+  /** Paket yang dilaporkan tidak ditemukan dan masih dicari. */
+  missingPackages: MissingPackage[];
 }
 
 interface QueueEntry {
@@ -44,10 +48,14 @@ interface QueueEntry {
   item: ReturnItemWithInspection | undefined;
 }
 
+const reportManifest = ({ qcHandoverManifest: m }: ShipmentWithInspection) =>
+  m ? { manifestNumber: m.manifestNumber, completedAt: m.completedAt ?? null } : null;
+
 export function InspectionClientView({
   initialOrders,
   initialManifests = [],
   currentUser,
+  missingPackages,
 }: InspectionClientViewProps) {
   const router = useRouter();
   const orders = initialOrders;
@@ -64,6 +72,7 @@ export function InspectionClientView({
 
   const [scannedRma, setScannedRma] = useState('');
   const [notFoundCode, setNotFoundCode] = useState('');
+  const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const scannerInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -102,11 +111,54 @@ export function InspectionClientView({
     router.push(shipmentId ? `${base}?shipmentId=${encodeURIComponent(shipmentId)}` : base);
   };
 
-  const handleScanSubmit = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  /** Scan paket yang sedang dicari menutup kasusnya. `true` bila kodenya milik paket seperti itu. */
+  const handleMissingScan = async (code: string): Promise<boolean> => {
+    setNotice(null);
+    const inQc = [
+      ...queueEntries.map((e) => ({
+        rmaNumber: e.order.rmaNumber,
+        trackingNumber: e.shipment?.trackingNumber || e.order.trackingNumber,
+      })),
+      ...manifests.flatMap((m) =>
+        m.returnShipments
+          .filter((s) => !s.qcReceivedAt)
+          .map((s) => ({ rmaNumber: s.returnOrder.rmaNumber, trackingNumber: s.trackingNumber }))
+      ),
+    ];
+    const match = matchMissingScan(missingPackages, inQc, code);
+    if (!match) return false;
+    if ('problem' in match) {
+      setNotice({ ok: false, message: match.problem });
+      return true;
+    }
+    try {
+      const res = await fetch('/api/investigations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ investigationId: match.found.investigationId, action: 'FOUND_AT_QC', scannedCode: code }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal menutup investigasi.');
+      setNotice({ ok: true, message: `${match.found.rmaNumber}: ${json.message}` });
+      setActiveTab('PENDING');
+      router.refresh();
+    } catch (err) {
+      setNotice({ ok: false, message: (err as Error).message });
+    }
+    return true;
+  };
+
+  const handleScanSubmit = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       const code = scannedRma.trim().toUpperCase();
       if (!code) return;
+
+      if (await handleMissingScan(code)) {
+        setNotFoundCode('');
+        setScannedRma('');
+        return;
+      }
 
       // AWB berisi beberapa RMA: tampilkan semuanya supaya petugas memilih.
       const packages = queueEntries.map((entry) => ({
@@ -233,11 +285,24 @@ export function InspectionClientView({
         </button>
       </div>
 
+      {notice && (
+        <p
+          role="status"
+          className={clsx(
+            'p-3 rounded-md border text-xs',
+            notice.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
+          )}
+        >
+          {notice.message}
+        </p>
+      )}
+
       {activeTab === 'MANIFEST' ? (
         <QcManifestReceiptPanel
           manifests={manifests}
           currentUser={currentUser}
           onValidated={() => router.refresh()}
+          onMissingScan={handleMissingScan}
         />
       ) : (
         <>
@@ -375,6 +440,11 @@ export function InspectionClientView({
                         ? `/inspection/${encodeURIComponent(order.rmaNumber)}?shipmentId=${encodeURIComponent(shipment.id)}`
                         : `/inspection/${encodeURIComponent(order.rmaNumber)}`;
 
+                      const inspected = isArrivalInspected(
+                        order.returnItems.flatMap((it) => it.inspectionRecords ?? []),
+                        shipment
+                      );
+
                       return (
                         <tr key={entry.entryKey} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 px-4 whitespace-nowrap">
@@ -434,13 +504,33 @@ export function InspectionClientView({
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <Link
-                              href={targetHref}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
-                            >
-                              <span>{item ? 'Inspect QC' : 'Lengkapi Data'}</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </Link>
+                            <div className="flex items-center justify-end gap-2">
+                              {!inspected && (
+                                <ReportMissingButton
+                                  returnOrderId={order.id}
+                                  shipmentId={shipment?.id ?? null}
+                                  rmaNumber={order.rmaNumber}
+                                  trackingNumber={shipment?.trackingNumber || order.trackingNumber}
+                                  blockedReason={missingReportBlock({
+                                    rmaNumber: order.rmaNumber,
+                                    qcReceivedAt: shipment?.qcReceivedAt ?? order.qcReceivedAt,
+                                    manifest: shipment ? reportManifest(shipment) : null,
+                                    inspected,
+                                  })}
+                                  onReported={(message) => {
+                                    setNotice({ ok: true, message });
+                                    router.refresh();
+                                  }}
+                                />
+                              )}
+                              <Link
+                                href={targetHref}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
+                              >
+                                <span>{item ? 'Inspect QC' : 'Lengkapi Data'}</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </Link>
+                            </div>
                           </td>
                         </tr>
                       );
