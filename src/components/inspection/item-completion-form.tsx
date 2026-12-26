@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Info, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
@@ -89,7 +90,7 @@ export function ItemCompletionForm({ order, prefill, blockedReason, report, retu
         </div>
         {report && (
           <div className="ml-auto">
-            <ReportMissingButton {...report} onReported={() => router.push('/inspection')} />
+            <ReportMissingButton {...report} onReported={() => router.push(PENDING_QC_HREF)} />
           </div>
         )}
       </div>

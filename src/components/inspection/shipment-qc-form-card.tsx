@@ -81,7 +81,6 @@ export interface ShipmentWithInspection {
   qcHandoverManifest?: {
     completedAt?: string | Date | null;
     manifestNumber: string;
-    handedOverBy?: { name: string } | null;
   } | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedBy?: {
@@ -117,14 +116,12 @@ export interface ReturnOrderWithItems {
   } | null;
   qcHandoverManifest?: {
     manifestNumber: string;
-    handedOverBy?: { name: string } | null;
   } | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedBy?: {
     name: string;
     email?: string;
   } | null;
-  receivedBy?: { name: string } | null;
 }
 
 export function getRecordForShipment(

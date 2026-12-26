@@ -289,3 +289,8 @@
   - **ADR:** penanggung jawab penerimaan QC adalah petugas yang menekan Selesai Terima, bukan yang men-scan. Berlaku juga untuk tolakan Packer. Manifest lama tanpa catatan penutup tetap memakai petugas yang men-scan.
   - RMA menjadi `SETTLED` setelah BAC dicatat bila tidak ada barang lain yang diproses, termasuk dari `UNDER_INSPECTION` bila semua barangnya hilang (`RmaStateMachine.canSettle`). RMA lama yang BAC-nya sudah tercatat tidak ikut diubah.
   - **Belum:** barang yang hilang setelah dinilai QC di jalur Stock Control (tertahan di Discrepancy), dan barang yang ketemu setelah BAC.
+
+- **[2026-12-26] Milestone: Antrean QC Ringkas & Tab di URL (Issue #87)**:
+  - Pending QC Queue memakai satu tombol Action per baris. Kolom Handed Over By dan Quick Pick dihapus.
+  - **ADR:** tab halaman disimpan di URL lewat `useUrlTab` (`src/lib/use-url-tab.ts`), jadi back, reload, dan link langsung membuka tab yang sama. Pencarian dan dropdown filter tidak ikut.
+  - **ADR:** hook menulis URL dengan meneruskan `window.history.state`, bukan `null` seperti contoh di dokumentasi Next.js. Dengan `null`, router membatalkan `router.refresh()` yang sedang berjalan, sehingga pindah tab tepat setelah menyimpan menampilkan data lama.

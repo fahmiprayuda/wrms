@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Download } from 'lucide-react';
@@ -86,7 +87,7 @@ function ItemTable({
 
 export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }: Props) {
   const router = useRouter();
-  const [tab, setTab] = useState<'waiting' | 'create' | 'tickets'>('waiting');
+  const [tab, setTab] = useUrlTab('tab', canManage ? ['waiting', 'create', 'tickets'] : ['waiting', 'tickets'], 'waiting');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<InstructionItemRow[] | null>(null);
   const [selected, setSelected] = useState(new Map<string, InstructionItemRow>());

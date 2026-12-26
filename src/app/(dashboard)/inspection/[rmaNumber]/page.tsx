@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
+import { PENDING_QC_HREF } from '@/constants/inspection';
 import { prisma } from '@/lib/prisma';
 import { InspectionService } from '@/services/inspection-service';
 import { getQcEditLock } from '@/services/qc-result-service';
@@ -44,7 +45,7 @@ export default async function InspectionRmaPage({
           </p>
         </div>
         <Link
-          href="/inspection"
+          href={PENDING_QC_HREF}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0A66C2] text-white text-xs font-semibold hover:bg-[#084e96] transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -54,7 +55,7 @@ export default async function InspectionRmaPage({
     );
   }
 
-  const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : '/inspection';
+  const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : PENDING_QC_HREF;
 
   const records = order.returnItems.flatMap((i) => i.inspectionRecords);
   /** Paket yang belum dinilai bisa dilaporkan tidak ditemukan; yang sudah punya kasus menampilkan alasannya di form. */

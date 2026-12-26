@@ -2,6 +2,7 @@
 
 import type { PutawayItem } from '@/types/views';
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { ArrowRight, PackageCheck, Search } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -54,7 +55,7 @@ export function DispositionClientView({
 }: DispositionClientViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [tradeTypeFilter, setTradeTypeFilter] = useState<'ALL' | TradeType>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'SETTLED'>('PENDING');
+  const [statusFilter, setStatusFilter] = useUrlTab('status', ['PENDING', 'SETTLED', 'ALL'], 'PENDING');
 
   const settledOrders = orders.filter((o) => o.status === RmaStatus.SETTLED);
 
@@ -122,7 +123,7 @@ export function DispositionClientView({
             </span>
           </div>
           <Link
-            href="/qc-handover"
+            href="/qc-handover?lane=SC&sc=VALIDATE"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#0A66C2] text-white font-semibold hover:bg-[#084e96] transition-colors"
           >
             Buka Checklist SC

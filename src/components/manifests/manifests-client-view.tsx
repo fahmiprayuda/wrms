@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { clsx } from 'clsx';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import type { SuratJalanType } from '@/lib/surat-jalan';
@@ -19,7 +20,7 @@ const TABS: { type: SuratJalanType; label: string }[] = [
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 
 export function ManifestsClientView({ entries }: { entries: ManifestEntry[] }) {
-  const [tab, setTab] = useState<SuratJalanType>('kurir-inbound');
+  const [tab, setTab] = useUrlTab('tab', TABS.map((t) => t.type), 'kurir-inbound');
   const [search, setSearch] = useState('');
 
   const q = search.trim().toLowerCase();

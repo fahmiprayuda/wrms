@@ -3,6 +3,7 @@
 import type { RmaStatus } from '@/types/domain';
 import type { InboundManifestResult, LookupFeedback, QcRejectionCase } from '@/types/views';
 import React, { useState, useRef, useEffect } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -81,7 +82,7 @@ export function InboundClientView({
   canResolveRejections,
 }: InboundClientViewProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'handover' | 'received_packages' | 'qc_rejections'>('handover');
+  const [activeTab, setActiveTab] = useUrlTab('tab', ['handover', 'received_packages', 'qc_rejections'], 'handover');
   const [receivedOrders, setReceivedOrders] = useState<ReceivedOrderRecord[]>(initialReceivedOrders);
   // Setelah router.refresh(), data server menggantikan perubahan sementara di layar.
   const [syncedOrders, setSyncedOrders] = useState(initialReceivedOrders);

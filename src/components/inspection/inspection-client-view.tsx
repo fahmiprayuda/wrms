@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { koliLabel } from '@/constants/koli';
 import { rmasOfAwb } from '@/lib/shared-awb';
 import { isArrivalInspected, matchMissingScan, missingReportBlock, type MissingPackage } from '@/lib/investigation';
-import { ReportMissingButton } from '@/components/inspection/report-missing-button';
+import { QueueActionMenu } from '@/components/inspection/queue-action-menu';
 import Link from 'next/link';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import { useRouter } from 'next/navigation';
@@ -12,8 +13,6 @@ import {
   ScanBarcode,
   Search,
   AlertTriangle,
-  ArrowRight,
-  UserCheck,
   ClipboardCheck,
   PackageCheck,
 } from 'lucide-react';
@@ -67,7 +66,7 @@ export function InspectionClientView({
     return acc + shPending + ordPending;
   }, 0);
 
-  const [activeTab, setActiveTab] = useState<'MANIFEST' | 'PENDING'>('MANIFEST');
+  const [activeTab, setActiveTab] = useUrlTab('tab', ['MANIFEST', 'PENDING'], 'MANIFEST');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [scannedRma, setScannedRma] = useState('');
@@ -309,28 +308,11 @@ export function InspectionClientView({
 
           {/* FAST SCANNER BARCODE CELL UNTUK QC */}
           <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Quick Barcode Scan at QC Station
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
-                <span>Quick Pick:</span>
-                {queueEntries.slice(0, 3).map((entry) => (
-                  <button
-                    key={entry.entryKey}
-                    onClick={() => handleOpenQcForm(entry.order.rmaNumber, entry.shipment?.id)}
-                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#0A66C2] border border-blue-200 transition-colors"
-                  >
-                    {entry.order.rmaNumber}
-                    {entry.shipment && entry.shipment.shipmentSeq > 1
-                      ? ` (#${entry.shipment.shipmentSeq})`
-                      : ''}
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center gap-2">
+              <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
+              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Quick Barcode Scan at QC Station
+              </span>
             </div>
 
             <div className="relative">
@@ -340,7 +322,7 @@ export function InspectionClientView({
                 value={scannedRma}
                 onChange={(e) => setScannedRma(e.target.value)}
                 onKeyDown={handleScanSubmit}
-                placeholder="Scan RMA Code (e.g., RMA100101) or AWB Number and press Enter..."
+                placeholder="Scan RMA"
                 className="w-full px-3.5 py-2.5 rounded-md border border-slate-300 font-mono text-sm bg-slate-50/50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2] focus:border-transparent transition-all placeholder:text-slate-400"
               />
               <div className="absolute right-3 top-2.5 pointer-events-none text-slate-400 text-xs flex items-center gap-1">
@@ -401,7 +383,6 @@ export function InspectionClientView({
                     <th className="py-3 px-4">Product Name</th>
                     <th className="py-3 px-4 text-center">Quantity</th>
                     <th className="py-3 px-4 text-center">Colli</th>
-                    <th className="py-3 px-4">Handed Over By</th>
                     <th className="py-3 px-4">QC Validator</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
@@ -410,7 +391,7 @@ export function InspectionClientView({
                   {filteredEntries.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={7}
+                        colSpan={6}
                         className="py-8 text-center text-slate-400"
                       >
                         No return packages match the current filter.
@@ -419,11 +400,6 @@ export function InspectionClientView({
                   ) : (
                     filteredEntries.map((entry) => {
                       const { order, shipment, item } = entry;
-                      const handoverAdminName =
-                        shipment?.qcHandoverManifest?.handedOverBy?.name ||
-                        order.qcHandoverManifest?.handedOverBy?.name ||
-                        order.receivedBy?.name ||
-                        '—';
                       const qcValidatorName =
                         shipment?.qcReceivedBy?.name ||
                         order.qcReceivedBy?.name ||
@@ -493,44 +469,35 @@ export function InspectionClientView({
                           </td>
                           <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">
-                              <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-                              {handoverAdminName}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5">
                               <PackageCheck className="w-3.5 h-3.5 text-[#0A66C2]" />
                               {qcValidatorName}
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {!inspected && (
-                                <ReportMissingButton
-                                  returnOrderId={order.id}
-                                  shipmentId={shipment?.id ?? null}
-                                  rmaNumber={order.rmaNumber}
-                                  trackingNumber={shipment?.trackingNumber || order.trackingNumber}
-                                  blockedReason={missingReportBlock({
-                                    rmaNumber: order.rmaNumber,
-                                    qcReceivedAt: shipment?.qcReceivedAt ?? order.qcReceivedAt,
-                                    manifest: shipment ? reportManifest(shipment) : null,
-                                    inspected,
-                                  })}
-                                  onReported={(message) => {
-                                    setNotice({ ok: true, message });
-                                    router.refresh();
-                                  }}
-                                />
-                              )}
-                              <Link
-                                href={targetHref}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
-                              >
-                                <span>{item ? 'Inspect QC' : 'Lengkapi Data'}</span>
-                                <ArrowRight className="w-3 h-3" />
-                              </Link>
-                            </div>
+                            <QueueActionMenu
+                              inspectHref={targetHref}
+                              inspectLabel={item ? 'Inspect QC' : 'Lengkapi Data'}
+                              report={
+                                inspected
+                                  ? null
+                                  : {
+                                      returnOrderId: order.id,
+                                      shipmentId: shipment?.id ?? null,
+                                      rmaNumber: order.rmaNumber,
+                                      trackingNumber: shipment?.trackingNumber || order.trackingNumber,
+                                      blockedReason: missingReportBlock({
+                                        rmaNumber: order.rmaNumber,
+                                        qcReceivedAt: shipment?.qcReceivedAt ?? order.qcReceivedAt,
+                                        manifest: shipment ? reportManifest(shipment) : null,
+                                        inspected,
+                                      }),
+                                    }
+                              }
+                              onReported={(message) => {
+                                setNotice({ ok: true, message });
+                                router.refresh();
+                              }}
+                            />
                           </td>
                         </tr>
                       );

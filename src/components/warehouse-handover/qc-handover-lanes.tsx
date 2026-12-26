@@ -2,7 +2,8 @@
 
 import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { canReturnFromQc } from '@/lib/rl-instruction';
-import React, { useState } from 'react';
+import React from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { clsx } from 'clsx';
 import { Scale, PackageCheck, RotateCcw, SearchX } from 'lucide-react';
 import { ReQcReturnView, type ReQcReturnTicket } from '@/components/warehouse-handover/re-qc-return-view';
@@ -61,7 +62,7 @@ export function QcHandoverLanes({
     currentRole,
     reQcTickets,
 }: QcHandoverLanesProps) {
-    const [lane, setLane] = useState<Lane>('SC');
+    const [lane, setLane] = useUrlTab<Lane>('lane', ['SC', 'PACKER', 'REQC', 'INVESTIGATION'], 'SC');
 
     const lanes: Array<{ key: Lane; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'SC', label: 'QC → Stock Control', hint: 'Non-ship-out', icon: Scale },
