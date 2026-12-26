@@ -3,13 +3,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode } from 'lucide-react';
-import { rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
+import { matchScan } from '@/lib/sc-handover';
+import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { formatKg } from '@/lib/surat-jalan';
 import {
     MISMATCH_REASON_LABELS,
     MISMATCH_REASONS,
+    OWN_MANIFEST_MESSAGE,
     type ChecklistEntry,
     type MismatchReason,
 } from '@/lib/sc-checklist';
@@ -39,7 +41,7 @@ function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: str
     }
 }
 
-function MessageBox({ message }: { message: Message }) {
+function MessageBox({ message, children }: { message: Message; children?: React.ReactNode }) {
     const ok = message.type === 'success';
     const Icon = ok ? CheckCircle2 : AlertTriangle;
     return (
@@ -52,6 +54,7 @@ function MessageBox({ message }: { message: Message }) {
         >
             <Icon className="w-4 h-4 shrink-0" />
             <span>{message.text}</span>
+            {children}
         </div>
     );
 }
@@ -121,7 +124,7 @@ function MismatchForm({
         >
             <fieldset className="flex flex-wrap items-center gap-4">
                 <legend className="sr-only">Jenis selisih {entry.rmaNumber}</legend>
-                {MISMATCH_REASONS.map((reason) => (
+                {MISMATCH_REASONS.filter((reason) => reason !== 'WEIGHT' || entry.weightKg !== null).map((reason) => (
                     <label key={reason} className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                         <input type="checkbox" checked={reasons.includes(reason)} onChange={() => toggle(reason)} />
                         {MISMATCH_REASON_LABELS[reason]}
@@ -147,6 +150,7 @@ function MismatchForm({
                         required
                         type="number"
                         min={0.001}
+                        max={MAX_WEIGHT_KG}
                         step={0.001}
                         aria-label="Timbang ulang (kg)"
                         placeholder="Timbang ulang (kg)"
@@ -175,9 +179,12 @@ function MismatchForm({
 
 function Checklist({
     manifest,
+    readOnly,
     onFinished,
 }: {
     manifest: ScChecklistManifest;
+    /** Yang menyerahkan hanya boleh melihat. */
+    readOnly: boolean;
     onFinished: (message: string) => void;
 }) {
     // Tab ini baru dirender setelah diklik, jadi localStorage aman dibaca saat inisialisasi.
@@ -227,23 +234,19 @@ function Checklist({
         if (!code) return;
         setScan('');
         setConfirming(false);
-        const awbRmas = rmasOfAwb(
-            manifest.entries.flatMap((x) => x.awbs.map((awb) => ({ rmaNumber: x.rmaNumber, trackingNumber: awb }))),
-            code
-        );
-        if (awbRmas.length > 1) {
-            setMessage({ type: 'error', text: sharedAwbMessage(code, awbRmas) });
-            return;
-        }
-        const entry = manifest.entries.find((x) => [x.rmaNumber, ...x.awbs].some((c) => c.toUpperCase() === code));
-        if (!entry) {
+        const result = matchScan(manifest.entries, code);
+        if ('problem' in result) {
+            if (result.problem === 'SHARED_AWB') {
+                setMessage({ type: 'error', text: result.message });
+                return;
+            }
             setUnlisted((prev) => (prev.includes(code) ? prev : [...prev, code]));
             setMessage({ type: 'error', text: `${code} tidak ada di manifest ini. Kembalikan ke QC untuk manifest baru.` });
-        } else if (marks[entry.orderId]) {
-            setMessage({ type: 'error', text: `${entry.rmaNumber} sudah dicek.` });
+        } else if (marks[result.entry.orderId]) {
+            setMessage({ type: 'error', text: `${result.entry.rmaNumber} sudah dicek.` });
         } else {
             setMessage(null);
-            check(entry);
+            check(result.entry);
         }
     };
 
@@ -273,23 +276,29 @@ function Checklist({
 
     return (
         <div className="space-y-4">
-            <form onSubmit={handleScan} className="bg-white rounded-lg border border-slate-200 p-4 space-y-2">
-                <label htmlFor="sc-scan" className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                    <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
-                    Scan No RMA / AWB di barang
-                </label>
-                <input
-                    id="sc-scan"
-                    ref={scanRef}
-                    autoFocus
-                    autoComplete="off"
-                    value={scan}
-                    onChange={(e) => setScan(e.target.value)}
-                    placeholder="Scan lalu Enter"
-                    className={clsx(inputClass, 'w-full h-10 font-mono text-sm')}
-                />
-                {message && <MessageBox message={message} />}
-            </form>
+            {readOnly ? (
+                <p role="note" className="px-3 py-2 rounded-md text-xs border bg-amber-50 border-amber-200 text-amber-900">
+                    {OWN_MANIFEST_MESSAGE}
+                </p>
+            ) : (
+                <form onSubmit={handleScan} className="bg-white rounded-lg border border-slate-200 p-4 space-y-2">
+                    <label htmlFor="sc-scan" className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                        <ScanBarcode className="w-4 h-4 text-[#0A66C2]" />
+                        Scan No RMA / AWB di barang
+                    </label>
+                    <input
+                        id="sc-scan"
+                        ref={scanRef}
+                        autoFocus
+                        autoComplete="off"
+                        value={scan}
+                        onChange={(e) => setScan(e.target.value)}
+                        placeholder="Scan lalu Enter"
+                        className={clsx(inputClass, 'w-full h-10 font-mono text-sm')}
+                    />
+                    {message && <MessageBox message={message} />}
+                </form>
+            )}
 
             <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -297,12 +306,11 @@ function Checklist({
                         <strong className="font-mono text-[#0A66C2]">{manifest.manifestNumber}</strong> · QC:{' '}
                         {manifest.handedOverBy.name} → SC: {manifest.receivedByScName}
                     </span>
-                    <span className="flex items-center gap-3">
-                        <strong className="text-slate-900">
-                            {matched + mismatched}/{manifest.entries.length} RMA dicek
-                        </strong>
-                        <PrintLink type="qc-sc" id={manifest.id} />
-                    </span>
+                    <strong className="text-slate-900">
+                        {readOnly
+                            ? `${manifest.entries.length} RMA menunggu dicek`
+                            : `${matched + mismatched}/${manifest.entries.length} RMA dicek`}
+                    </strong>
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -335,6 +343,7 @@ function Checklist({
                                                             className="w-4 h-4"
                                                             aria-label={`${entry.rmaNumber} cocok`}
                                                             checked={value?.result === 'MATCH'}
+                                                            disabled={readOnly}
                                                             onChange={() =>
                                                                 value?.result === 'MATCH' ? unmark(entry.orderId) : check(entry)
                                                             }
@@ -359,7 +368,7 @@ function Checklist({
                                             <td className="py-2.5 px-3 max-w-56 break-words">{item.notes || '-'}</td>
                                             {index === 0 && (
                                                 <td rowSpan={entry.items.length} className="py-2.5 px-3 text-right whitespace-nowrap">
-                                                    {value?.result === 'MISMATCH' ? (
+                                                    {readOnly ? null : value?.result === 'MISMATCH' ? (
                                                         <Button size="sm" variant="ghost" onClick={() => unmark(entry.orderId)}>
                                                             Batalkan selisih
                                                         </Button>
@@ -435,11 +444,11 @@ function Checklist({
                 </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
+            <div className={clsx('flex flex-wrap items-center justify-end gap-3 text-xs', readOnly && 'hidden')}>
                 {confirming ? (
                     <>
                         <span className="text-slate-700">
-                            <strong>{matched}</strong> diterima, <strong>{mismatched + unchecked}</strong> masuk Discrepancy
+                            <strong>{matched}</strong> diterima, <strong>{mismatched + unchecked}</strong> masuk Selisih
                             {unchecked > 0 && ` (${unchecked} belum dicentang)`}. Lanjut?
                         </span>
                         <Button size="md" variant="ghost" onClick={() => setConfirming(false)} disabled={submitting}>
@@ -457,20 +466,34 @@ function Checklist({
     );
 }
 
-export function ScChecklistTab({ manifests, onDone }: { manifests: ScChecklistManifest[]; onDone: () => void }) {
+export function ScChecklistTab({
+    manifests,
+    currentUserId,
+    onDone,
+}: {
+    manifests: ScChecklistManifest[];
+    currentUserId: string | null;
+    onDone: () => void;
+}) {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [finished, setFinished] = useState<{ id: string; text: string } | null>(null);
     // Manifest yang baru selesai disembunyikan sambil menunggu data server diperbarui.
     const pending = manifests.filter((m) => m.id !== finished?.id);
-    const selected = pending.find((m) => m.id === selectedId) ?? pending[0];
+    const isOwn = (m: ScChecklistManifest) => m.handedOverBy.id === currentUserId;
+    // Yang dibuka lebih dulu adalah manifest yang bisa dikerjakan user ini.
+    const selected = pending.find((m) => m.id === selectedId) ?? pending.find((m) => !isOwn(m)) ?? pending[0];
 
     return (
         <div className="space-y-4">
             <p className="text-xs text-slate-600">
                 Cocokkan fisik dengan daftar QC di area QC, sebelum barang dibawa ke gudang. RMA yang tidak dicentang masuk
-                Discrepancy.
+                Selisih.
             </p>
-            {finished && <MessageBox message={{ type: 'success', text: finished.text }} />}
+            {finished && (
+                <MessageBox message={{ type: 'success', text: finished.text }}>
+                    <PrintLink type="qc-sc" id={finished.id} />
+                </MessageBox>
+            )}
             {pending.length > 1 && (
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
                     Manifest
@@ -487,6 +510,7 @@ export function ScChecklistTab({ manifests, onDone }: { manifests: ScChecklistMa
                 <Checklist
                     key={selected.id}
                     manifest={selected}
+                    readOnly={isOwn(selected)}
                     onFinished={(text) => {
                         setFinished({ id: selected.id, text });
                         onDone();

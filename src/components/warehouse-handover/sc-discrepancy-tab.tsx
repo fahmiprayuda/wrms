@@ -4,12 +4,23 @@ import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
 import { formatKg } from '@/lib/surat-jalan';
+import { MAX_WEIGHT_KG } from '@/constants/koli';
+import { OWN_MANIFEST_MESSAGE } from '@/lib/sc-checklist';
 import type { ScDiscrepancyOrder } from '@/types/views';
 
 const inputClass =
     'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
 
-function DiscrepancyCard({ order, onResolved }: { order: ScDiscrepancyOrder; onResolved: (message: string) => void }) {
+function DiscrepancyCard({
+    order,
+    isOwn,
+    onResolved,
+}: {
+    order: ScDiscrepancyOrder;
+    /** User ini yang menyerahkan barangnya. */
+    isOwn: boolean;
+    onResolved: (message: string) => void;
+}) {
     const [qty, setQty] = useState('');
     const [weight, setWeight] = useState('');
     const [note, setNote] = useState('');
@@ -58,45 +69,58 @@ function DiscrepancyCard({ order, onResolved }: { order: ScDiscrepancyOrder; onR
                     {order.reweighedKg != null && ` · timbang ulang ${formatKg(order.reweighedKg)} (dipakai)`}
                 </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-                <input
-                    required
-                    type="number"
-                    min={0}
-                    step={1}
-                    aria-label="Qty fisik"
-                    placeholder={`Qty fisik (data ${order.quantity})`}
-                    value={qty}
-                    onChange={(e) => setQty(e.target.value)}
-                    className={clsx(inputClass, 'w-40')}
-                />
-                <input
-                    type="number"
-                    min={0.001}
-                    step={0.001}
-                    aria-label="Koreksi berat (kg), opsional"
-                    placeholder="Koreksi berat kg (opsional)"
-                    value={weight}
-                    onChange={(e) => setWeight(e.target.value)}
-                    className={clsx(inputClass, 'w-48')}
-                />
-                <input
-                    required
-                    maxLength={500}
-                    aria-label="Catatan penyelesaian"
-                    placeholder="Catatan penyelesaian"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    className={clsx(inputClass, 'flex-1 min-w-48')}
-                />
-                <Button type="submit" isLoading={submitting} disabled={!note.trim()}>Selesaikan</Button>
-            </div>
+            {isOwn ? (
+                <p role="note" className="px-3 py-2 rounded-md border bg-amber-50 border-amber-200 text-amber-900">{OWN_MANIFEST_MESSAGE}</p>
+            ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                    <input
+                        required
+                        type="number"
+                        min={0}
+                        step={1}
+                        aria-label="Qty fisik"
+                        placeholder={`Qty fisik (data ${order.quantity})`}
+                        value={qty}
+                        onChange={(e) => setQty(e.target.value)}
+                        className={clsx(inputClass, 'w-40')}
+                    />
+                    <input
+                        type="number"
+                        min={0.001}
+                        max={MAX_WEIGHT_KG}
+                        step={0.001}
+                        aria-label="Koreksi berat (kg), opsional"
+                        placeholder="Koreksi berat kg (opsional)"
+                        value={weight}
+                        onChange={(e) => setWeight(e.target.value)}
+                        className={clsx(inputClass, 'w-48')}
+                    />
+                    <input
+                        required
+                        maxLength={500}
+                        aria-label="Catatan penyelesaian"
+                        placeholder="Catatan penyelesaian"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        className={clsx(inputClass, 'flex-1 min-w-48')}
+                    />
+                    <Button type="submit" isLoading={submitting} disabled={!note.trim()}>Selesaikan</Button>
+                </div>
+            )}
             {error && <p role="alert" className="font-medium text-rose-700">{error}</p>}
         </form>
     );
 }
 
-export function ScDiscrepancyTab({ discrepancies, onDone }: { discrepancies: ScDiscrepancyOrder[]; onDone: () => void }) {
+export function ScDiscrepancyTab({
+    discrepancies,
+    currentUserId,
+    onDone,
+}: {
+    discrepancies: ScDiscrepancyOrder[];
+    currentUserId: string | null;
+    onDone: () => void;
+}) {
     const [message, setMessage] = useState('');
     return (
         <div className="space-y-4">
@@ -114,6 +138,7 @@ export function ScDiscrepancyTab({ discrepancies, onDone }: { discrepancies: ScD
                 <DiscrepancyCard
                     key={order.orderId}
                     order={order}
+                    isOwn={currentUserId !== null && order.handedOverByIds.includes(currentUserId)}
                     onResolved={(text) => {
                         setMessage(text);
                         onDone();

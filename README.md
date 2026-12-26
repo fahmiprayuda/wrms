@@ -25,9 +25,9 @@ flowchart TD
     A[Kurir datang] --> B[Inbound: scan AWB dan RMA]
     B --> C[QC: hasil cek, grade, tujuan]
     C -->|ship-out| D[Packer]
-    C -->|disimpan| E[Stock Control: validasi qty dan berat]
+    C -->|disimpan| E[Stock Control: checklist fisik]
     E -->|cocok| F[Storage bin]
-    E -->|selisih| G[Discrepancy]
+    E -->|selisih| G[Selisih]
     G --> E
     F -->|tiket Reverse Logistic| D
     D --> H[Outbound]

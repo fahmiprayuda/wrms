@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       {
-        message: `Manifest ${manifest?.manifestNumber} berhasil dibuat & diserahkan ke Stock Control.`,
+        message: `Manifest ${manifest.manifestNumber} dibuat, menunggu Checklist SC.`,
         data: manifest,
       },
       { status: 201 }

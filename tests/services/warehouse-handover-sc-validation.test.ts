@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
+    canReceiveForSc,
     completeChecklistSchema,
     effectiveWeightKg,
     isScPending,
     judgeChecklistEntry,
     resolveDiscrepancySchema,
 } from '@/lib/sc-checklist';
+import { createScHandoverSchema, scManifestRows } from '@/services/warehouse-handover-service';
 
 const match = { result: 'MATCH' as const, orderId: 'o1', countedQty: 2 };
 const mismatch = { result: 'MISMATCH' as const, orderId: 'o1', reasons: ['ITEM' as const], note: 'warna beda' };
@@ -24,6 +26,7 @@ describe('schema checklist SC (Issue #67)', () => {
         expect(parses({ ...mismatch, reasons: ['WEIGHT'] })).toBe(false);
         expect(parses({ ...mismatch, reasons: ['WEIGHT'], reweighedKg: 0 })).toBe(false);
         expect(parses({ ...mismatch, reasons: ['WEIGHT'], reweighedKg: 0.7 })).toBe(true);
+        expect(parses({ ...mismatch, reasons: ['WEIGHT'], reweighedKg: 1001 })).toBe(false);
     });
 
     it('menolak RMA ganda dan menerima checklist tanpa centang sama sekali', () => {
@@ -64,6 +67,73 @@ describe('judgeChecklistEntry', () => {
         expect(outcome.notes).toBe('Berat: data 7 kg, timbang ulang 0.7 kg. Catatan: typo');
         expect(effectiveWeightKg({ weightKg: 7, scActualWeightKg: outcome.actualWeightKg })).toBe(0.7);
         expect(effectiveWeightKg({ weightKg: 7, scActualWeightKg: null })).toBe(7);
+    });
+});
+
+describe('berat opsional (Issue #94)', () => {
+    it('RMA yang tidak ditimbang tidak bisa ditandai berat beda', () => {
+        const weight = { ...mismatch, reasons: ['WEIGHT' as const], reweighedKg: 1 };
+        expect(() => judgeChecklistEntry('RMA1', { quantity: 2, weightKg: null }, weight)).toThrow(/tidak ditimbang/);
+        expect(judgeChecklistEntry('RMA1', { quantity: 2, weightKg: null }, match).status).toBe('MATCHED');
+    });
+
+    it('serah terima menerima berat kosong dan menolak berat di luar batas', () => {
+        const parse = (weightKg?: unknown) =>
+            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: [{ orderId: 'o1', weightKg }] });
+        expect(parse().data?.items[0].weightKg).toBeNull();
+        expect(parse(null).data?.items[0].weightKg).toBeNull();
+        expect(parse(1000).success).toBe(true);
+        for (const kg of [0, -1, 1000.5, '1']) expect(parse(kg).success).toBe(false);
+    });
+});
+
+describe('canReceiveForSc', () => {
+    it('hanya Operator dan Warehouse Lead, selain yang menyerahkan', () => {
+        const can = (role: string, id = 'u1') => canReceiveForSc({ id, role }, 'giver');
+        expect(can('OPERATOR')).toBe(true);
+        expect(can('WAREHOUSE_LEAD')).toBe(true);
+        for (const role of ['QC_INSPECTOR', 'REVERSE_LOGISTIC', 'SUPER_ADMIN']) expect(can(role)).toBe(false);
+        expect(can('WAREHOUSE_LEAD', 'giver')).toBe(false);
+    });
+});
+
+describe('scManifestRows', () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
+    const record = (h: number, qcCategoryLabel: string) => ({
+        inspectedAt: at(h), qcCategoryLabel, notes: null, physicalCondition: 'ok', physicalQuantity: null,
+    });
+    const item = (createdAt: Date, over = {}) => ({
+        sku: 'S', productName: 'Kipas', quantity: 1, createdAt, outboundReleasedAt: null, packerHandoverAt: null,
+        dispositionActions: [], inspectionRecords: [], ...over,
+    });
+    const rows = (createdAt: Date, scValidationStatus: string, returnItems: unknown[]) =>
+        scManifestRows({
+            createdAt,
+            returnOrders: [],
+            returnShipments: [{ weightKg: null, scValidationStatus, scValidatedBy: null, returnOrder: { id: 'o1', rmaNumber: 'RMA1', returnItems } }],
+        } as unknown as Parameters<typeof scManifestRows>[0]);
+
+    it('memakai barang dan hasil QC pada saat diserahkan, walaupun barangnya balik lagi', () => {
+        const items = [
+            item(at(1), { outboundReleasedAt: at(5), inspectionRecords: [record(2, 'Keep WH')] }),
+            item(at(6), { inspectionRecords: [record(7, 'BKP')] }),
+        ];
+        expect(rows(at(3), 'MATCHED', items).map((r) => r.storage)).toEqual(['Keep WH']);
+        expect(rows(at(8), 'PENDING', items).map((r) => r.storage)).toEqual(['BKP']);
+    });
+
+    it('urutan baris mengikuti nomor RMA, bukan urutan dari database', () => {
+        const shipment = (rmaNumber: string) => ({
+            weightKg: null, scValidationStatus: 'MATCHED', scValidatedBy: null, returnOrder: { id: rmaNumber, rmaNumber, returnItems: [item(at(1))] },
+        });
+        const manifest = { createdAt: at(3), returnOrders: [], returnShipments: ['RMA10', 'RMA2', 'RMA1'].map(shipment) };
+        const result = scManifestRows(manifest as unknown as Parameters<typeof scManifestRows>[0]);
+        expect(result.map((r) => r.rmaNumber)).toEqual(['RMA1', 'RMA2', 'RMA10']);
+    });
+
+    it('tanda ditahan tetap ada setelah selisih selesai', () => {
+        const held = (status: string) => rows(at(3), status, [item(at(1))])[0].held;
+        expect([held('DISCREPANCY'), held('RESOLVED'), held('MATCHED'), held('PENDING')]).toEqual([true, true, false, false]);
     });
 });
 
