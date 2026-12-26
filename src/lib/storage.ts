@@ -12,6 +12,8 @@ export const BIN_TYPE_LABELS: Record<string, string> = {
     KEEP_LOG: 'Keep Log',
     KEEP_WH: 'Keep WH',
     KEEP_PO: 'Keep PO',
+    BKP: 'BKP',
+    MP_INTERNATIONAL: 'MP International',
 };
 
 export const NEARLY_FULL_PERCENT = 85;
@@ -50,7 +52,7 @@ export function summarizeByType(bins: BinOccupancy[]) {
 
 /** Area transit, bukan tempat menyimpan barang. */
 const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'];
-const QC_CATEGORY_BIN_TYPES = ['NOT_MATCH', 'KEEP_LOG', 'KEEP_WH', 'KEEP_PO'];
+const QC_CATEGORY_BIN_TYPES = ['NOT_MATCH', 'KEEP_LOG', 'KEEP_WH', 'KEEP_PO', 'BKP', 'MP_INTERNATIONAL'];
 
 /** Okupansi tempat penyimpanan saja, kategori hasil QC di urutan pertama. */
 export function summarizeStorage(bins: BinOccupancy[]) {

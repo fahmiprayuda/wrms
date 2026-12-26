@@ -76,6 +76,7 @@ export const DispositionType = {
   RETURN_TO_CUSTOMER: 'RETURN_TO_CUSTOMER',
   QUARANTINE: 'QUARANTINE',
   SCRAP: 'SCRAP',
+  STORED: 'STORED',
 } as const;
 export type DispositionType = (typeof DispositionType)[keyof typeof DispositionType];
 
@@ -92,6 +93,8 @@ export const BinType = {
   KEEP_LOG: 'KEEP_LOG',
   KEEP_WH: 'KEEP_WH',
   KEEP_PO: 'KEEP_PO',
+  BKP: 'BKP',
+  MP_INTERNATIONAL: 'MP_INTERNATIONAL',
 } as const;
 export type BinType = (typeof BinType)[keyof typeof BinType];
 

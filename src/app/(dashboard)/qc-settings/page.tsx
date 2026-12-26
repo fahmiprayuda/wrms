@@ -6,8 +6,8 @@ import { prisma } from '@/lib/prisma';
 import { QcSettingsClientView } from '@/components/qc-settings/qc-settings-client-view';
 
 export const metadata = {
-  title: 'Konfigurasi Kategori & Action QC — WRMS',
-  description: 'Pengaturan dinamis kategori hasil QC dan action tindak lanjut barang (Super Admin)',
+  title: 'Konfigurasi Storage QC — WRMS',
+  description: 'Pengaturan storage yang bisa dipilih QC (Super Admin)',
 };
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +24,7 @@ export default async function QcSettingsPage() {
         <div className="space-y-1">
           <h1 className="text-lg font-bold text-slate-900">Akses Terbatas (Super Admin Only)</h1>
           <p className="text-xs text-slate-500">
-            Halaman konfigurasi Kategori &amp; Action QC hanya dapat diakses oleh role{' '}
+            Halaman konfigurasi Storage QC hanya dapat diakses oleh role{' '}
             <span className="font-mono font-semibold text-slate-700">SUPER_ADMIN</span>.
           </p>
         </div>
@@ -40,7 +40,8 @@ export default async function QcSettingsPage() {
   }
 
   const options = await prisma.qcConfigOption.findMany({
-    orderBy: [{ optionType: 'asc' }, { sortOrder: 'asc' }, { label: 'asc' }],
+    where: { optionType: 'CATEGORY' },
+    orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
   });
 
   return <QcSettingsClientView initialOptions={options} />;

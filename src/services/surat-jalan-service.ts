@@ -144,7 +144,7 @@ const scItemInclude = {
             },
             inspectionRecords: {
                 orderBy: { inspectedAt: 'desc' as const },
-                select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true },
+                select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true, physicalQuantity: true },
             },
         },
     },
@@ -176,11 +176,13 @@ async function qcSc(id: string) {
                 wasOnScRoute({ ...i, shipOutDecidedAt: i.dispositionActions.map((a) => a.executedAt) }, m.createdAt)
             )
             .map((i, index) => {
-                items.push(i);
-                // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
                 const qc = i.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
+                // Qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
+                const item = { ...i, quantity: qc?.physicalQuantity ?? i.quantity };
+                items.push(item);
+                // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
                 return [
-                    ...itemCells(order.rmaNumber, i),
+                    ...itemCells(order.rmaNumber, item),
                     qc?.qcCategoryLabel ?? '-',
                     qc?.notes || qc?.physicalCondition || '-',
                     index === 0 ? formatKg(weightKg) : '',

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
+import { currentItemsFirst } from '@/lib/qc-result';
 import { prisma } from '@/lib/prisma';
 import { lockOrders } from '@/lib/row-lock';
 import { MasterDataService } from '@/services/master-data-service';
@@ -56,7 +57,9 @@ export type CreateHandoverInput = z.infer<typeof createHandoverSchema>;
 export function detectRepeatShipmentContext(order: {
   rmaNumber: string;
   returnItems?: Array<{
-    instructions?: Array<{ type: string }>;
+    id: string;
+    previousItemId: string | null;
+    instructions?: Array<{ type: string; closedAt?: Date | string | null }>;
     inspectionRecords?: Array<{
       qcActionCode?: string | null;
       qcActionLabel?: string | null;
@@ -68,7 +71,10 @@ export function detectRepeatShipmentContext(order: {
     }>;
   }>;
 }): SuggestedReturnContext {
-  const lastTicketType = order.returnItems?.flatMap((i) => i.instructions ?? []).at(-1)?.type;
+  // Barang yang sudah kembali punya baris baru, jadi tiket pada baris lamanya tidak dipakai lagi.
+  const [firstItem] = currentItemsFirst(order.returnItems ?? []);
+  const lastTicket = firstItem?.instructions?.at(-1);
+  const lastTicketType = lastTicket?.type;
   if (lastTicketType === 'EXCHANGE_SUPPLIER') {
     return {
       suggestedShipmentType: 'EXCHANGE_REPLACEMENT',
@@ -79,21 +85,22 @@ export function detectRepeatShipmentContext(order: {
     };
   }
 
-  const firstItem = order.returnItems?.[0];
   const lastInspection = firstItem?.inspectionRecords?.[0];
   const lastDisposition = firstItem?.dispositionActions?.[0];
 
   const actionText = `${lastInspection?.qcActionCode || ''} ${lastInspection?.qcActionLabel || ''}`.toUpperCase();
   const dispType = (lastDisposition?.actionType || '').toUpperCase();
 
+  // Hasil QC lama mencatat Service Center sebagai action; sekarang lewat tiket RL (Issue #89).
   const isFromSc =
+    lastTicketType === 'SEND_TO_SERVICE_CENTER' ||
     dispType === 'SEND_TO_SC' ||
     actionText.includes('SERVICE CENTER') ||
     actionText.includes('SERVICE_CENTER') ||
     /\bSC\b/.test(actionText);
 
   if (isFromSc) {
-    const rawAt = lastDisposition?.executedAt || lastInspection?.inspectedAt;
+    const rawAt = lastTicket?.closedAt || lastDisposition?.executedAt || lastInspection?.inspectedAt;
     return {
       suggestedShipmentType: 'RETURN_FROM_SC',
       alertTitle: 'Terdeteksi Balikan dari Service Center',
@@ -211,7 +218,7 @@ export class HandoverService {
               orderBy: { executedAt: 'desc' },
               take: 1,
             },
-            instructions: { where: { status: 'DONE' }, orderBy: { closedAt: 'asc' }, select: { type: true } },
+            instructions: { where: { status: 'DONE' }, orderBy: { closedAt: 'asc' }, select: { type: true, closedAt: true } },
           },
         },
         handoverManifest: true,

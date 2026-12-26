@@ -1,11 +1,13 @@
 import { errorMessage } from '@/lib/error-message';
+import { BinType } from '@/types/domain';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 
 const createOptionSchema = z.object({
-  optionType: z.enum(['CATEGORY', 'ACTION']),
+  /** Tujuan ke Packer tetap (Send MP / Send Cust), jadi hanya storage yang bisa ditambah. */
+  optionType: z.literal('CATEGORY', 'Hanya storage yang bisa ditambah.'),
   code: z
     .string()
     .trim()
@@ -14,23 +16,7 @@ const createOptionSchema = z.object({
     .transform((v) => v.toUpperCase().replace(/\s+/g, '_')),
   label: z.string().trim().min(2, 'Label minimal 2 karakter.').max(80),
   description: z.string().trim().max(240).optional().nullable(),
-  defaultBinType: z
-    .enum([
-      'INBOUND_STAGING',
-      'QC_AREA',
-      'RESTOCK',
-      'CLEARANCE',
-      'QUARANTINE',
-      'SCRAP',
-      'MERCHANT_RETURN',
-      'OUTBOUND_STAGING',
-      'NOT_MATCH',
-      'KEEP_LOG',
-      'KEEP_WH',
-      'KEEP_PO',
-    ])
-    .optional()
-    .nullable(),
+  defaultBinType: z.enum(BinType).optional().nullable(),
   sortOrder: z.number().int().min(0).optional().default(0),
 });
 
@@ -38,23 +24,7 @@ const updateOptionSchema = z.object({
   id: z.string().min(1),
   label: z.string().trim().min(2).max(80).optional(),
   description: z.string().trim().max(240).optional().nullable(),
-  defaultBinType: z
-    .enum([
-      'INBOUND_STAGING',
-      'QC_AREA',
-      'RESTOCK',
-      'CLEARANCE',
-      'QUARANTINE',
-      'SCRAP',
-      'MERCHANT_RETURN',
-      'OUTBOUND_STAGING',
-      'NOT_MATCH',
-      'KEEP_LOG',
-      'KEEP_WH',
-      'KEEP_PO',
-    ])
-    .optional()
-    .nullable(),
+  defaultBinType: z.enum(BinType).optional().nullable(),
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
@@ -152,7 +122,7 @@ export async function PATCH(req: NextRequest) {
     const parsed = updateOptionSchema.parse(body);
 
     const updated = await prisma.qcConfigOption.update({
-      where: { id: parsed.id },
+      where: { id: parsed.id, optionType: 'CATEGORY' },
       data: {
         ...(parsed.label !== undefined ? { label: parsed.label } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description } : {}),

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
+import { errorMessage } from '@/lib/error-message';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 
 /** Ambil user id dan role untuk route handler; `response` terisi bila sesi tidak valid. */
@@ -18,11 +19,5 @@ export async function requireUser() {
 }
 
 export function errorResponse(error: unknown, fallback: string) {
-  const message =
-    error && typeof error === 'object' && 'issues' in error
-      ? (error as { issues: { message: string }[] }).issues[0].message
-      : error instanceof Error
-        ? error.message
-        : fallback;
-  return NextResponse.json({ error: message }, { status: 400 });
+  return NextResponse.json({ error: errorMessage(error, fallback) }, { status: 400 });
 }

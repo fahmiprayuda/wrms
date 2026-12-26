@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
-import { isWaitingPutaway, putawaySchema, resolveStorageDisposition } from '@/lib/putaway';
+import { isWaitingPutaway, putawaySchema } from '@/lib/putaway';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
 
@@ -31,7 +31,7 @@ const isWaiting = (item: Prisma.ReturnItemGetPayload<{ include: typeof putawayIn
     });
 
 export class PutawayService {
-    /** Barang yang sudah diterima SC dan belum di rak, beserta storage dan disposisi dari QC. */
+    /** Barang yang sudah diterima SC dan belum di rak, beserta storage dari QC. */
     static async getQueue() {
         const [items, categories] = await Promise.all([
             prisma.returnItem.findMany({
@@ -71,8 +71,6 @@ export class PutawayService {
                 storageCode: qc?.qcCategoryCode ?? null,
                 storage: category?.label ?? qc?.qcCategoryLabel ?? null,
                 binType: category?.defaultBinType ?? null,
-                qcAction: qc?.qcActionLabel ?? null,
-                disposition: resolveStorageDisposition(qc?.qcActionCode),
                 notes: qc?.notes || qc?.physicalCondition || '',
             };
         });
@@ -93,19 +91,16 @@ export class PutawayService {
             // Bin diproses berurutan supaya dua transaksi tidak saling mengunci.
             const ordered = [...inputs].sort((a, b) => (a.destinationBinId < b.destinationBinId ? -1 : 1));
             const stored: { rmaNumber: string; binCode: string }[] = [];
-            for (const { returnItemId, destinationBinId, actionType } of ordered) {
+            for (const { returnItemId, destinationBinId } of ordered) {
                 const item = byId.get(returnItemId);
                 if (!item) throw new Error('Barang tidak ditemukan. Muat ulang halaman.');
-                const label = `${item.returnOrder.rmaNumber} (${item.sku})`;
                 if (!isWaiting(item)) {
-                    throw new Error(`${label} tidak sedang menunggu putaway. Muat ulang halaman.`);
+                    throw new Error(`${item.returnOrder.rmaNumber} (${item.sku}) tidak sedang menunggu putaway. Muat ulang halaman.`);
                 }
-                const disposition = resolveStorageDisposition(item.inspectionRecords[0]?.qcActionCode) ?? actionType;
-                if (!disposition) throw new Error(`${label}: pilih disposisi terlebih dahulu.`);
 
                 const result = await executeDispositionWithinTx(
                     tx,
-                    { returnItemId, destinationBinId, actionType: disposition, notes: '' },
+                    { returnItemId, destinationBinId, actionType: 'STORED', notes: '' },
                     userId
                 );
                 stored.push({ rmaNumber: result.rmaNumber, binCode: result.destinationBinCode });

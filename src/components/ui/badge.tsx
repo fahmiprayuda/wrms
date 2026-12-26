@@ -201,6 +201,7 @@ export function DispositionBadge({ action }: { action: DispositionType }) {
     RETURN_TO_CUSTOMER: { bg: 'bg-cyan-50 text-cyan-800 border-cyan-200', label: 'Return to Customer' },
     QUARANTINE: { bg: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Karantina / Dispute' },
     SCRAP: { bg: 'bg-rose-50 text-rose-800 border-rose-200', label: 'Pemusnahan (Scrap)' },
+    STORED: { bg: 'bg-slate-50 text-slate-700 border-slate-200', label: 'Disimpan, menunggu instruksi RL' },
   };
 
   const current = configs[action] || { bg: 'bg-slate-100 text-slate-700 border-slate-200', label: action };

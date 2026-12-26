@@ -114,9 +114,7 @@ export function buildFiftyMasterOrders(): MasterSeedOrder[] {
     const customer = CUSTOMERS[(i - 1) % CUSTOMERS.length];
     const primaryProduct = PRODUCT_CATALOG[(i - 1) % PRODUCT_CATALOG.length];
 
-    // Buat beberapa paket multi-item (setiap kelipatan 7) & multi-koli (setiap kelipatan 5)
-    const isMultiItem = i % 7 === 0;
-    const secondaryProduct = PRODUCT_CATALOG[(i + 4) % PRODUCT_CATALOG.length];
+    // Buat beberapa paket multi-koli (setiap kelipatan 5). Satu RMA selalu satu SKU.
     const expectedKoli = i % 5 === 0 ? 2 : i % 11 === 0 ? 3 : 1;
 
     const items: MasterSeedItem[] = [
@@ -129,17 +127,6 @@ export function buildFiftyMasterOrders(): MasterSeedOrder[] {
         merchantName: primaryProduct.merchantName,
       },
     ];
-
-    if (isMultiItem && secondaryProduct.tradeType === primaryProduct.tradeType) {
-      items.push({
-        sku: secondaryProduct.sku,
-        productName: secondaryProduct.productName,
-        quantity: 1,
-        tradeType: secondaryProduct.tradeType,
-        ownershipType: secondaryProduct.ownershipType,
-        merchantName: secondaryProduct.merchantName,
-      });
-    }
 
     orders.push({
       rmaNumber,

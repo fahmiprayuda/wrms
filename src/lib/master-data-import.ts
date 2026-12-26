@@ -173,6 +173,10 @@ export function parseMasterImport(data: unknown[][]): { orders: ImportOrder[]; r
             errors.set(row, `SKU ${sku} dobel dalam RMA ini.`);
             continue;
         }
+        if (order.items.length > 0) {
+            errors.set(row, `RMA ini sudah berisi SKU ${order.items[0].sku}. Satu RMA hanya boleh berisi satu SKU.`);
+            continue;
+        }
         order.rows.push(row);
         order.items.push({
             sku,

@@ -88,7 +88,7 @@ describe('Eksekusi tiket oleh SC', () => {
     });
 
     it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {
-        const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
+        const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ id: 'i1', previousItemId: null, instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
         expect(context.suggestedShipmentType).toBe('EXCHANGE_REPLACEMENT');
     });
 });

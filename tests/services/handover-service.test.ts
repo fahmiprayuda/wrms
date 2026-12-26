@@ -117,11 +117,23 @@ describe('HandoverService Unit Tests', () => {
   });
 
   describe('detectRepeatShipmentContext', () => {
+    const current = { id: 'i1', previousItemId: null };
+
+    it('mendeteksi RETURN_FROM_SC dari tiket RL yang sudah selesai (Issue #89)', () => {
+      const sent = { ...current, instructions: [{ type: 'RELOCATION' }, { type: 'SEND_TO_SERVICE_CENTER' }] };
+      const suggest = (returnItems: Parameters<typeof detectRepeatShipmentContext>[0]['returnItems']) =>
+        detectRepeatShipmentContext({ rmaNumber: 'RMA1', returnItems }).suggestedShipmentType;
+      expect(suggest([sent])).toBe('RETURN_FROM_SC');
+      // Barangnya sudah kembali dan belum keluar lagi.
+      expect(suggest([sent, { id: 'i2', previousItemId: 'i1' }])).toBe('SUPPLEMENTARY');
+    });
+
     it('mendeteksi RETURN_FROM_SC jika disposisi terakhir SEND_TO_SC', () => {
       const ctx = detectRepeatShipmentContext({
         rmaNumber: 'RMA100101',
         returnItems: [
           {
+            ...current,
             dispositionActions: [
               { actionType: 'SEND_TO_SC', executedAt: '2026-11-30T10:00:00Z' },
             ],
@@ -138,6 +150,7 @@ describe('HandoverService Unit Tests', () => {
         rmaNumber: 'RMA100102',
         returnItems: [
           {
+            ...current,
             dispositionActions: [],
             inspectionRecords: [
               {
@@ -158,6 +171,7 @@ describe('HandoverService Unit Tests', () => {
         rmaNumber: 'RMA100103',
         returnItems: [
           {
+            ...current,
             dispositionActions: [],
             inspectionRecords: [
               {

@@ -294,3 +294,12 @@
   - Pending QC Queue memakai satu tombol Action per baris. Kolom Handed Over By dan Quick Pick dihapus.
   - **ADR:** tab halaman disimpan di URL lewat `useUrlTab` (`src/lib/use-url-tab.ts`), jadi back, reload, dan link langsung membuka tab yang sama. Pencarian dan dropdown filter tidak ikut.
   - **ADR:** hook menulis URL dengan meneruskan `window.history.state`, bukan `null` seperti contoh di dokumentasi Next.js. Dengan `null`, router membatalkan `router.refresh()` yang sedang berjalan, sehingga pindah tab tepat setelah menyimpan menampilkan data lama.
+
+- **[2026-12-26] Milestone: Form QC Mengikuti Cara Kerja QC (Issue #89)**:
+  - Form QC terbuka kosong dan mencatat hasil cek: kesesuaian dengan sistem, qty fisik, CG/NCG, kemasan, kondisi, fungsi, kelengkapan, dan alasan customer. Aturannya ada di `src/lib/qc-form.ts` dan dipakai form serta server.
+  - **ADR:** QC memilih satu tujuan: disimpan di storage, atau langsung ke Packer (Send MP / Send Cust). Tindak lanjut barang yang disimpan ditentukan tiket RL, jadi putaway mencatat disposisi `STORED`. Action lama dinonaktifkan, bukan dihapus, supaya hasil lama tetap terbaca.
+  - **ADR:** grade dihitung server dari hasil cek dan tidak dipengaruhi storage, karena storage bebas dipilih QC.
+  - **ADR:** `ReturnItem.quantity` berisi qty fisik setelah QC, supaya SC, bin, dan Packer memakai satu angka. Qty sistem disimpan di `InspectionRecord.systemQuantity`. Surat jalan QC → SC memakai qty saat diserahkan, jadi cetak ulangnya tidak berubah.
+  - **ADR:** satu RMA hanya berisi satu SKU. Import Master Data dan form Lengkapi Data menolak lebih dari satu.
+  - Storage baru: BKP dan MP International.
+  - **Belum:** tiket RL untuk destroy dan klaim, form ringkas BKP, dan paket kosong.

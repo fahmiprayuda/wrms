@@ -96,47 +96,6 @@ export type CreateReturnItemInput = z.infer<typeof createReturnItemSchema>;
 
 // ─── Inspection Validators ───
 
-const inspectionGradeEnum = z.enum(['GRADE_A', 'GRADE_B', 'GRADE_C', 'GRADE_D']);
-
-export const createInspectionSchema = z.object({
-  returnItemId: z
-    .string()
-    .min(1, 'Return item ID wajib diisi.'),
-  shipmentId: z
-    .string()
-    .optional()
-    .nullable(),
-  grade: inspectionGradeEnum.optional().default('GRADE_A'),
-  qcCategoryCode: z.string().trim().max(40).optional().nullable(),
-  qcCategoryLabel: z.string().trim().max(80).optional().nullable(),
-  qcActionCode: z.string().trim().max(40).optional().nullable(),
-  qcActionLabel: z.string().trim().max(80).optional().nullable(),
-  physicalCondition: z
-    .string()
-    .trim()
-    .min(1, 'Deskripsi kondisi fisik wajib diisi.')
-    .max(500, 'Deskripsi kondisi fisik maksimal 500 karakter.'),
-  sealIntact: z.boolean(),
-  matchesDescription: z.boolean(),
-  photoUrls: z
-    .array(
-      z
-        .string()
-        .trim()
-        .regex(/^(\/uploads\/|https?:\/\/)/, 'Format URL foto tidak valid.')
-    )
-    .max(10, 'Maksimal 10 foto.')
-    .optional()
-    .default([]),
-  notes: z
-    .string()
-    .max(500, 'Catatan inspeksi maksimal 500 karakter.')
-    .optional()
-    .default(''),
-});
-
-export type CreateInspectionInput = z.infer<typeof createInspectionSchema>;
-
 // ─── Disposition Execution Validators ───
 
 export const dispositionTypeEnum = z.enum([
@@ -146,6 +105,7 @@ export const dispositionTypeEnum = z.enum([
   'RETURN_TO_CUSTOMER',
   'QUARANTINE',
   'SCRAP',
+  'STORED',
 ]);
 
 export const createDispositionSchema = z.object({

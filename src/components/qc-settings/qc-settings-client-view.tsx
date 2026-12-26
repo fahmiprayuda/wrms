@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useUrlTab } from '@/lib/use-url-tab';
 import {
   SlidersHorizontal,
   Plus,
@@ -9,15 +8,12 @@ import {
   AlertCircle,
   CheckCircle2,
   Power,
-  Tag,
-  ArrowRightCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 interface QcOptionRecord {
   id: string;
-  optionType: 'CATEGORY' | 'ACTION';
   code: string;
   label: string;
   description: string | null;
@@ -32,7 +28,6 @@ interface QcSettingsClientViewProps {
 
 export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewProps) {
   const [options, setOptions] = useState<QcOptionRecord[]>(initialOptions);
-  const [activeType, setActiveType] = useUrlTab('tab', ['CATEGORY', 'ACTION'], 'CATEGORY');
 
   // Form tambah opsi baru
   const [code, setCode] = useState('');
@@ -43,8 +38,6 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-
-  const filtered = options.filter((o) => o.optionType === activeType);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,7 +50,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          optionType: activeType,
+          optionType: 'CATEGORY',
           code,
           label,
           description: description.trim() || null,
@@ -72,7 +65,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
 
       setOptions((prev) => [...prev, json.data]);
       setSuccessMsg(
-        `✓ ${activeType === 'CATEGORY' ? 'Kategori' : 'Action'} "${json.data.label}" berhasil ditambahkan.`
+        `✓ Storage "${json.data.label}" berhasil ditambahkan.`
       );
       setCode('');
       setLabel('');
@@ -120,7 +113,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                Konfigurasi Kategori &amp; Action QC
+                Konfigurasi Storage QC
               </h1>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                 <ShieldCheck className="w-3 h-3" />
@@ -128,53 +121,11 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Kelola daftar Kategori Hasil QC (Notmatch, Keep Log, Keep WH, Keep PO, dll.) dan Action Tindak Lanjut Barang yang tampil di Meja QC.
+              Storage yang bisa dipilih QC untuk barang yang disimpan. Send MP dan Send Cust selalu tersedia di form QC.
             </p>
           </div>
         </div>
 
-        {/* Sub-Tabs */}
-        <div className="flex items-center gap-2 border-b border-slate-200 pt-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveType('CATEGORY');
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
-              activeType === 'CATEGORY'
-                ? 'border-[#0A66C2] text-[#0A66C2]'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Tag className="w-4 h-4" />
-            <span>Kategori Hasil QC</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[10px] font-mono">
-              {options.filter((o) => o.optionType === 'CATEGORY').length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveType('ACTION');
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
-              activeType === 'ACTION'
-                ? 'border-[#0A66C2] text-[#0A66C2]'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <ArrowRightCircle className="w-4 h-4" />
-            <span>Action Tindak Lanjut</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[10px] font-mono">
-              {options.filter((o) => o.optionType === 'ACTION').length}
-            </span>
-          </button>
-        </div>
       </div>
 
       {/* Form Tambah Opsi Baru */}
@@ -185,7 +136,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
         <div className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4 text-[#0A66C2]" />
           <span>
-            Tambah {activeType === 'CATEGORY' ? 'Kategori Hasil QC' : 'Action Barang'} Baru
+            Tambah Storage Baru
           </span>
         </div>
 
@@ -193,7 +144,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
           <div className="sm:col-span-3">
             <Input
               label="Kode Unik"
-              placeholder={activeType === 'CATEGORY' ? 'Misal: KEEP_CLAIM' : 'Misal: RETURN_VENDOR'}
+              placeholder="Misal: KEEP_CLAIM"
               value={code}
               onChange={(e) => setCode(e.target.value)}
               required
@@ -202,7 +153,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
           <div className="sm:col-span-3">
             <Input
               label="Label Tampilan"
-              placeholder={activeType === 'CATEGORY' ? 'Misal: Keep Claim' : 'Misal: Kirim ke Vendor'}
+              placeholder="Misal: Keep Claim"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               required
@@ -259,7 +210,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.map((opt) => (
+            {options.map((opt) => (
               <tr key={opt.id} className="hover:bg-slate-50/60">
                 <td className="py-3 px-4 font-mono font-bold text-[#0A66C2] whitespace-nowrap">
                   {opt.code}

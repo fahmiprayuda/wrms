@@ -23,7 +23,7 @@ Berangkat dari pengalaman menangani retur gudang yang dicatat di Excel: data mud
 ```mermaid
 flowchart TD
     A[Kurir datang] --> B[Inbound: scan AWB dan RMA]
-    B --> C[QC: grade, kategori, action]
+    B --> C[QC: hasil cek, grade, tujuan]
     C -->|ship-out| D[Packer]
     C -->|disimpan| E[Stock Control: validasi qty dan berat]
     E -->|cocok| F[Storage bin]
@@ -91,7 +91,7 @@ Siapkan database, lalu jalankan:
 npx prisma migrate dev
 npm run db:seed                       # akun, bin, contoh RMA
 npm run db:seed-master                # data referensi RMA dan SKU
-npx tsx prisma/seed-qc-options.ts     # kategori dan action QC
+npx tsx prisma/seed-qc-options.ts     # storage dan tujuan ship-out QC
 npm run dev                           # http://localhost:3000
 ```
 

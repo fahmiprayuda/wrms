@@ -4,13 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
-import {
-    STORAGE_DISPOSITIONS,
-    STORAGE_DISPOSITION_LABELS,
-    suggestBins,
-    type BinSpace,
-    type StorageDisposition,
-} from '@/lib/putaway';
+import { suggestBins, type BinSpace } from '@/lib/putaway';
 import type { PutawayItem } from '@/types/views';
 
 export interface PutawayBin extends BinSpace {
@@ -62,14 +56,13 @@ function StorageGroup({
 }) {
     const suggested = useMemo(() => suggestBins(items.filter((i) => i.graded), bins), [items, bins]);
     const [binOverrides, setBinOverrides] = useState<Record<string, string>>({});
-    const [dispositions, setDispositions] = useState<Record<string, StorageDisposition>>({});
     const [skipped, setSkipped] = useState<Set<string>>(new Set());
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     const binOf = (id: string) => binOverrides[id] ?? suggested[id] ?? '';
     const chosen = items.filter((i) => i.graded && !skipped.has(i.id));
-    const ready = chosen.length > 0 && chosen.every((i) => binOf(i.id) && (i.disposition ?? dispositions[i.id]));
+    const ready = chosen.length > 0 && chosen.every((i) => binOf(i.id));
 
     const submit = async () => {
         setSubmitting(true);
@@ -82,7 +75,6 @@ function StorageGroup({
                     items: chosen.map((i) => ({
                         returnItemId: i.id,
                         destinationBinId: binOf(i.id),
-                        ...(i.disposition ? {} : { actionType: dispositions[i.id] }),
                     })),
                 }),
             });
@@ -118,7 +110,7 @@ function StorageGroup({
                 <table className="w-full text-left">
                     <thead className="text-slate-600">
                         <tr>
-                            {['Simpan', 'No RMA', 'Produk', 'Qty', 'Notes', 'Disposisi', 'Bin'].map((h) => (
+                            {['Simpan', 'No RMA', 'Produk', 'Qty', 'Notes', 'Bin'].map((h) => (
                                 <th key={h} className="py-2 px-3 font-semibold">{h}</th>
                             ))}
                         </tr>
@@ -149,32 +141,10 @@ function StorageGroup({
                                 </td>
                                 <td className="py-2.5 px-3 font-bold">{item.quantity}</td>
                                 <td className="py-2.5 px-3 max-w-56 break-words">{item.notes || '-'}</td>
-                                <td className="py-2.5 px-3">
+                                <td className="py-2.5 px-3 min-w-56">
                                     {!item.graded ? (
                                         <span className="font-medium text-amber-800">Belum dinilai QC</span>
-                                    ) : item.disposition ? (
-                                        <>
-                                            <div className="font-semibold">{STORAGE_DISPOSITION_LABELS[item.disposition]}</div>
-                                            <div className="text-[10px] text-slate-500">QC: {item.qcAction}</div>
-                                        </>
                                     ) : (
-                                        <select
-                                            aria-label={`Disposisi ${item.rmaNumber} ${item.sku}`}
-                                            value={dispositions[item.id] ?? ''}
-                                            onChange={(e) =>
-                                                setDispositions((prev) => ({ ...prev, [item.id]: e.target.value as StorageDisposition }))
-                                            }
-                                            className={selectClass}
-                                        >
-                                            <option value="" disabled>Pilih disposisi...</option>
-                                            {STORAGE_DISPOSITIONS.map((d) => (
-                                                <option key={d} value={d}>{STORAGE_DISPOSITION_LABELS[d]}</option>
-                                            ))}
-                                        </select>
-                                    )}
-                                </td>
-                                <td className="py-2.5 px-3 min-w-56">
-                                    {item.graded && (
                                         <BinSelect
                                             label={`Bin ${item.rmaNumber} ${item.sku}`}
                                             bins={bins}
@@ -192,7 +162,7 @@ function StorageGroup({
             <footer className="px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3">
                 {error && <p role="alert" className="font-medium text-rose-700">{error}</p>}
                 {!error && chosen.length > 0 && !ready && (
-                    <p className="text-amber-800">Lengkapi bin dan disposisi barang yang dipilih.</p>
+                    <p className="text-amber-800">Lengkapi bin barang yang dipilih.</p>
                 )}
                 <Button onClick={submit} disabled={!ready} isLoading={submitting}>Simpan {chosen.length} Barang</Button>
             </footer>

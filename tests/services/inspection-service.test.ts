@@ -1,72 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { createInspectionSchema } from '@/lib/validators/schemas';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import { RmaStatus, InspectionGrade, ItemOwnership } from '@/types/domain';
 import { isShipOutDisposition } from '@/constants/rma';
 
 describe('Inspection Module Unit Tests', () => {
-  describe('createInspectionSchema (Zod Validation)', () => {
-    const validPayload = {
-      returnItemId: 'item-12345',
-      grade: 'GRADE_A',
-      physicalCondition: 'Mulus 100%, segel aman, kardus utuh',
-      sealIntact: true,
-      matchesDescription: true,
-      photoUrls: ['https://storage.wrms.id/photos/item-1.jpg'],
-      notes: 'Lolos uji fungsi dan kosmetik.',
-    };
-
-    it('harus lolos validasi jika semua data lengkap dan benar', () => {
-      const res = createInspectionSchema.safeParse(validPayload);
-      expect(res.success).toBe(true);
-      if (res.success) {
-        expect(res.data.grade).toBe('GRADE_A');
-        expect(res.data.sealIntact).toBe(true);
-      }
-    });
-
-    it('harus menolak jika returnItemId kosong', () => {
-      const res = createInspectionSchema.safeParse({
-        ...validPayload,
-        returnItemId: '',
-      });
-      expect(res.success).toBe(false);
-    });
-
-    it('harus menolak jika grade tidak valid (bukan A/B/C/D)', () => {
-      const res = createInspectionSchema.safeParse({
-        ...validPayload,
-        grade: 'GRADE_F',
-      });
-      expect(res.success).toBe(false);
-    });
-
-    it('harus menolak jika deskripsi kondisi fisik kosong', () => {
-      const res = createInspectionSchema.safeParse({
-        ...validPayload,
-        physicalCondition: '   ',
-      });
-      expect(res.success).toBe(false);
-    });
-
-    it('harus menerima tanpa foto (photoUrls default array kosong)', () => {
-      const withoutPhotos = { ...validPayload, photoUrls: undefined };
-      const res = createInspectionSchema.safeParse(withoutPhotos);
-      expect(res.success).toBe(true);
-      if (res.success) {
-        expect(res.data.photoUrls).toEqual([]);
-      }
-    });
-
-    it('harus menolak jika format URL foto salah', () => {
-      const res = createInspectionSchema.safeParse({
-        ...validPayload,
-        photoUrls: ['bukan-sebuah-url'],
-      });
-      expect(res.success).toBe(false);
-    });
-  });
-
   describe('QC Status Transitions via RmaStateMachine (ADR-002)', () => {
     it('harus mengizinkan alur inspeksi: RECEIVED -> UNBOXED -> UNDER_INSPECTION -> GRADED', () => {
       expect(RmaStateMachine.canTransition(RmaStatus.RECEIVED, RmaStatus.UNBOXED)).toBe(true);

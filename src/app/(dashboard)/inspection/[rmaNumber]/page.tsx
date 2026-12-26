@@ -2,7 +2,9 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
 import { PENDING_QC_HREF } from '@/constants/inspection';
+import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { canInspect, INSPECT_ROLE_MESSAGE } from '@/lib/qc-form';
 import { InspectionService } from '@/services/inspection-service';
 import { getQcEditLock } from '@/services/qc-result-service';
 import { ItemCompletionForm } from '@/components/inspection/item-completion-form';
@@ -24,7 +26,8 @@ export default async function InspectionRmaPage({
   const [{ rmaNumber }, { shipmentId, newForm, itemId, from }] = await Promise.all([params, searchParams]);
   const decodedRma = decodeURIComponent(rmaNumber);
 
-  const [order, qcOptions] = await Promise.all([
+  const [session, order, qcOptions] = await Promise.all([
+    auth(),
     InspectionService.getRmaDetail(decodedRma),
     prisma.qcConfigOption.findMany({
       where: { isActive: true },
@@ -89,7 +92,12 @@ export default async function InspectionRmaPage({
               }
             : null
         }
-        blockedReason={itemCompletionBlock({ ...order, itemCount: 0, packageCase: packageCaseStatus(null, order.shipments) })}
+        blockedReason={itemCompletionBlock({
+          ...order,
+          itemCount: 0,
+          masterSkuCount: master?.returnItems.length,
+          packageCase: packageCaseStatus(null, order.shipments),
+        })}
         report={reports.find((r) => r.shipmentId === shipmentId) ?? reports[0] ?? null}
         returnHref={returnHref}
       />
@@ -100,7 +108,8 @@ export default async function InspectionRmaPage({
   const focused = order.returnItems.find((i) => i.id === itemId);
   if (focused) order.returnItems = [focused, ...order.returnItems.filter((i) => i !== focused)];
   const item = order.returnItems[0];
-  const lockOf = (id: string | null) => getQcEditLock(item, order, id);
+  const mayInspect = canInspect(session?.user?.role);
+  const lockOf = (id: string | null) => (mayInspect ? getQcEditLock(item, order, id) : INSPECT_ROLE_MESSAGE);
   const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s.id)])]);
 
   const qcCategories = qcOptions.filter((o) => o.optionType === 'CATEGORY');
@@ -108,11 +117,13 @@ export default async function InspectionRmaPage({
 
   return (
     <InspectionFormClientView
-      initialOrder={order}
+      order={order}
       qcCategories={qcCategories}
       qcActions={qcActions}
       focusedShipmentId={shipmentId || null}
       forceNewForm={newForm === '1'}
+      // QC ulang dinilai dari awal; tombol Edit di QC Result memperbaiki hasil yang ada.
+      startBlank={newForm === '1' || (order.needsReQc && from !== 'qc-results')}
       locks={locks}
       reports={reports}
       returnHref={returnHref}

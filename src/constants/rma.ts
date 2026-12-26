@@ -28,6 +28,8 @@ export const BIN_TYPE_PREFIXES: Record<string, string> = {
   KEEP_LOG: 'LOG',
   KEEP_WH: 'WH',
   KEEP_PO: 'PO',
+  BKP: 'BKP',
+  MP_INTERNATIONAL: 'MPI',
 };
 
 /**
