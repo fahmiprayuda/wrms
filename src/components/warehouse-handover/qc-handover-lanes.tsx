@@ -1,13 +1,12 @@
 'use client';
 
-import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { canReturnFromQc } from '@/lib/rl-instruction';
 import React from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import { clsx } from 'clsx';
 import { Scale, PackageCheck, RotateCcw, SearchX } from 'lucide-react';
 import { ReQcReturnView, type ReQcReturnTicket } from '@/components/warehouse-handover/re-qc-return-view';
-import { QcScHandoverView } from '@/components/warehouse-handover/qc-handover-client-view';
+import { QcScHandoverView, type QcScHandoverViewProps } from '@/components/warehouse-handover/qc-handover-client-view';
 import {
     QcPackerHandoverView,
     type QcPackerManifest,
@@ -23,11 +22,8 @@ interface StaffOption {
 
 interface QcHandoverLanesProps {
     // Jalur QC -> Stock Control
-    initialReadyOrders: ReadyScOrder[];
-    initialManifests: WarehouseManifestView[];
+    stockControl: QcScHandoverViewProps;
     staff: StaffOption[];
-    checklists: ScChecklistManifest[];
-    initialDiscrepancies?: ScDiscrepancyOrder[];
     // Jalur QC -> Packer
     packerPendingItems: React.ComponentProps<typeof QcPackerHandoverView>['pendingItems'];
     packerStaff: StaffOption[];
@@ -43,16 +39,13 @@ type Lane = 'SC' | 'PACKER' | 'REQC' | 'INVESTIGATION';
 
 /**
  * /qc-handover memuat jalur serah terima dari QC dan barang yang fisiknya sedang dicari:
- *  - QC -> Stock Control : barang non-ship-out (timbang + manifest + checklist SC).
+ *  - QC -> Stock Control : barang non-ship-out (manifest + checklist SC).
  *  - QC -> Packer        : barang ship-out (Return to MP / Customer), manifest + validasi Packer di /packer.
  *  - Investigasi         : ditolak Packer, atau tidak ditemukan QC sebelum dinilai.
  */
 export function QcHandoverLanes({
-    initialReadyOrders,
-    initialManifests,
+    stockControl,
     staff,
-    checklists,
-    initialDiscrepancies = [],
     packerPendingItems,
     packerStaff,
     packerWaitingManifests,
@@ -106,13 +99,7 @@ export function QcHandoverLanes({
             </div>
 
             {lane === 'SC' ? (
-                <QcScHandoverView
-                    initialReadyOrders={initialReadyOrders}
-                    initialManifests={initialManifests}
-                    staff={staff}
-                    checklists={checklists}
-                    initialDiscrepancies={initialDiscrepancies}
-                />
+                <QcScHandoverView {...stockControl} />
             ) : lane === 'REQC' ? (
                 <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
                     <ReQcReturnView tickets={reQcTickets} staff={staff} canAct={canReturnFromQc(currentRole)} />

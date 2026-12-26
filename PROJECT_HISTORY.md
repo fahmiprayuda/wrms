@@ -313,3 +313,11 @@
 - **[2026-12-26] Milestone: Menu Titik Tiga di QC Result (Issue #93)**:
   - View, Edit, dan Print digabung ke satu tombol titik tiga per baris. Alasan Edit terkunci tertulis di menu, dan klik baris membuka View.
   - Menu aksi per baris dipindah ke `src/components/ui/action-menu.tsx` dan dipakai juga oleh Pending QC Queue. Tabel lain yang butuh menu serupa memakai komponen ini.
+
+- **[2026-12-26] Milestone: Serah Terima QC → SC dalam Satu Tab (Issue #94)**:
+  - Memilih barang, mengisi berat, dan menyerahkan ada di satu tab. Scan beruntun mencentang RMA, dan kode yang masuk ke kolom berat diproses sebagai scan (`src/lib/sc-handover.ts`). Tabnya menjadi Serahkan ke SC, Checklist SC, Selisih, dan Riwayat.
+  - **ADR:** berat QC → SC opsional, maksimal 1000 kg. Berat tidak menentukan proses apa pun karena Packer menimbang per koli, tetapi tetap dicatat untuk investigasi barang hilang.
+  - **ADR:** checklist dan selisih tidak boleh diselesaikan petugas yang menyerahkan manifestnya. Penerima hanya Operator atau Warehouse Lead, karena belum ada peran khusus Stock Control.
+  - **ADR:** surat jalan QC → SC baru bisa dicetak setelah checklist selesai, sama seperti Inbound → QC. Penerimanya petugas yang menyelesaikan checklist, dan RMA yang pernah selisih selalu bertanda ditahan supaya cetak ulangnya sama.
+  - Riwayat dan surat jalan memakai isi manifest yang sama (`scManifestRows`), yaitu barang dan hasil QC pada saat diserahkan.
+  - **Belum:** peran khusus Stock Control.

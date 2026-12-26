@@ -17,12 +17,12 @@ export default async function SuratJalanPage({ params }: { params: Promise<{ typ
   if (!isSuratJalanType(type)) notFound();
   const doc = await SuratJalanService.get(type, id);
   if (!doc) {
-    const pending = type === 'inbound-qc' ? await SuratJalanService.getOpenInboundQcNumber(id) : null;
+    const pending = await SuratJalanService.getPending(type, id);
     if (!pending) notFound();
     return (
       <main className="max-w-md mx-auto mt-24 px-6 text-center space-y-2">
-        <h1 className="text-base font-bold text-slate-900 font-mono">{pending}</h1>
-        <p className="text-sm text-slate-600">Surat jalan bisa dicetak setelah petugas QC menekan Selesai Terima.</p>
+        <h1 className="text-base font-bold text-slate-900 font-mono">{pending.number}</h1>
+        <p className="text-sm text-slate-600">{pending.message}</p>
       </main>
     );
   }

@@ -3,16 +3,20 @@ import type { Prisma } from '@prisma/client';
 import { boxLabel } from '@/constants/koli';
 import { groupByAwb } from '@/lib/shared-awb';
 import { prisma } from '@/lib/prisma';
-import { SHIP_OUT_DISPOSITION_TYPES } from '@/constants/rma';
 import {
     SC_PACKER_NOTE,
     SURAT_JALAN_TITLES,
     formatKg,
     sumQty,
-    wasOnScRoute,
     type SuratJalan,
     type SuratJalanType,
 } from '@/lib/surat-jalan';
+import {
+    WarehouseHandoverService,
+    scCheckerName,
+    scManifestInclude,
+    scManifestRows,
+} from '@/services/warehouse-handover-service';
 
 const person = { select: { name: true } } as const;
 const ITEM_COLUMNS = ['No RMA', 'SKU', 'Nama Produk', 'Qty'];
@@ -135,69 +139,37 @@ async function inboundQc(id: string) {
     };
 }
 
-const scItemInclude = {
-    returnItems: {
-        include: {
-            dispositionActions: {
-                where: { actionType: { in: [...SHIP_OUT_DISPOSITION_TYPES] } },
-                select: { executedAt: true },
-            },
-            inspectionRecords: {
-                orderBy: { inspectedAt: 'desc' as const },
-                select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true, physicalQuantity: true },
-            },
-        },
-    },
-};
-
 async function qcSc(id: string) {
-    const m = await prisma.warehouseHandoverManifest.findUnique({
-        where: { id },
-        include: {
-            handedOverBy: person,
-            returnShipments: {
-                orderBy: { shipmentSeq: 'asc' },
-                include: { returnOrder: { include: scItemInclude } },
-            },
-            returnOrders: { where: { shipments: { none: {} } }, include: scItemInclude },
-        },
-    });
-    if (!m) return null;
+    const [m, pending] = await Promise.all([
+        prisma.warehouseHandoverManifest.findUnique({ where: { id }, include: scManifestInclude }),
+        WarehouseHandoverService.getPendingChecklists(id),
+    ]);
+    // Barang yang diterima baru pasti setelah SC mencocokkan fisiknya.
+    if (!m || pending.length > 0) return null;
 
-    // Satu RMA bisa punya beberapa kedatangan di manifest yang sama: barang ditulis sekali.
-    const orders = new Map<string, { order: (typeof m.returnOrders)[number]; weightKg: number | null }>();
-    for (const o of m.returnOrders) orders.set(o.id, { order: o, weightKg: o.weightKg });
-    for (const s of m.returnShipments) orders.set(s.returnOrderId, { order: s.returnOrder, weightKg: s.weightKg });
-
-    const items: { quantity: number }[] = [];
-    const rows = [...orders.values()].flatMap(({ order, weightKg }) =>
-        order.returnItems
-            .filter((i) =>
-                wasOnScRoute({ ...i, shipOutDecidedAt: i.dispositionActions.map((a) => a.executedAt) }, m.createdAt)
-            )
-            .map((i, index) => {
-                const qc = i.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
-                // Qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
-                const item = { ...i, quantity: qc?.physicalQuantity ?? i.quantity };
-                items.push(item);
-                // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
-                return [
-                    ...itemCells(order.rmaNumber, item),
-                    qc?.qcCategoryLabel ?? '-',
-                    qc?.notes || qc?.physicalCondition || '-',
-                    index === 0 ? formatKg(weightKg) : '',
-                ];
-            })
-    );
+    const rows = scManifestRows(m);
+    const heldCount = rows.filter((r) => r.isFirstOfRma && r.held).length;
+    const checker = scCheckerName(m) ?? m.receivedByScName;
     return {
         number: m.manifestNumber,
-        createdAt: m.createdAt,
+        createdAt: m.scConfirmedAt ?? m.createdAt,
         from: { role: 'Quality Control', name: m.handedOverBy.name },
-        to: { role: 'Stock Control', name: m.receivedByScName },
-        meta: [] as [string, string][],
-        columns: [...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket'],
-        rows,
-        totals: [...itemTotals(items), formatKg(m.totalWeightKg)],
+        to: { role: 'Stock Control', name: checker },
+        meta: (checker === m.receivedByScName ? [] : [['Ditunjuk', m.receivedByScName]]) as [string, string][],
+        columns: [...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket', 'Checklist SC'],
+        rows: rows.map((r) => [
+            ...itemCells(r.rmaNumber, r),
+            r.storage ?? '-',
+            r.notes || '-',
+            // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
+            r.isFirstOfRma ? formatKg(r.weightKg) : '',
+            r.held ? 'DITAHAN (selisih)' : 'Diterima',
+        ]),
+        totals: [
+            ...itemTotals(rows),
+            formatKg(m.totalWeightKg || null),
+            ...(heldCount > 0 ? [`${heldCount} RMA ditahan`] : []),
+        ],
         notes: m.notes,
     };
 }
@@ -413,10 +385,19 @@ function entry(
 }
 
 export class SuratJalanService {
-    /** Nomor manifest Inbound → QC yang serah terimanya belum ditutup, jadi belum bisa dicetak. */
-    static async getOpenInboundQcNumber(id: string): Promise<string | null> {
-        const m = await prisma.qcHandoverManifest.findUnique({ where: { id }, select: { manifestNumber: true, completedAt: true } });
-        return m && !m.completedAt ? m.manifestNumber : null;
+    /** Manifest yang serah terimanya belum selesai, jadi belum bisa dicetak. */
+    static async getPending(type: SuratJalanType, id: string): Promise<{ number: string; message: string } | null> {
+        if (type === 'inbound-qc') {
+            const m = await prisma.qcHandoverManifest.findUnique({ where: { id }, select: { manifestNumber: true, completedAt: true } });
+            return m && !m.completedAt
+                ? { number: m.manifestNumber, message: 'Surat jalan bisa dicetak setelah petugas QC menekan Selesai Terima.' }
+                : null;
+        }
+        if (type === 'qc-sc') {
+            const [m] = await WarehouseHandoverService.getPendingChecklists(id);
+            return m ? { number: m.manifestNumber, message: 'Menunggu Checklist SC. Surat jalan bisa dicetak setelah checklist selesai.' } : null;
+        }
+        return null;
     }
 
     static async get(type: SuratJalanType, id: string): Promise<SuratJalan | null> {
@@ -439,10 +420,18 @@ export class SuratJalanService {
         const items = { select: { returnOrder: rma } };
         const ticketRma = { select: { returnItem: { select: { returnOrder: rma } } } };
 
-        const [courier, inbound, sc, toPacker, outbound, toCourier, reqc] = await Promise.all([
+        const [courier, inbound, sc, scPending, toPacker, outbound, toCourier, reqc] = await Promise.all([
             prisma.handoverManifest.findMany({ ...recent, include: { receivedBy: person, ...packages } }),
             prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, completedBy: person, ...packages } }),
-            prisma.warehouseHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, ...packages } }),
+            prisma.warehouseHandoverManifest.findMany({
+                ...recent,
+                include: {
+                    handedOverBy: person,
+                    returnShipments: { select: { ...packages.returnShipments.select, scValidatedBy: person } },
+                    returnOrders: { select: { ...packages.returnOrders.select, scValidatedBy: person } },
+                },
+            }),
+            WarehouseHandoverService.getPendingChecklists(),
             prisma.packerHandoverManifest.findMany({ ...recent, include: { handedOverBy: person } }),
             prisma.outboundHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, returnItems: items } }),
             prisma.courierHandoverManifest.findMany({
@@ -477,6 +466,8 @@ export class SuratJalanService {
             if (number && value) rmasByManifest.set(number, [...(rmasByManifest.get(number) ?? []), value]);
         }
 
+        const scPendingIds = new Set(scPending.map((m) => m.id));
+
         return [
             ...courier.map((m) =>
                 entry('kurir-inbound', m, `${m.driverName} (${m.logisticsPartner})`, m.receivedBy.name, `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.vehiclePlate, ...packageWords(m)])
@@ -485,9 +476,10 @@ export class SuratJalanService {
                 ...entry('inbound-qc', m, m.handedOverBy.name, m.completedBy?.name ?? m.receivedByQcName ?? '-', `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.notes, ...packageWords(m)]),
                 pendingLabel: m.completedAt ? null : 'Menunggu Selesai Terima',
             })),
-            ...sc.map((m) =>
-                entry('qc-sc', m, m.handedOverBy.name, m.receivedByScName, `${m.totalPackages} paket · ${formatKg(m.totalWeightKg)}`, packageWords(m))
-            ),
+            ...sc.map((m) => ({
+                ...entry('qc-sc', m, m.handedOverBy.name, scCheckerName(m) ?? m.receivedByScName, `${m.totalPackages} paket · ${formatKg(m.totalWeightKg || null)}`, packageWords(m)),
+                pendingLabel: scPendingIds.has(m.id) ? 'Menunggu Checklist SC' : null,
+            })),
             ...toPacker.map((m) =>
                 entry('packer', m, m.handedOverBy.name, m.receivedByPackerName ?? '-', `${m.totalItems} barang`, rmasByManifest.get(m.manifestNumber) ?? [])
             ),

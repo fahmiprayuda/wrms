@@ -4,6 +4,9 @@ export const MAX_KOLI = 99;
 export const MERGED_KOLI = 0;
 export const KOLI_RANGE_MESSAGE = `Koli harus ${MIN_KOLI}–${MAX_KOLI}.`;
 
+/** Batas berat sekali timbang, untuk koli dan barang. Angka di atasnya hampir pasti salah ketik atau salah scan. */
+export const MAX_WEIGHT_KG = 1000;
+
 export const isValidKoli = (value: number) => Number.isInteger(value) && value >= MIN_KOLI && value <= MAX_KOLI;
 
 export interface BoxInfo {

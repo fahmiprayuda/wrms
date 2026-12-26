@@ -1,6 +1,16 @@
 /** Aturan checklist serah terima QC -> Stock Control (Issue #67). Murni, aman di client. */
 import { z } from 'zod';
+import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { isAlreadyStored, type SettlementItem } from '@/lib/order-settlement';
+
+/** Belum ada peran khusus Stock Control, jadi petugasnya memakai peran ini. */
+const SC_RECEIVER_ROLES: string[] = ['OPERATOR', 'WAREHOUSE_LEAD'];
+
+/** Boleh dipilih sebagai penerima manifest yang diserahkan `handedOverById`. */
+export const canReceiveForSc = (user: { id: string; role: string }, handedOverById: string | null) =>
+    SC_RECEIVER_ROLES.includes(user.role) && user.id !== handedOverById;
+
+export const OWN_MANIFEST_MESSAGE = 'Barang ini Anda serahkan sendiri, jadi harus dicocokkan petugas lain.';
 
 export const MISMATCH_REASONS = ['QTY', 'ITEM', 'WEIGHT'] as const;
 export type MismatchReason = (typeof MISMATCH_REASONS)[number];
@@ -13,7 +23,10 @@ export const MISMATCH_REASON_LABELS: Record<MismatchReason, string> = {
 
 const orderId = z.string().min(1, 'ID RMA wajib diisi.');
 const countedQty = z.number().int('Qty harus bilangan bulat.').nonnegative('Qty tidak boleh negatif.');
-const reweighedKg = z.number().positive('Berat timbang ulang harus lebih dari 0.');
+const reweighedKg = z
+    .number()
+    .positive('Berat timbang ulang harus lebih dari 0.')
+    .max(MAX_WEIGHT_KG, `Berat timbang ulang maksimal ${MAX_WEIGHT_KG} kg.`);
 const note = (message: string) => z.string().trim().min(1, message).max(500, 'Catatan maksimal 500 karakter.');
 
 export const checklistEntrySchema = z.discriminatedUnion('result', [
@@ -82,9 +95,12 @@ export function judgeChecklistEntry(
         }
         return { status: 'MATCHED', actualQty: entry.countedQty, actualWeightKg: null, notes: null };
     }
+    if (entry.reasons.includes('WEIGHT') && expected.weightKg === null) {
+        throw new Error(`RMA ${rmaNumber} tidak ditimbang saat diserahkan, jadi beratnya tidak bisa dibandingkan.`);
+    }
     const details = entry.reasons.map((reason) => {
         if (reason === 'QTY') return `Qty: data ${expected.quantity}, fisik ${entry.countedQty}`;
-        if (reason === 'WEIGHT') return `Berat: data ${expected.weightKg ?? '-'} kg, timbang ulang ${entry.reweighedKg} kg`;
+        if (reason === 'WEIGHT') return `Berat: data ${expected.weightKg} kg, timbang ulang ${entry.reweighedKg} kg`;
         return MISMATCH_REASON_LABELS[reason];
     });
     return {

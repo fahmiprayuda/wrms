@@ -1,5 +1,6 @@
 import { lockSequence } from '@/lib/sequence-lock';
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
+import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { koliMixReason } from '@/lib/koli';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
@@ -48,7 +49,7 @@ export type ProcessPackerReceiptInput = z.input<typeof processPackerReceiptSchem
 const weightKg = z.coerce
     .number({ error: 'Berat koli wajib diisi.' })
     .positive('Berat koli harus lebih dari 0 kg.')
-    .max(1000, 'Berat koli maksimal 1000 kg.');
+    .max(MAX_WEIGHT_KG, `Berat koli maksimal ${MAX_WEIGHT_KG} kg.`);
 
 export const recordPackingSchema = z.object({
     returnItemIds: z.array(z.string()).min(1, 'Minimal 1 barang untuk dikemas dalam 1 paket.'),

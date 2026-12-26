@@ -4,6 +4,8 @@ import { WarehouseHandoverService } from '@/services/warehouse-handover-service'
 import { PackerService } from '@/services/packer-service';
 import { InvestigationService } from '@/services/investigation-service';
 import { auth } from '@/lib/auth';
+import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { canReceiveForSc } from '@/lib/sc-checklist';
 import { QcHandoverLanes } from '@/components/warehouse-handover/qc-handover-lanes';
 
 export const metadata = {
@@ -41,13 +43,19 @@ export default async function QcHandoverPage() {
     RlExecutionService.getReQcAwaitingReturn(),
   ]);
 
+  const currentUserId = await resolveAuthenticatedUserId(session);
+
   return (
     <QcHandoverLanes
-      initialReadyOrders={readyOrders}
-      initialManifests={manifests}
+      stockControl={{
+        readyOrders,
+        manifests,
+        receivers: staff.filter((u) => canReceiveForSc(u, currentUserId)).map(({ id, name }) => ({ id, name })),
+        checklists,
+        discrepancies,
+        currentUserId,
+      }}
       staff={staff}
-      checklists={checklists}
-      initialDiscrepancies={discrepancies}
       packerPendingItems={packerPending}
       packerStaff={packerStaff}
       packerWaitingManifests={packerManifests.waiting}
