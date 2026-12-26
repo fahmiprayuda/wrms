@@ -449,7 +449,6 @@ export class InspectionService {
         qcHandoverManifest: {
           select: {
             manifestNumber: true,
-            handedOverBy: { select: { name: true } },
           },
         },
         qcReceivedBy: {
@@ -464,7 +463,6 @@ export class InspectionService {
               select: {
                 manifestNumber: true,
                 completedAt: true,
-                handedOverBy: { select: { name: true } },
               },
             },
             qcReceivedBy: {
@@ -479,9 +477,6 @@ export class InspectionService {
               },
             },
           },
-        },
-        receivedBy: {
-          select: { name: true, email: true },
         },
       },
     });

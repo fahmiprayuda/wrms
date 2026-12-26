@@ -17,7 +17,7 @@ interface ReportMissingProps extends MissingReport {
   onReported: (message: string) => void;
 }
 
-function ReportMissingDialog({
+export function ReportMissingDialog({
   returnOrderId, shipmentId, rmaNumber, trackingNumber, blockedReason, onReported, onClose,
 }: ReportMissingProps & { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
