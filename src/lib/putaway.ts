@@ -1,37 +1,12 @@
 /** Aturan putaway barang yang sudah diterima Stock Control (Issue #67). Murni, aman di client. */
 import { z } from 'zod';
 
-export const STORAGE_DISPOSITIONS = ['RESTOCK', 'CLEARANCE_SALE', 'QUARANTINE', 'SCRAP'] as const;
-export type StorageDisposition = (typeof STORAGE_DISPOSITIONS)[number];
-
-export const STORAGE_DISPOSITION_LABELS: Record<StorageDisposition, string> = {
-    RESTOCK: 'Restock',
-    CLEARANCE_SALE: 'Clearance Sale',
-    QUARANTINE: 'Karantina',
-    SCRAP: 'Scrap',
-};
-
-const QC_ACTION_TO_DISPOSITION: Record<string, StorageDisposition> = {
-    RETURN_TO_WH: 'RESTOCK',
-    SEND_TO_SC: 'QUARANTINE',
-    CLAIM_LOGISTICS: 'QUARANTINE',
-    DESTROY_SCRAP: 'SCRAP',
-};
-
-/** null berarti SC harus memilih sendiri (action kosong atau buatan Super Admin). */
-export function resolveStorageDisposition(qcActionCode: string | null | undefined): StorageDisposition | null {
-    const key = qcActionCode?.trim().toUpperCase() ?? '';
-    return Object.hasOwn(QC_ACTION_TO_DISPOSITION, key) ? QC_ACTION_TO_DISPOSITION[key] : null;
-}
-
 export const putawaySchema = z.object({
     items: z
         .array(
             z.object({
                 returnItemId: z.string().min(1, 'ID barang wajib diisi.'),
                 destinationBinId: z.string().min(1, 'Bin tujuan wajib dipilih.'),
-                /** Hanya dipakai bila action QC tidak punya disposisi otomatis. */
-                actionType: z.enum(STORAGE_DISPOSITIONS).optional(),
             })
         )
         .min(1, 'Pilih minimal satu barang.')

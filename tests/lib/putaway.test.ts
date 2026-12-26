@@ -1,22 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { isWaitingPutaway, putawaySchema, resolveStorageDisposition, suggestBins, type PutawayState } from '@/lib/putaway';
+import { isWaitingPutaway, putawaySchema, suggestBins, type PutawayState } from '@/lib/putaway';
 
 const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
-
-describe('resolveStorageDisposition', () => {
-    it('memetakan action QC ke disposisi', () => {
-        expect(resolveStorageDisposition('RETURN_TO_WH')).toBe('RESTOCK');
-        expect(resolveStorageDisposition('SEND_TO_SC')).toBe('QUARANTINE');
-        expect(resolveStorageDisposition('CLAIM_LOGISTICS')).toBe('QUARANTINE');
-        expect(resolveStorageDisposition(' destroy_scrap ')).toBe('SCRAP');
-    });
-
-    it('menyerahkan ke SC bila action kosong, buatan sendiri, atau ship-out', () => {
-        for (const code of [null, '', 'ACTION_BARU', 'constructor', 'RETURN_TO_MP']) {
-            expect(resolveStorageDisposition(code)).toBeNull();
-        }
-    });
-});
 
 describe('suggestBins', () => {
     const bins = [
@@ -77,10 +62,9 @@ describe('isWaitingPutaway', () => {
 
 describe('putawaySchema', () => {
     const row = { returnItemId: 'i1', destinationBinId: 'b1' };
-    it('menolak daftar kosong, barang ganda, dan disposisi ship-out', () => {
+    it('menolak daftar kosong dan barang ganda', () => {
         expect(putawaySchema.safeParse({ items: [row] }).success).toBe(true);
         expect(putawaySchema.safeParse({ items: [] }).success).toBe(false);
         expect(putawaySchema.safeParse({ items: [row, row] }).success).toBe(false);
-        expect(putawaySchema.safeParse({ items: [{ ...row, actionType: 'RETURN_TO_CUSTOMER' }] }).success).toBe(false);
     });
 });

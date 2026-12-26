@@ -18,4 +18,6 @@ export const BINS = [
   { code: 'LOG-01-01-01', label: 'Keep Log Rack', binType: BinType.KEEP_LOG, capacity: 50, zone: 1, rack: 1, level: 1 },
   { code: 'WH-01-01-01', label: 'Keep WH Rack', binType: BinType.KEEP_WH, capacity: 50, zone: 1, rack: 1, level: 1 },
   { code: 'PO-01-01-01', label: 'Keep PO Rack', binType: BinType.KEEP_PO, capacity: 50, zone: 1, rack: 1, level: 1 },
+  { code: 'BKP-01-01-01', label: 'BKP Rack', binType: BinType.BKP, capacity: 50, zone: 1, rack: 1, level: 1 },
+  { code: 'MPI-01-01-01', label: 'MP International Rack', binType: BinType.MP_INTERNATIONAL, capacity: 50, zone: 1, rack: 1, level: 1 },
 ];

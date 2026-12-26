@@ -21,12 +21,19 @@ describe('parseCsv', () => {
 });
 
 describe('parseMasterImport', () => {
-    it('menggabungkan baris per RMA dan mempertahankan digit AWB', () => {
-        const { orders, rejected } = parse(row(), row({ 9: 'SKU-2' }));
+    it('membaca satu RMA per baris dan mempertahankan digit AWB', () => {
+        const { orders, rejected } = parse(row());
         expect(rejected).toEqual([]);
         expect(orders).toHaveLength(1);
         expect(orders[0]).toMatchObject({ rmaNumber: 'RMA1', trackingNumber: 'JNE0012345678901234', expectedKoli: 1 });
-        expect(orders[0].items.map((i) => [i.sku, i.ownershipType])).toEqual([['SKU-1', 'FIRST_PARTY'], ['SKU-2', 'FIRST_PARTY']]);
+        expect(orders[0].items.map((i) => [i.sku, i.ownershipType])).toEqual([['SKU-1', 'FIRST_PARTY']]);
+    });
+
+    it('menolak RMA yang berisi lebih dari satu SKU (Issue #89)', () => {
+        const { orders, rejected } = parse(row(), row({ 9: 'SKU-2' }));
+        expect(orders).toEqual([]);
+        expect(rejected.map((r) => r.row)).toEqual([2, 3]);
+        expect(rejected[1].reason).toContain('satu SKU');
     });
 
     it('menolak seluruh RMA bila satu barisnya salah', () => {

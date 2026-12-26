@@ -3,7 +3,6 @@ import {
   loginSchema,
   createReturnOrderSchema,
   createReturnItemSchema,
-  createInspectionSchema,
 } from '@/lib/validators/schemas';
 
 describe('Zod Validators', () => {
@@ -146,63 +145,6 @@ describe('Zod Validators', () => {
 
     it('quantity desimal harus ditolak', () => {
       const result = createReturnItemSchema.safeParse({ ...valid1P, quantity: 2.5 });
-      expect(result.success).toBe(false);
-    });
-  });
-
-  // ─── Inspection Schema ───
-  describe('createInspectionSchema', () => {
-    const validInspection = {
-      returnItemId: 'clxyz123abc',
-      grade: 'GRADE_A' as const,
-      physicalCondition: 'Kondisi mulus, segel utuh.',
-      sealIntact: true,
-      matchesDescription: true,
-    };
-
-    it('valid minimal inspection harus lolos', () => {
-      const result = createInspectionSchema.safeParse(validInspection);
-      expect(result.success).toBe(true);
-    });
-
-    it('valid full inspection (dengan foto & notes) harus lolos', () => {
-      const result = createInspectionSchema.safeParse({
-        ...validInspection,
-        photoUrls: ['https://cdn.wrms.id/photo1.jpg', 'https://cdn.wrms.id/photo2.jpg'],
-        notes: 'Barang OK.',
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('grade invalid harus ditolak', () => {
-      const result = createInspectionSchema.safeParse({
-        ...validInspection,
-        grade: 'GRADE_Z',
-      });
-      expect(result.success).toBe(false);
-    });
-
-    it('physicalCondition kosong harus ditolak', () => {
-      const result = createInspectionSchema.safeParse({
-        ...validInspection,
-        physicalCondition: '',
-      });
-      expect(result.success).toBe(false);
-    });
-
-    it('photoUrls dengan format URL invalid harus ditolak', () => {
-      const result = createInspectionSchema.safeParse({
-        ...validInspection,
-        photoUrls: ['bukan-url-valid'],
-      });
-      expect(result.success).toBe(false);
-    });
-
-    it('lebih dari 10 foto harus ditolak', () => {
-      const result = createInspectionSchema.safeParse({
-        ...validInspection,
-        photoUrls: Array.from({ length: 11 }, (_, i) => `https://cdn.wrms.id/photo${i}.jpg`),
-      });
       expect(result.success).toBe(false);
     });
   });

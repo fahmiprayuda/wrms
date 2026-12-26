@@ -3,6 +3,7 @@
 import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState, useRef, useEffect } from 'react';
+import { destinationLabel } from '@/lib/qc-form';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -44,7 +45,6 @@ interface ReadyQueueEntry {
   sku: string;
   quantity: number;
   qcCategoryLabel: string;
-  qcActionLabel: string;
   qcNotes: string;
   inspectorName: string;
 }
@@ -107,9 +107,8 @@ function flattenReadyOrders(orders: ReadyScOrder[]): ReadyQueueEntry[] {
         productName: firstItem?.productName || '—',
         sku: firstItem?.sku || '—',
         quantity: firstItem?.quantity || 1,
-        qcCategoryLabel: latestRec.qcCategoryLabel || latestRec.grade || '—',
-        qcActionLabel: latestRec.qcActionLabel || '—',
-        qcNotes: latestRec.notes || '',
+        qcCategoryLabel: destinationLabel(latestRec),
+        qcNotes: latestRec.notes || latestRec.physicalCondition,
         inspectorName: latestRec.inspector?.name || 'Petugas QC',
       },
     ];
@@ -596,9 +595,6 @@ export function QcScHandoverView({
                         <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
                           {entry.qcCategoryLabel}
                         </span>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          → {entry.qcActionLabel}
-                        </div>
                       </td>
                       <td className="py-2.5 px-4 max-w-[200px] text-[11px] text-slate-600">
                         {entry.qcNotes ? (

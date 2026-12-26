@@ -14,147 +14,9 @@ import {
 } from 'lucide-react';
 import { GradeBadge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { generateBarcodeSvgString } from '@/lib/barcode';
-
-function formatDateTime(val?: string | Date | null) {
-  if (!val) return '—';
-  return new Date(val).toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Jakarta',
-  });
-}
-
-function getShipmentLabel(shipment?: QcResultRecord['shipment']) {
-  if (!shipment) return 'Main';
-  if (shipment.shipmentType === 'RETURN_FROM_SC') {
-    return `Return from SC #${shipment.shipmentSeq}`;
-  }
-  if (shipment.shipmentType === 'RETURN_FROM_MP') {
-    return `Return from MP #${shipment.shipmentSeq}`;
-  }
-  if (shipment.shipmentType === 'SUPPLEMENTARY') {
-    return `Follow-up #${shipment.shipmentSeq}`;
-  }
-  return 'Main';
-}
-
-export function printQcResultSlip(record: QcResultRecord) {
-  const { order, item } = record;
-
-  const barcodeSvg = generateBarcodeSvgString(order.rmaNumber, {
-    height: 44,
-    barWidth: 1.7,
-  });
-
-  const escapeHtml = (val: unknown) =>
-    String(val ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-
-  const arrivalLabel = getShipmentLabel(record.shipment);
-  const inspectedAtText = formatDateTime(record.inspectedAt);
-
-  const htmlContent = `
-    <!DOCTYPE html>
-    <html lang="id">
-    <head>
-      <meta charset="utf-8" />
-      <title>QC Result - ${escapeHtml(order.rmaNumber)}</title>
-      <style>
-        body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 20px; font-size: 12px; }
-        .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
-        .title { font-size: 16px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; }
-        .subtitle { font-size: 11px; color: #475569; margin-top: 3px; }
-        .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 2px; }
-        .val { font-size: 12px; font-weight: 600; color: #0f172a; }
-        .highlight { background: #f8fafc; border: 1.5px solid #0f172a; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-        .row { display: flex; margin-bottom: 4px; }
-        .row-k { width: 130px; color: #475569; flex-shrink: 0; }
-        .row-v { font-weight: 600; color: #0f172a; }
-        .sig-box { margin-top: 20px; display: flex; justify-content: flex-end; }
-        .sig { width: 220px; text-align: center; }
-        .sig-line { border-top: 1px solid #0f172a; margin-top: 46px; padding-top: 4px; font-weight: bold; }
-        @media print { body { margin: 8px; } }
-      </style>
-    </head>
-    <body>
-      <div class="header">
-        <div>
-          <div class="title">Hasil Pemeriksaan QC (QC Result)</div>
-          <div class="subtitle">Kedatangan: ${escapeHtml(arrivalLabel)} • ${escapeHtml(inspectedAtText)}</div>
-        </div>
-        <div>${barcodeSvg}</div>
-      </div>
-
-      <div class="box">
-        <div class="row"><div class="row-k">Nama Produk</div><div class="row-v">: ${escapeHtml(item.productName)}</div></div>
-        <div class="row"><div class="row-k">SKU</div><div class="row-v">: ${escapeHtml(item.sku)}</div></div>
-        <div class="row"><div class="row-k">Qty</div><div class="row-v">: ${escapeHtml(item.quantity)} pcs</div></div>
-        <div class="row"><div class="row-k">No. RMA</div><div class="row-v">: ${escapeHtml(order.rmaNumber)}</div></div>
-        <div class="row"><div class="row-k">No. Order ID-Item</div><div class="row-v">: ${escapeHtml(order.orderItemId || '—')}</div></div>
-        <div class="row"><div class="row-k">Alasan Return</div><div class="row-v">: ${escapeHtml(order.notes || '—')}</div></div>
-      </div>
-
-      <div class="highlight">
-        <div class="grid2">
-          <div>
-            <div class="label">Kategori Hasil QC (Kelompok Storage)</div>
-            <div class="val" style="font-size: 14px;">${escapeHtml(record.qcCategoryLabel || record.grade || '—')}</div>
-          </div>
-          <div>
-            <div class="label">Action Tindak Lanjut Barang</div>
-            <div class="val" style="font-size: 14px;">${escapeHtml(record.qcActionLabel || '—')}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="box">
-        <div class="grid2" style="margin-bottom: 8px;">
-          <div><div class="label">Kondisi Segel</div><div class="val">${record.sealIntact ? 'Segel Utuh' : 'Segel Terbuka / Rusak'}</div></div>
-          <div><div class="label">Kesesuaian Barang</div><div class="val">${record.matchesDescription ? 'Sesuai Deskripsi' : 'Tidak Sesuai'}</div></div>
-        </div>
-        <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0;">
-          <div class="label">Deskripsi Hasil Pengecekan Fisik</div>
-          <div>${escapeHtml(record.physicalCondition || '—')}</div>
-        </div>
-        ${
-          record.notes
-            ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0;">
-                <div class="label">Catatan Tambahan QC</div>
-                <div>${escapeHtml(record.notes)}</div>
-              </div>`
-            : ''
-        }
-      </div>
-
-      <div class="sig-box">
-        <div class="sig">
-          <div class="label">Diperiksa Oleh (Tim QC)</div>
-          <div class="sig-line">${escapeHtml(record.inspector?.name || 'Petugas QC')}</div>
-        </div>
-      </div>
-
-      <script>
-        window.onload = function() { window.print(); };
-      </script>
-    </body>
-    </html>
-  `;
-
-  const win = window.open('', '_blank', 'width=820,height=700');
-  if (win) {
-    win.document.write(htmlContent);
-    win.document.close();
-  }
-}
+import { QcCheckList } from '@/components/inspection/qc-check-list';
+import { describeChecks, destinationLabel } from '@/lib/qc-form';
+import { arrivalLabel as getShipmentLabel, formatInspectedAt as formatDateTime, printQcResultSlip } from '@/lib/qc-slip';
 
 const editHref = (rec: QcResultRecord) => {
   const params = new URLSearchParams({ itemId: rec.item.id, from: 'qc-results' });
@@ -202,7 +64,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                 <th className="py-3 px-3">RMA Code</th>
                 <th className="py-3 px-3">Product Name</th>
                 <th className="py-3 px-3 text-center">Quantity</th>
-                <th className="py-3 px-3">QC Category &amp; Action</th>
+                <th className="py-3 px-3">Destination</th>
                 <th className="py-3 px-3">QC Inspector</th>
                 <th className="py-3 px-3">Inspected At</th>
                 <th className="py-3 px-3">Status</th>
@@ -245,23 +107,20 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                         </div>
                       </td>
                       <td className="py-3 px-3 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                        {item.quantity || 1}
+                        {rec.physicalQuantity ?? item.quantity}
+                        {rec.physicalQuantity !== null && rec.physicalQuantity !== rec.systemQuantity && (
+                          <div className="font-sans text-[10px] font-semibold text-amber-700">sistem {rec.systemQuantity}</div>
+                        )}
                       </td>
                       <td className="py-3 px-3">
-                        {rec.qcCategoryLabel ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[10px] font-semibold">
-                              {rec.qcCategoryLabel}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(rec.qcCategoryLabel || rec.qcActionLabel) && (
+                            <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-[#0A66C2] border border-blue-200 text-[11px] font-semibold">
+                              {destinationLabel(rec)}
                             </span>
-                            {rec.qcActionLabel && (
-                              <div className="text-[10px] text-slate-500">
-                                → {rec.qcActionLabel}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
+                          )}
                           <GradeBadge grade={rec.grade} />
-                        )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap font-medium text-slate-800">
                         <span className="inline-flex items-center gap-1.5">
@@ -369,7 +228,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Quantity</dt>
                   <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                    {selectedRecord.item.quantity ?? '—'}
+                    {selectedRecord.systemQuantity ?? selectedRecord.item.quantity}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
@@ -386,49 +245,16 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                 </div>
               </dl>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40">
-                  <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                    QC Result Category (Storage Group)
-                  </span>
-                  <span className="text-sm font-bold text-[#0A66C2]">
-                    {selectedRecord.qcCategoryLabel || selectedRecord.grade || '—'}
-                  </span>
-                </div>
-                <div className="p-3 rounded-md border border-slate-200 bg-emerald-50/40">
-                  <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                    Follow-up Action
-                  </span>
-                  <span className="text-sm font-bold text-emerald-700">
-                    {selectedRecord.qcActionLabel || '—'}
-                  </span>
-                </div>
+              <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40 flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-[#0A66C2]">{destinationLabel(selectedRecord)}</span>
+                <GradeBadge grade={selectedRecord.grade} />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-2.5 rounded border border-slate-200">
-                  <span className="text-[10px] uppercase text-slate-500 block">
-                    Seal Condition
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {selectedRecord.sealIntact ? 'Seal Intact' : 'Seal Broken / Open'}
-                  </span>
-                </div>
-                <div className="p-2.5 rounded border border-slate-200">
-                  <span className="text-[10px] uppercase text-slate-500 block">
-                    Item Match
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {selectedRecord.matchesDescription
-                      ? 'Matches Description'
-                      : 'Does Not Match'}
-                  </span>
-                </div>
-              </div>
+              <QcCheckList record={selectedRecord} />
 
               <div className="p-3 rounded border border-slate-200 space-y-1">
                 <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                  Physical Inspection Description
+                  QC Notes
                 </span>
                 <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
                   {selectedRecord.physicalCondition || '—'}
@@ -481,7 +307,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                       <li key={h.id} className="p-3 space-y-1 text-slate-700">
                         <p className="flex flex-wrap justify-between gap-2">
                           <strong className="text-slate-900">
-                            {h.qcCategoryLabel || h.grade} → {h.qcActionLabel || '—'}
+                            {destinationLabel(h)}
                           </strong>
                           <span>
                             {h.inspector.name} · {formatDateTime(h.inspectedAt)}
@@ -489,8 +315,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                         </p>
                         <p className="whitespace-pre-wrap">{h.physicalCondition}</p>
                         <p className="text-slate-500">
-                          {h.sealIntact ? 'Segel utuh' : 'Segel rusak'} ·{' '}
-                          {h.matchesDescription ? 'Sesuai deskripsi' : 'Tidak sesuai deskripsi'} · {h.photoUrls.length} foto
+                          {describeChecks(h).map((c) => `${c.label}: ${c.value}`).join(' · ')} · {h.photoUrls.length} foto
                           {h.notes ? ` · ${h.notes}` : ''}
                         </p>
                       </li>

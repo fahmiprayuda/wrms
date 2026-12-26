@@ -29,6 +29,8 @@ import {
   GradeBadge,
   DispositionBadge,
 } from '@/components/ui/badge';
+import { QcCheckList } from '@/components/inspection/qc-check-list';
+import { destinationLabel } from '@/lib/qc-form';
 
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
@@ -51,6 +53,7 @@ function getShipmentLabel(shipmentType?: string, seq?: number) {
   if (!shipmentType || shipmentType === 'MAIN') return 'Main';
   if (shipmentType === 'RETURN_FROM_SC') return `Return from SC #${seq || 2}`;
   if (shipmentType === 'RETURN_FROM_MP') return `Return from MP #${seq || 2}`;
+  if (shipmentType === 'EXCHANGE_REPLACEMENT') return `Exchange #${seq || 2}`;
   return `Follow-up #${seq || 2}`;
 }
 
@@ -149,10 +152,9 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
           timestamp: rec.inspectedAt,
           actorLabel: 'Eksekutor QC',
           actorName: rec.inspector?.name || 'Petugas QC',
-          badge: rec.qcCategoryLabel ? (
+          badge: rec.qcCategoryLabel || rec.qcActionLabel ? (
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0A66C2]">
-              {rec.qcCategoryLabel}
-              {rec.qcActionLabel ? ` → ${rec.qcActionLabel}` : ''}
+              {destinationLabel(rec)}
             </span>
           ) : (
             <GradeBadge grade={rec.grade} />
@@ -247,10 +249,9 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
         timestamp: rec.inspectedAt,
         actorLabel: 'Eksekutor QC',
         actorName: rec.inspector?.name || 'Petugas QC',
-        badge: rec.qcCategoryLabel ? (
+        badge: rec.qcCategoryLabel || rec.qcActionLabel ? (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0A66C2]">
-            {rec.qcCategoryLabel}
-            {rec.qcActionLabel ? ` → ${rec.qcActionLabel}` : ''}
+            {destinationLabel(rec)}
           </span>
         ) : (
           <GradeBadge grade={rec.grade} />
@@ -534,9 +535,9 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         {entry.record ? (
-                          entry.record.qcCategoryLabel ? (
+                          entry.record.qcCategoryLabel || entry.record.qcActionLabel ? (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
-                              {entry.record.qcCategoryLabel}
+                              {destinationLabel(entry.record)}
                             </span>
                           ) : (
                             <GradeBadge grade={entry.record.grade} />
@@ -687,51 +688,18 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40">
-                      <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                        QC Result Category (Storage Group)
-                      </span>
-                      <span className="text-sm font-bold text-[#0A66C2]">
-                        {selectedQcModal.record.qcCategoryLabel ||
-                          selectedQcModal.record.grade ||
-                          '—'}
-                      </span>
-                    </div>
-                    <div className="p-3 rounded-md border border-slate-200 bg-emerald-50/40">
-                      <span className="text-[10px] uppercase font-semibold text-slate-500 block mb-1">
-                        Follow-up Action
-                      </span>
-                      <span className="text-sm font-bold text-emerald-700">
-                        {selectedQcModal.record.qcActionLabel || '—'}
-                      </span>
-                    </div>
+                  <div className="p-3 rounded-md border border-slate-200 bg-blue-50/40 flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-[#0A66C2]">
+                      {destinationLabel(selectedQcModal.record)}
+                    </span>
+                    <GradeBadge grade={selectedQcModal.record.grade} />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="p-2.5 rounded border border-slate-200">
-                      <span className="text-[10px] uppercase text-slate-500 block">
-                        Seal Condition
-                      </span>
-                      <span className="font-semibold text-slate-800">
-                        {selectedQcModal.record.sealIntact ? 'Seal Intact' : 'Seal Broken / Open'}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded border border-slate-200">
-                      <span className="text-[10px] uppercase text-slate-500 block">
-                        Item Match
-                      </span>
-                      <span className="font-semibold text-slate-800">
-                        {selectedQcModal.record.matchesDescription
-                          ? 'Matches Description'
-                          : 'Does Not Match'}
-                      </span>
-                    </div>
-                  </div>
+                  <QcCheckList record={selectedQcModal.record} />
 
                   <div className="p-3 rounded border border-slate-200 space-y-1">
                     <span className="text-[10px] uppercase font-semibold text-slate-500 block">
-                      Physical Inspection Description
+                      QC Notes
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
                       {selectedQcModal.record.physicalCondition || '—'}

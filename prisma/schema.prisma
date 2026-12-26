@@ -82,6 +82,7 @@ enum DispositionType {
   RETURN_TO_CUSTOMER
   QUARANTINE
   SCRAP
+  STORED /// Disimpan di gudang, tindak lanjutnya menunggu instruksi RL (Issue #89)
 }
 
 enum BinType {
@@ -97,6 +98,20 @@ enum BinType {
   KEEP_LOG
   KEEP_WH
   KEEP_PO
+  BKP /// Barang kembali pulang: sudah dikirim ke merchant/customer lalu balik lagi
+  MP_INTERNATIONAL /// Dikumpulkan sampai dijadwalkan RL
+}
+
+/// Jenis barang menurut QC (Issue #89)
+enum GoodsType {
+  CG /// Consumer goods
+  NCG /// Non consumer goods
+}
+
+enum FunctionCheck {
+  NORMAL
+  FAULTY
+  NOT_TESTED
 }
 
 enum PackingStatus {
@@ -800,7 +815,15 @@ model InspectionRecord {
   qcActionLabel      String? /// Snapshot label action saat diinspeksi
   physicalCondition  String
   sealIntact         Boolean
-  matchesDescription Boolean
+  matchesDescription Boolean /// Sesuai alasan retur customer
+  // Hasil cek Issue #89. NULL untuk hasil QC sebelumnya.
+  matchesSystem      Boolean? /// Barang sesuai data sistem
+  systemQuantity     Int? /// Qty menurut sistem sebelum dikoreksi QC
+  physicalQuantity   Int? /// Qty fisik; disalin ke ReturnItem.quantity
+  goodsType          GoodsType?
+  itemDamaged        Boolean?
+  functionCheck      FunctionCheck?
+  isComplete         Boolean? /// Kelengkapan barang
   photoUrls          String[]
   notes              String?
   inspectedAt        DateTime        @default(now())

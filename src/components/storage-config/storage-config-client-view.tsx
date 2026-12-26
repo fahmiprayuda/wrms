@@ -18,6 +18,8 @@ const BIN_TYPE_OPTIONS = [
     { value: 'KEEP_LOG', label: 'Keep Log', prefix: 'LOG' },
     { value: 'KEEP_WH', label: 'Keep WH', prefix: 'WH' },
     { value: 'KEEP_PO', label: 'Keep PO', prefix: 'PO' },
+    { value: 'BKP', label: 'BKP', prefix: 'BKP' },
+    { value: 'MP_INTERNATIONAL', label: 'MP International', prefix: 'MPI' },
 ];
 
 function previewCode(binType: string, zone: string, rack: string, level: string) {

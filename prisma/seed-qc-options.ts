@@ -8,12 +8,12 @@ export const DEFAULT_QC_OPTIONS: Array<{
   defaultBinType: BinType | null;
   sortOrder: number;
 }> = [
-    // ─── Kategori Hasil QC ───
+    // ─── Storage untuk barang yang disimpan ───
     {
       optionType: QcOptionType.CATEGORY,
       code: 'NOT_MATCH',
       label: 'Notmatch',
-      description: 'Barang aktual tidak sesuai dengan yang dipesan',
+      description: 'Tidak sesuai pesanan: qty kurang/lebih, beda ukuran, beda warna',
       defaultBinType: BinType.NOT_MATCH,
       sortOrder: 1,
     },
@@ -21,7 +21,7 @@ export const DEFAULT_QC_OPTIONS: Array<{
       optionType: QcOptionType.CATEGORY,
       code: 'KEEP_LOG',
       label: 'Keep Log',
-      description: 'Barang damage — arah keputusan klaim logistik / destroy',
+      description: 'Barang rusak, CG maupun NCG',
       defaultBinType: BinType.KEEP_LOG,
       sortOrder: 2,
     },
@@ -29,7 +29,7 @@ export const DEFAULT_QC_OPTIONS: Array<{
       optionType: QcOptionType.CATEGORY,
       code: 'KEEP_WH',
       label: 'Keep WH',
-      description: 'Barang milik gudang & akan dikembalikan ke WH',
+      description: 'Barang milik WH, akan dikembalikan ke WH',
       defaultBinType: BinType.KEEP_WH,
       sortOrder: 3,
     },
@@ -37,59 +37,43 @@ export const DEFAULT_QC_OPTIONS: Array<{
       optionType: QcOptionType.CATEGORY,
       code: 'KEEP_PO',
       label: 'Keep PO',
-      description: 'Produk merchant / PO seller — DIAM di storage dulu, baru keluar kalau ada request penurunan dari RL (bukan ship-out langsung)',
+      description: 'Barang merchant yang masih bagus',
       defaultBinType: BinType.KEEP_PO,
       sortOrder: 4,
     },
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'BKP',
+      label: 'BKP',
+      description: 'Barang kembali pulang: sudah dikirim ke merchant/customer lalu balik lagi',
+      defaultBinType: BinType.BKP,
+      sortOrder: 5,
+    },
+    {
+      optionType: QcOptionType.CATEGORY,
+      code: 'MP_INTERNATIONAL',
+      label: 'MP International',
+      description: 'Dikumpulkan dulu sampai dijadwalkan RL',
+      defaultBinType: BinType.MP_INTERNATIONAL,
+      sortOrder: 6,
+    },
 
-    // ─── Action Tindak Lanjut Barang ───
+    // ─── Langsung ke Packer. Tindak lanjut lainnya lewat tiket RL (Issue #89). ───
     {
       optionType: QcOptionType.ACTION,
-      code: 'RETURN_TO_WH',
-      label: 'Kembali ke Gudang',
-      description: 'Dikembalikan ke stok gudang utama (WH)',
-      defaultBinType: BinType.RESTOCK,
+      code: 'RETURN_TO_MP',
+      label: 'Send MP',
+      description: 'Dikirim ke Merchant / Marketplace (MP)',
+      defaultBinType: BinType.OUTBOUND_STAGING,
       sortOrder: 1,
     },
     {
       optionType: QcOptionType.ACTION,
-      code: 'RETURN_TO_MP',
-      label: 'Kembali ke MP',
-      description: 'Dikembalikan ke Merchant / Marketplace (MP)',
-      defaultBinType: BinType.OUTBOUND_STAGING,
-      sortOrder: 2,
-    },
-    {
-      optionType: QcOptionType.ACTION,
       code: 'RETURN_TO_CUSTOMER',
-      label: 'Kembali ke Customer',
+      label: 'Send Cust',
       description: 'Dikirim kembali ke customer',
       defaultBinType: BinType.OUTBOUND_STAGING,
-      sortOrder: 3,
-    },
-    {
-      optionType: QcOptionType.ACTION,
-      code: 'SEND_TO_SC',
-      label: 'Ke Service Center',
-      description: 'Dijadwalkan perbaikan ke Service Center',
-      defaultBinType: BinType.QUARANTINE,
-      sortOrder: 4,
-    },
-    {
-      optionType: QcOptionType.ACTION,
-      code: 'CLAIM_LOGISTICS',
-      label: 'Klaim (Logistik / Insurance)',
-      description: 'Proses klaim kerusakan ke pihak logistik atau asuransi',
-      defaultBinType: BinType.QUARANTINE,
-      sortOrder: 5,
-    },
-    {
-      optionType: QcOptionType.ACTION,
-      code: 'DESTROY_SCRAP',
-      label: 'Destroy / Scrap',
-      description: 'Dimusnahkan (umumnya untuk consumer goods rusak / expired)',
-      defaultBinType: BinType.SCRAP,
-      sortOrder: 6,
+      sortOrder: 2,
     },
   ];
 
@@ -106,7 +90,7 @@ export async function seedQcOptions(prisma: PrismaClient) {
       create: opt,
     });
   }
-  console.log(`🏷️  Seeded ${DEFAULT_QC_OPTIONS.length} default QC Categories & Actions!`);
+  console.log(`🏷️  Seeded ${DEFAULT_QC_OPTIONS.length} default QC storages & ship-out actions!`);
 }
 
 const isDirectRun =

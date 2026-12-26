@@ -1,7 +1,8 @@
 import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { errorResponse, requireUser } from '@/lib/api-session';
+import { canInspect, INSPECT_ROLE_MESSAGE } from '@/lib/qc-form';
 import { InspectionService } from '@/services/inspection-service';
 
 export async function GET(req: NextRequest) {
@@ -42,18 +43,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
+  const user = await requireUser();
+  if (user.response) return user.response;
+  if (!canInspect(user.role)) return NextResponse.json({ error: INSPECT_ROLE_MESSAGE }, { status: 403 });
 
   try {
-    const body = await req.json();
-    const result = await InspectionService.recordInspection(body, userId);
+    const result = await InspectionService.recordInspection(await req.json(), user.userId);
 
     return NextResponse.json(
       {
@@ -64,9 +59,6 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error('Error in /api/inspection POST:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal menyimpan hasil inspeksi QC.') },
-      { status: 400 }
-    );
+    return errorResponse(error, 'Gagal menyimpan hasil inspeksi QC.');
   }
 }

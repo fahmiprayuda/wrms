@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
-import { InspectionGrade } from '@/types/domain';
+import { systemQuantityOf } from '@/lib/qc-form';
 import {
   ShipmentQcFormCard,
   type QcOptionItem,
@@ -15,11 +15,13 @@ import {
 } from '@/components/inspection/shipment-qc-form-card';
 
 interface InspectionFormClientViewProps {
-  initialOrder: ReturnOrderWithItems;
+  order: ReturnOrderWithItems;
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
   focusedShipmentId?: string | null;
   forceNewForm?: boolean;
+  /** Form dibuka kosong walaupun sudah ada hasil sebelumnya. */
+  startBlank?: boolean;
   /** Alasan terkunci per ID kedatangan; kunci '' untuk data lama tanpa kedatangan. */
   locks: Record<string, string | null>;
   /** Kedatangan yang bisa dilaporkan tidak ditemukan. */
@@ -41,16 +43,16 @@ function LockableForm({ lock, children }: { lock: string | null | undefined; chi
 }
 
 export function InspectionFormClientView({
-  initialOrder,
+  order,
   qcCategories,
   qcActions,
   focusedShipmentId,
   forceNewForm = false,
+  startBlank = false,
   locks,
   reports,
   returnHref,
 }: InspectionFormClientViewProps) {
-  const [order, setOrder] = useState<ReturnOrderWithItems>(initialOrder);
   const item = order.returnItems[0];
   const router = useRouter();
 
@@ -69,37 +71,6 @@ export function InspectionFormClientView({
       ? [allShipments[allShipments.length - 1]]
       : allShipments;
   const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
-
-  const handleFormSaved = (
-    _orderId: string,
-    itemId: string,
-    shipmentId: string | null,
-    grade: InspectionGrade,
-    physicalCondition: string,
-    savedRecord: NonNullable<ReturnOrderWithItems['returnItems'][number]['inspectionRecords']>[number]
-  ) => {
-    setOrder((prev) => ({
-      ...prev,
-      status: 'GRADED',
-      needsReQc: false,
-      reQcReason: null,
-      shipments: prev.shipments?.map((sh) =>
-        sh.id === shipmentId
-          ? { ...sh, inspectionRecords: [savedRecord, ...(sh.inspectionRecords || [])] }
-          : sh
-      ),
-      returnItems: prev.returnItems.map((it) =>
-        it.id === itemId
-          ? {
-              ...it,
-              currentGrade: grade,
-              conditionNotes: physicalCondition,
-              inspectionRecords: [savedRecord, ...(it.inspectionRecords || [])],
-            }
-          : it
-      ),
-    }));
-  };
 
   return (
     <div className="p-6 space-y-6 max-w-5xl mx-auto">
@@ -152,8 +123,8 @@ export function InspectionFormClientView({
             <span className="font-mono font-semibold text-slate-800">{item.sku}</span>
           </div>
           <div>
-            <span className="text-slate-500 font-medium">Qty :</span>{' '}
-            <span className="font-mono font-bold text-slate-900">{item.quantity} pcs</span>
+            <span className="text-slate-500 font-medium">Qty di sistem :</span>{' '}
+            <span className="font-mono font-bold text-slate-900">{systemQuantityOf(item, item.inspectionRecords ?? [])} pcs</span>
           </div>
           <div>
             <span className="text-slate-500 font-medium">No RMA :</span>{' '}
@@ -165,9 +136,9 @@ export function InspectionFormClientView({
               {order.orderItemId || '—'}
             </span>
           </div>
-          <div>
-            <span className="text-slate-500 font-medium">Alasan Return :</span>{' '}
-            <span className="text-slate-800 italic">{order.notes || '—'}</span>
+          <div className="sm:col-span-2 pt-2 border-t border-slate-200">
+            <span className="text-slate-500 font-medium">Alasan retur customer :</span>{' '}
+            <span className="font-semibold text-slate-900">{order.notes || '—'}</span>
           </div>
         </div>
 
@@ -206,9 +177,8 @@ export function InspectionFormClientView({
                   shipment={sh}
                   qcCategories={qcCategories}
                   qcActions={qcActions}
-                  forceNewForm={forceNewForm}
+                  startBlank={startBlank}
                   returnHref={returnHref}
-                  onSaved={handleFormSaved}
                 />
               </LockableForm>
             </div>
@@ -223,9 +193,8 @@ export function InspectionFormClientView({
                 shipment={null}
                 qcCategories={qcCategories}
                 qcActions={qcActions}
-                forceNewForm={forceNewForm}
+                startBlank={startBlank}
                 returnHref={returnHref}
-                onSaved={handleFormSaved}
               />
             </LockableForm>
           </>

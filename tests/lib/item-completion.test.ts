@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { canCompleteItemData, completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
+import { completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
 
 const item = { sku: ' SKU-1 ', productName: 'Kipas', quantity: 2, merchantName: '' };
 const parse = (tradeType: string, patch = {}) =>
@@ -21,6 +21,7 @@ describe('completeItemDataSchema', () => {
         expect(parse('TD', { productName: '' }).success).toBe(false);
         for (const quantity of [0, 1.5, NaN]) expect(parse('TD', { quantity }).success).toBe(false);
         expect(completeItemDataSchema.safeParse({ returnOrderId: 'o1', tradeType: 'TD', items: [] }).success).toBe(false);
+        expect(completeItemDataSchema.safeParse({ returnOrderId: 'o1', tradeType: 'TD', items: [item, item] }).success).toBe(false);
     });
 });
 
@@ -32,10 +33,7 @@ describe('itemCompletionBlock', () => {
         expect(itemCompletionBlock({ ...order, itemCount: 1 })).toContain('sudah lengkap');
         expect(itemCompletionBlock({ ...order, status: 'CANCELLED' })).toContain('dibatalkan');
         expect(itemCompletionBlock({ ...order, packageCase: 'OPEN' })).toContain('diinvestigasi');
+        expect(itemCompletionBlock({ ...order, masterSkuCount: 1 })).toBeNull();
+        expect(itemCompletionBlock({ ...order, masterSkuCount: 2 })).toContain('2 SKU');
     });
-});
-
-it('hanya peran pemeriksa QC yang bisa melengkapi data', () => {
-    expect(['QC_INSPECTOR', 'WAREHOUSE_LEAD', 'SUPER_ADMIN'].every(canCompleteItemData)).toBe(true);
-    expect(['OPERATOR', 'REVERSE_LOGISTIC', undefined, null].some(canCompleteItemData)).toBe(false);
 });

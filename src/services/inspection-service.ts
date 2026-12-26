@@ -1,6 +1,7 @@
-import type { Prisma, TradeType } from '@prisma/client';
+import type { InspectionRecord, Prisma, TradeType } from '@prisma/client';
 import { lockOrders, lockOrdersOfItems } from '@/lib/row-lock';
-import { canCompleteItemData, completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
+import { completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
+import { canInspect, createInspectionSchema, gradeFromChecks, systemQuantityOf } from '@/lib/qc-form';
 import { MasterDataService } from '@/services/master-data-service';
 import { canReceiveForQc } from '@/lib/qc-rejection';
 import { assertNotSharedAwb } from '@/services/shared-awb-guard';
@@ -11,10 +12,10 @@ import { currentItemsFirst } from '@/lib/qc-result';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
 import { prisma } from '@/lib/prisma';
-import { RmaStatus, InspectionGrade, type ItemOwnership } from '@/types/domain';
+import { RmaStatus, type ItemOwnership } from '@/types/domain';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
-import { createInspectionSchema, type CreateInspectionInput } from '@/lib/validators/schemas';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
+import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
 import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
 import { qcReceiveSchema, scannedCodeMatches, type QcReceiveInput } from '@/lib/qc-receive';
 import {
@@ -23,18 +24,7 @@ import {
 } from '@/services/investigation-service';
 
 export interface InspectionSubmissionResult {
-  inspectionRecord: {
-    id: string;
-    returnItemId: string;
-    inspectorId: string;
-    grade: InspectionGrade;
-    physicalCondition: string;
-    sealIntact: boolean;
-    matchesDescription: boolean;
-    photoUrls: string[];
-    notes: string | null;
-    inspectedAt: Date;
-  };
+  inspectionRecord: InspectionRecord;
   dispositionRecommendation: DispositionResult;
   rmaNumber: string;
   itemSku: string;
@@ -49,10 +39,11 @@ export class InspectionService {
    * dan State Machine (ADR-002) untuk transisi status RMA yang aman.
    */
   static async recordInspection(
-    input: CreateInspectionInput,
+    input: unknown,
     inspectorId: string
   ): Promise<InspectionSubmissionResult> {
     const validated = createInspectionSchema.parse(input);
+    const { checks, destination } = validated;
 
     return await prisma.$transaction(async (tx) => {
       // Kunci RMA supaya hasil QC tidak berubah bersamaan dengan serah terima ke SC atau Packer.
@@ -64,7 +55,7 @@ export class InspectionService {
         include: {
           ...qcLockItemInclude,
           returnOrder: { include: { shipments: qcLockOrderSelect.shipments } },
-          _count: { select: { inspectionRecords: true } },
+          inspectionRecords: { orderBy: { inspectedAt: 'desc' }, select: { systemQuantity: true } },
         },
       });
 
@@ -81,9 +72,29 @@ export class InspectionService {
         ? order.shipments.find((s) => s.id === validated.shipmentId)?.qcReceivedAt
         : order.qcReceivedAt;
       // Data lama yang sudah pernah dinilai bisa tidak punya catatan penerimaan.
-      if (!received && item._count.inspectionRecords === 0) {
+      if (!received && item.inspectionRecords.length === 0) {
         throw new Error(`Paket ${order.rmaNumber} belum di-scan terima QC, jadi belum bisa dinilai.`);
       }
+
+      // Label dibaca dari konfigurasi supaya hasil QC tidak bisa memuat pilihan yang tidak ada.
+      const isStorage = destination.type === 'STORAGE';
+      const option = await tx.qcConfigOption.findFirst({
+        where: {
+          optionType: isStorage ? 'CATEGORY' : 'ACTION',
+          code: isStorage ? destination.categoryCode : destination.actionCode,
+          isActive: true,
+        },
+      });
+      if (!option) throw new Error('Tujuan barang yang dipilih tidak aktif di QC Configuration. Muat ulang halaman.');
+      const target = {
+        qcCategoryCode: isStorage ? option.code : null,
+        qcCategoryLabel: isStorage ? option.label : null,
+        qcActionCode: isStorage ? null : option.code,
+        qcActionLabel: isStorage ? null : option.label,
+      };
+
+      const systemQuantity = systemQuantityOf(item, item.inspectionRecords);
+      const grade = gradeFromChecks(checks, systemQuantity);
 
       const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
 
@@ -118,13 +129,13 @@ export class InspectionService {
       }
 
       // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001).
-      // Strategy hanya REKOMENDASI (grade + kepemilikan). Penentu jalur ship-out adalah
-      // Action hasil QC (qcActionCode) yang dipilih inspector.
+      // Strategy hanya REKOMENDASI (grade + kepemilikan). Penentu jalurnya adalah tujuan
+      // barang yang dipilih inspector.
       const strategyRecommendation = DispositionService.determine(
         item.ownershipType as ItemOwnership,
-        validated.grade as InspectionGrade
+        grade
       );
-      const shipOutAction = resolveShipOutDispositionFromQcAction(validated.qcActionCode);
+      const shipOutAction = resolveShipOutDispositionFromQcAction(target.qcActionCode);
       let disposition: DispositionResult = strategyRecommendation;
 
       // 4. Buat record inspeksi baru (terkait dengan shipmentId & snapshot kategori/action)
@@ -133,27 +144,33 @@ export class InspectionService {
           returnItemId: item.id,
           shipmentId: validated.shipmentId || null,
           inspectorId,
-          grade: validated.grade,
-          qcCategoryCode: validated.qcCategoryCode || null,
-          qcCategoryLabel: validated.qcCategoryLabel || null,
-          qcActionCode: validated.qcActionCode || null,
-          qcActionLabel: validated.qcActionLabel || null,
-          physicalCondition: validated.physicalCondition,
-          sealIntact: validated.sealIntact,
-          matchesDescription: validated.matchesDescription,
-          photoUrls: validated.photoUrls ?? [],
-          notes: validated.notes ?? '',
+          grade,
+          ...target,
+          ...checks,
+          systemQuantity,
+          physicalCondition: validated.notes,
+          photoUrls: validated.photoUrls,
         },
       });
 
-      // 5. Update data item (grade saat ini & catatan kondisi)
+      // 5. Update data item. Qty fisik menjadi acuan SC, bin, dan Packer (Issue #89).
       await tx.returnItem.update({
         where: { id: item.id },
         data: {
-          currentGrade: validated.grade,
-          conditionNotes: validated.physicalCondition,
+          currentGrade: grade,
+          conditionNotes: validated.notes,
+          quantity: checks.physicalQuantity,
         },
       });
+      const quantityChange = checks.physicalQuantity - item.quantity;
+      if (item.currentBinId && quantityChange > 0) {
+        await tx.inventoryBin.update({
+          where: { id: item.currentBinId },
+          data: { currentOccupancy: { increment: quantityChange } },
+        });
+      } else if (item.currentBinId && quantityChange < 0) {
+        await releaseBinCapacityWithinTx(tx, item.currentBinId, -quantityChange);
+      }
 
       // 6. Update status order induk menjadi GRADED (kecuali sudah DISPOSITION_PENDING/SETTLED non-ReQC) & reset flag needsReQc
       const nextOrderStatus =
@@ -212,7 +229,7 @@ export class InspectionService {
               destinationBinId: null,
               merchantDispatchTrackingNumber: null,
               notes:
-                `Keputusan QC (${validated.qcActionLabel || validated.qcActionCode}): ship-out. ` +
+                `Keputusan QC (${option.label}): ship-out. ` +
                 'Menunggu serah terima fisik QC → Packer.',
             },
           });
@@ -230,7 +247,7 @@ export class InspectionService {
           targetBinType: 'OUTBOUND_STAGING',
           requiresMerchantNotification: item.ownershipType !== 'FIRST_PARTY',
           notes:
-            `Keputusan QC: ${validated.qcActionLabel || validated.qcActionCode}. ` +
+            `Keputusan QC: ${option.label}. ` +
             'Masuk antrean serah terima QC → Packer (tidak melalui Stock Control).',
         };
         autoExecutedToPacker = true;
@@ -249,7 +266,7 @@ export class InspectionService {
             previousState: { packingStatus: item.packingStatus },
             newState: {
               packingStatus: 'NOT_APPLICABLE',
-              qcActionCode: validated.qcActionCode || null,
+              qcCategoryCode: target.qcCategoryCode,
             },
             performedById: inspectorId,
           },
@@ -263,7 +280,7 @@ export class InspectionService {
           activeInvestigation.id,
           { status: activeInvestigation.status, rootCause: activeInvestigation.rootCause },
           inspectorId,
-          { qcActionCode: validated.qcActionCode, shipOut: Boolean(shipOutAction) }
+          { qcActionCode: target.qcActionCode, shipOut: Boolean(shipOutAction) }
         );
       }
 
@@ -278,14 +295,14 @@ export class InspectionService {
           action: isReQc ? 'QC_REINSPECTION_COMPLETED' : 'QC_INSPECTION_COMPLETED',
           previousState: {
             grade: item.currentGrade,
+            quantity: item.quantity,
             rmaStatus: order.status,
           },
           newState: {
-            grade: validated.grade,
-            qcCategoryCode: validated.qcCategoryCode || null,
-            qcCategoryLabel: validated.qcCategoryLabel || null,
-            qcActionCode: validated.qcActionCode || null,
-            qcActionLabel: validated.qcActionLabel || null,
+            grade,
+            quantity: checks.physicalQuantity,
+            systemQuantity,
+            ...target,
             rmaStatus: nextOrderStatus,
             shipOut: autoExecutedToPacker,
             dispositionRecommendation: {
@@ -315,7 +332,7 @@ export class InspectionService {
    * RMA dikunci supaya dua petugas tidak membuat barang dobel.
    */
   static async completeItemData(input: unknown, userId: string, role: string | null | undefined) {
-    if (!canCompleteItemData(role)) throw new Error('Hanya QC, Warehouse Lead, atau Super Admin yang bisa melengkapi data barang.');
+    if (!canInspect(role)) throw new Error('Hanya QC, Warehouse Lead, atau Super Admin yang bisa melengkapi data barang.');
     const { returnOrderId, tradeType, items } = completeItemDataSchema.parse(input);
 
     return await prisma.$transaction(async (tx) => {
@@ -325,14 +342,15 @@ export class InspectionService {
         include: { _count: { select: { returnItems: true } }, shipments: qcLockOrderSelect.shipments },
       });
       if (!order) throw new Error('RMA tidak ditemukan.');
+      const master = await MasterDataService.lookupByRma(order.rmaNumber, tx);
       const blocked = itemCompletionBlock({
         ...order,
         itemCount: order._count.returnItems,
+        masterSkuCount: master?.returnItems.length,
         packageCase: packageCaseStatus(null, order.shipments),
       });
       if (blocked) throw new Error(blocked);
 
-      const master = await MasterDataService.lookupByRma(order.rmaNumber, tx);
       await tx.returnItem.createMany({ data: items.map((item) => ({ ...item, returnOrderId })) });
       await tx.returnOrder.update({
         where: { id: returnOrderId },
