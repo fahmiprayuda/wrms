@@ -303,3 +303,9 @@
   - **ADR:** satu RMA hanya berisi satu SKU. Import Master Data dan form Lengkapi Data menolak lebih dari satu.
   - Storage baru: BKP dan MP International.
   - **Belum:** tiket RL untuk destroy dan klaim, form ringkas BKP, dan paket kosong.
+
+- **[2026-12-26] Milestone: Foto QC Tampil di Mode Production (Issue #91)**:
+  - Foto yang baru diunggah tampil tanpa restart server dan hanya bisa dibuka user yang login.
+  - **ADR:** foto disimpan di `uploads/qc/`, bukan `public/`, dan disajikan lewat `src/app/uploads/qc/[filename]/route.ts`. Di mode production, Next.js membaca daftar isi `public/` satu kali saat server start. Alamat fotonya tetap `/uploads/qc/...`, jadi hasil QC lama tidak diubah.
+  - **ADR:** ekstensi file ditentukan dari jenis filenya, bukan dari nama yang dikirim browser (`src/lib/qc-photo.ts`).
+  - Foto lama harus dipindahkan dari `public/uploads/qc/`, karena file di `public/` dicocokkan sebelum route handler dan bisa dibuka tanpa login.

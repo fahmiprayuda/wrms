@@ -95,6 +95,8 @@ npx tsx prisma/seed-qc-options.ts     # storage dan tujuan ship-out QC
 npm run dev                           # http://localhost:3000
 ```
 
+Foto QC disimpan di `uploads/qc/`, bukan di database. Cadangkan folder ini bersama database, dan jangan hapus saat deploy ulang.
+
 Akun contoh (password `Password123!`, hanya untuk lokal):
 
 | Peran | Email |
