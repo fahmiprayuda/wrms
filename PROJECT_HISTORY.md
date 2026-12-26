@@ -309,3 +309,7 @@
   - **ADR:** foto disimpan di `uploads/qc/`, bukan `public/`, dan disajikan lewat `src/app/uploads/qc/[filename]/route.ts`. Di mode production, Next.js membaca daftar isi `public/` satu kali saat server start. Alamat fotonya tetap `/uploads/qc/...`, jadi hasil QC lama tidak diubah.
   - **ADR:** ekstensi file ditentukan dari jenis filenya, bukan dari nama yang dikirim browser (`src/lib/qc-photo.ts`).
   - Foto lama harus dipindahkan dari `public/uploads/qc/`, karena file di `public/` dicocokkan sebelum route handler dan bisa dibuka tanpa login.
+
+- **[2026-12-26] Milestone: Menu Titik Tiga di QC Result (Issue #93)**:
+  - View, Edit, dan Print digabung ke satu tombol titik tiga per baris. Alasan Edit terkunci tertulis di menu, dan klik baris membuka View.
+  - Menu aksi per baris dipindah ke `src/components/ui/action-menu.tsx` dan dipakai juga oleh Pending QC Queue. Tabel lain yang butuh menu serupa memakai komponen ini.

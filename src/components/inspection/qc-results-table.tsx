@@ -1,9 +1,10 @@
 'use client';
 
 import type { QcResultRecord } from '@/types/views';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  EllipsisVertical,
   Eye,
   Lock,
   Pencil,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { GradeBadge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ActionMenu, actionMenuItemClass } from '@/components/ui/action-menu';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { describeChecks, destinationLabel } from '@/lib/qc-form';
 import { arrivalLabel as getShipmentLabel, formatInspectedAt as formatDateTime, printQcResultSlip } from '@/lib/qc-slip';
@@ -49,9 +51,47 @@ function EditAction({ record }: { record: QcResultRecord }) {
   );
 }
 
+function ResultActionMenu({ record, onView }: { record: QcResultRecord; onView: () => void }) {
+  return (
+    <ActionMenu trigger={<EllipsisVertical className="w-4 h-4" />} ariaLabel={`Aksi ${record.order.rmaNumber}`}>
+      <button type="button" onClick={onView} className={actionMenuItemClass}>
+        <Eye className="w-3.5 h-3.5 text-[#0A66C2]" />
+        View
+      </button>
+      {record.lock ? (
+        <>
+          <button type="button" disabled className={actionMenuItemClass}>
+            <Lock className="w-3.5 h-3.5" />
+            Edit
+          </button>
+          <p className="w-60 pl-8.5 pr-3 pb-2 text-[11px] leading-snug text-slate-500 whitespace-normal">{record.lock}</p>
+        </>
+      ) : (
+        <Link href={editHref(record)} className={actionMenuItemClass}>
+          <Pencil className="w-3.5 h-3.5 text-[#0A66C2]" />
+          Edit
+        </Link>
+      )}
+      <button type="button" onClick={() => printQcResultSlip(record)} className={actionMenuItemClass}>
+        <Printer className="w-3.5 h-3.5 text-[#0A66C2]" />
+        Print
+      </button>
+    </ActionMenu>
+  );
+}
+
 /** Tabel hasil QC terbaru beserta detail, riwayat perubahan, dan cetak slip. */
 export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
   const [selectedRecord, setSelectedRecord] = useState<QcResultRecord | null>(null);
+  // Klik yang hanya menutup menu tidak ikut membuka View. Saat onClick jalan menunya sudah tertutup, jadi dicek di pointerdown.
+  const closingMenu = useRef(false);
+
+  const handleRowClick = (e: React.MouseEvent, record: QcResultRecord) => {
+    if (closingMenu.current || (e.target as Element).closest('a, button, [popover]')) return;
+    // Petugas sedang memblok teks untuk disalin.
+    if (window.getSelection()?.toString()) return;
+    setSelectedRecord(record);
+  };
 
   return (
     <>
@@ -71,7 +111,12 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                 <th className="py-3 px-3 text-right sticky right-0 bg-slate-50">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
+            <tbody
+              className="divide-y divide-slate-100 text-slate-700"
+              onPointerDown={(e) => {
+                closingMenu.current = e.currentTarget.querySelector('[popover][data-open]') !== null;
+              }}
+            >
               {records.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-slate-400">
@@ -84,7 +129,11 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                   const arrivalLabel = getShipmentLabel(rec.shipment);
 
                   return (
-                    <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={rec.id}
+                      onClick={(e) => handleRowClick(e, rec)}
+                      className="cursor-pointer hover:bg-slate-50/70 transition-colors"
+                    >
                       <td className="py-3 px-3 whitespace-nowrap">
                         <Link
                           href={`/rma/${encodeURIComponent(order.rmaNumber || '')}`}
@@ -137,24 +186,8 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                       <td className="py-3 px-3 whitespace-nowrap">
                         {order.status ? <StatusBadge status={order.status} /> : '—'}
                       </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5 sticky right-0 bg-white">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRecord(rec)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-[#0A66C2] hover:border-[#0A66C2] transition-colors"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>View</span>
-                        </button>
-                        <EditAction record={rec} />
-                        <button
-                          type="button"
-                          onClick={() => printQcResultSlip(rec)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0A66C2] bg-blue-50/50 text-xs font-medium text-[#0A66C2] hover:bg-blue-100/70 transition-colors"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Print</span>
-                        </button>
+                      <td className="py-3 px-3 text-right whitespace-nowrap sticky right-0 bg-white">
+                        <ResultActionMenu record={rec} onView={() => setSelectedRecord(rec)} />
                       </td>
                     </tr>
                   );
