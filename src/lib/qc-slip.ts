@@ -76,7 +76,7 @@ export function printQcResultSlip(record: QcSlip) {
         .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
         .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 2px; }
-        .val { font-size: 12px; font-weight: 600; color: #0f172a; }
+        .val { font-size: 12px; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
         .highlight { background: #f8fafc; border: 1.5px solid #0f172a; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
         .row { display: flex; margin-bottom: 4px; }
         .row-k { width: 130px; color: #475569; flex-shrink: 0; }

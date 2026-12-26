@@ -5,9 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
-import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
-import { systemQuantityOf } from '@/lib/qc-form';
 import {
   ShipmentQcFormCard,
   type QcOptionItem,
@@ -27,6 +25,7 @@ interface InspectionFormClientViewProps {
   /** Kedatangan yang bisa dilaporkan tidak ditemukan. */
   reports: MissingReport[];
   returnHref: string;
+  userId: string;
 }
 
 function LockableForm({ lock, children }: { lock: string | null | undefined; children: React.ReactNode }) {
@@ -52,6 +51,7 @@ export function InspectionFormClientView({
   locks,
   reports,
   returnHref,
+  userId,
 }: InspectionFormClientViewProps) {
   const item = order.returnItems[0];
   const router = useRouter();
@@ -59,9 +59,7 @@ export function InspectionFormClientView({
   const reportButton = (shipmentId: string | null) => {
     const report = reports.find((r) => r.shipmentId === shipmentId);
     return report && (
-      <div className="mb-2 flex justify-end">
-        <ReportMissingButton {...report} onReported={() => router.push(PENDING_QC_HREF)} />
-      </div>
+      <ReportMissingButton {...report} onReported={() => router.push(PENDING_QC_HREF)} />
     );
   };
   const allShipments = order.shipments || [];
@@ -73,103 +71,50 @@ export function InspectionFormClientView({
   const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-6 max-w-6xl mx-auto">
       {/* Top Navigation */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Link
             href={returnHref}
-            className="p-2 rounded-md bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+            className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
             title="Kembali"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-              Pemeriksaan QC — {order.rmaNumber}
-            </h1>
-            <p className="text-xs text-slate-500">
-              Isi form hasil QC untuk setiap kedatangan fisik paket retur.
-            </p>
-          </div>
+          <h1 className="text-sm font-semibold text-slate-700">Pemeriksaan QC — {order.rmaNumber}</h1>
         </div>
+        {/* Satu paket: tombolnya di sini. Beberapa paket: tombolnya di atas form masing-masing. */}
+        {visibleShipments.length <= 1 && reportButton(visibleShipments[0]?.id ?? null)}
       </div>
 
-      {/* Info Produk */}
-      <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-xs space-y-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <TradeTypeBadge type={order.tradeType} merchantName={item.merchantName} />
-          <StatusBadge status={order.status} />
-          {hasSupplementary && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-              Susulan
-            </span>
-          )}
-          {order.needsReQc && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">
-              <RotateCcw className="w-3 h-3" />
-              Perlu QC Ulang
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs bg-slate-50 p-3.5 rounded-md border border-slate-200">
+      {hasSupplementary && (
+        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
+          <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
           <div>
-            <span className="text-slate-500 font-medium">Nama Produk :</span>{' '}
-            <span className="font-bold text-slate-900">{item.productName}</span>
-          </div>
-          <div>
-            <span className="text-slate-500 font-medium">SKU :</span>{' '}
-            <span className="font-mono font-semibold text-slate-800">{item.sku}</span>
-          </div>
-          <div>
-            <span className="text-slate-500 font-medium">Qty di sistem :</span>{' '}
-            <span className="font-mono font-bold text-slate-900">{systemQuantityOf(item, item.inspectionRecords ?? [])} pcs</span>
-          </div>
-          <div>
-            <span className="text-slate-500 font-medium">No RMA :</span>{' '}
-            <span className="font-mono font-bold text-[#0A66C2]">{order.rmaNumber}</span>
-          </div>
-          <div>
-            <span className="text-slate-500 font-medium">No Order Id-item :</span>{' '}
-            <span className="font-mono font-semibold text-slate-800">
-              {order.orderItemId || '—'}
-            </span>
-          </div>
-          <div className="sm:col-span-2 pt-2 border-t border-slate-200">
-            <span className="text-slate-500 font-medium">Alasan retur customer :</span>{' '}
-            <span className="font-semibold text-slate-900">{order.notes || '—'}</span>
+            <strong>Info Produk Susulan:</strong> RMA ini memiliki kedatangan paket susulan.
+            Silakan isi form QC susulan di bawah, dan cek apakah produk utama perlu diturunkan
+            dari storage untuk dilakukan QC Ulang.
           </div>
         </div>
+      )}
 
-        {hasSupplementary && (
-          <div className="p-3 rounded bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
-            <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
-            <div>
-              <strong>Info Produk Susulan:</strong> RMA ini memiliki kedatangan paket susulan.
-              Silakan isi form QC susulan di bawah, dan cek apakah produk utama perlu diturunkan
-              dari storage untuk dilakukan QC Ulang.
-            </div>
-          </div>
-        )}
-
-        {order.needsReQc && (
-          <div className="p-2.5 rounded bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-center gap-2">
-            <RotateCcw className="w-3.5 h-3.5 text-rose-700 shrink-0" />
-            <span>
-              <strong>Perlu QC Ulang:</strong>{' '}
-              {order.reQcReason || 'RMA ini dijadwalkan untuk QC ulang.'}
-            </span>
-          </div>
-        )}
-      </div>
+      {order.needsReQc && (
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-center gap-2">
+          <RotateCcw className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+          <span>
+            <strong>Perlu QC Ulang:</strong>{' '}
+            {order.reQcReason || 'RMA ini dijadwalkan untuk QC ulang.'}
+          </span>
+        </div>
+      )}
 
       {/* Form QC Terpisah Per Kedatangan Fisik */}
-      <div className="space-y-5">
+      <div className="space-y-10">
         {visibleShipments.length > 0 ? (
           visibleShipments.map((sh) => (
             <div key={`${order.id}-${sh.id}`}>
-              {reportButton(sh.id)}
+              {visibleShipments.length > 1 && <div className="mb-2 flex justify-end">{reportButton(sh.id)}</div>}
               <LockableForm lock={locks[sh.id]}>
                 <ShipmentQcFormCard
                   order={order}
@@ -179,25 +124,24 @@ export function InspectionFormClientView({
                   qcActions={qcActions}
                   startBlank={startBlank}
                   returnHref={returnHref}
+                  draftOwnerId={locks[sh.id] ? null : userId}
                 />
               </LockableForm>
             </div>
           ))
         ) : (
-          <>
-            {reportButton(null)}
-            <LockableForm lock={locks['']}>
-              <ShipmentQcFormCard
-                order={order}
-                item={item}
-                shipment={null}
-                qcCategories={qcCategories}
-                qcActions={qcActions}
-                startBlank={startBlank}
-                returnHref={returnHref}
-              />
-            </LockableForm>
-          </>
+          <LockableForm lock={locks['']}>
+            <ShipmentQcFormCard
+              order={order}
+              item={item}
+              shipment={null}
+              qcCategories={qcCategories}
+              qcActions={qcActions}
+              startBlank={startBlank}
+              returnHref={returnHref}
+              draftOwnerId={locks[''] ? null : userId}
+            />
+          </LockableForm>
         )}
       </div>
     </div>

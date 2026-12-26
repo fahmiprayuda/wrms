@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
     canInspect,
+    NORMAL_CHOICES,
+    QC_REQUIRED_FIELDS,
     createInspectionSchema,
     describeChecks,
     destinationLabel,
@@ -64,6 +66,39 @@ describe('createInspectionSchema', () => {
     it('membuang grade kiriman client', () => {
         expect(createInspectionSchema.parse({ ...input, grade: 'GRADE_A' })).not.toHaveProperty('grade');
     });
+
+    it('menyimpan tanggal expired hanya untuk CG', () => {
+        const expiry = (goodsType: string, expiryDate?: string | null) =>
+            createInspectionSchema.parse({ ...input, checks: { ...good, goodsType }, expiryDate }).expiryDate;
+        expect(expiry('CG', '2027-05-12')).toEqual(new Date('2027-05-12T00:00:00Z'));
+        expect(expiry('CG', '2020-02-29')).not.toBeNull();
+        expect(expiry('CG')).toBeNull();
+        expect(expiry('CG', null)).toBeNull();
+        expect(expiry('NCG', '2027-05-12')).toBeNull();
+    });
+
+    it('menyimpan SN / IMEI hanya untuk NCG dan membuang baris kosong', () => {
+        const serials = (goodsType: string, serialNumbers?: string[]) =>
+            createInspectionSchema.parse({ ...input, checks: { ...good, goodsType }, serialNumbers }).serialNumbers;
+        expect(serials('NCG', [' 356789012345671 ', '', 'SN-01', '  '])).toEqual(['356789012345671', 'SN-01']);
+        expect(serials('NCG', [])).toEqual([]);
+        expect(serials('NCG')).toEqual([]);
+        expect(serials('CG', ['SN-01'])).toEqual([]);
+    });
+
+    it('menolak SN / IMEI yang dobel, terlalu panjang, atau terlalu banyak', () => {
+        expect(firstError({ serialNumbers: ['SN-01', 'SN-02', 'sn-01 '] })).toBe('SN / IMEI sn-01 diisi dua kali.');
+        expect(firstError({ serialNumbers: ['x'.repeat(65)] })).toBe('SN / IMEI maksimal 64 karakter.');
+        expect(firstError({ serialNumbers: Array.from({ length: 101 }, (_, i) => `SN-${i}`) })).toBe('SN / IMEI maksimal 100 kode.');
+        expect(firstError({ serialNumbers: 'SN-01' })).toBe('SN / IMEI tidak valid.');
+    });
+
+    it('menolak tanggal expired yang salah ketik', () => {
+        for (const expiryDate of ['2027-02-30', '12-05-2027', '2027-05']) {
+            expect(firstError({ expiryDate })).toBe('Tanggal expired tidak valid.');
+        }
+        expect(firstError({ expiryDate: '0026-05-12' })).toBe('Tahun expired harus 2000–2099.');
+    });
 });
 
 describe('gradeFromChecks', () => {
@@ -96,16 +131,31 @@ describe('systemQuantityOf', () => {
 
 describe('describeChecks', () => {
     it('menandai qty yang berbeda dari sistem', () => {
-        const rows = describeChecks({ ...good, physicalQuantity: 1, systemQuantity: 2 });
+        const rows = describeChecks({ ...good, physicalQuantity: 1, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
         expect(rows[0]).toEqual({ label: 'Qty fisik', value: '1 pcs (sistem 2)' });
         expect(rows).toContainEqual({ label: 'Kondisi barang', value: 'Bagus' });
         expect(rows).toHaveLength(8);
+    });
+
+    it('menulis tanggal expired setelah jenis barang', () => {
+        // Prisma mengirim Date, API mengirim teks ISO.
+        for (const expiryDate of [new Date('2027-05-12'), '2027-05-12T00:00:00.000Z']) {
+            const rows = describeChecks({ ...good, goodsType: 'CG', systemQuantity: 2, expiryDate, serialNumbers: [] });
+            expect(rows[2]).toEqual({ label: 'Jenis barang', value: 'CG' });
+            expect(rows[3]).toEqual({ label: 'Tanggal expired', value: '12 Mei 2027' });
+        }
+    });
+
+    it('menulis semua SN / IMEI setelah jenis barang', () => {
+        const rows = describeChecks({ ...good, systemQuantity: 2, expiryDate: null, serialNumbers: ['356789012345671', 'SN-01'] });
+        expect(rows[3]).toEqual({ label: 'SN / IMEI', value: '356789012345671, SN-01' });
     });
 
     it('hasil lama hanya menampilkan yang pernah dicatat', () => {
         const old = {
             matchesSystem: null, physicalQuantity: null, systemQuantity: null, goodsType: null,
             itemDamaged: null, functionCheck: null, isComplete: null, sealIntact: false, matchesDescription: true,
+            expiryDate: null, serialNumbers: [],
         };
         expect(describeChecks(old)).toEqual([
             { label: 'Kemasan / segel', value: 'Terbuka / rusak' },
@@ -125,4 +175,14 @@ it('destinationLabel menulis tujuan baru maupun pasangan kategori dan action lam
 it('hanya peran pemeriksa QC yang bisa menyimpan hasil QC', () => {
     expect(['QC_INSPECTOR', 'WAREHOUSE_LEAD', 'SUPER_ADMIN'].every(canInspect)).toBe(true);
     expect(['OPERATOR', 'REVERSE_LOGISTIC', undefined, null].some(canInspect)).toBe(false);
+});
+
+it('setiap isian wajib di form memang ditolak server bila kosong', () => {
+    const issues = createInspectionSchema.safeParse({ returnItemId: 'i1', checks: {} }).error!.issues;
+    const rejected = issues.map((i) => String(i.path[0] === 'checks' ? i.path[1] : i.path[0]));
+    expect(QC_REQUIRED_FIELDS.map((f) => f.key).sort()).toEqual([...new Set(rejected)].sort());
+});
+
+it('jawaban Isi semua normal menghasilkan Grade A', () => {
+    expect(gradeFromChecks({ ...good, ...NORMAL_CHOICES }, 2)).toBe('GRADE_A');
 });

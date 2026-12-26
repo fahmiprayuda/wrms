@@ -11,7 +11,7 @@ const record = (rmaNumber: string, lock: string | null) =>
         id: rmaNumber, shipmentId: null, shipment: null, grade: 'GRADE_A', lock, history: [], photoUrls: [],
         qcCategoryCode: 'KEEP_WH', qcCategoryLabel: 'Keep WH', qcActionCode: null, qcActionLabel: null,
         physicalCondition: 'Kondisi bagus.', notes: null, inspectedAt: new Date(), inspector: { id: 'u1', name: 'Dewi' },
-        matchesSystem: true, physicalQuantity: 1, systemQuantity: 1, goodsType: 'NCG', sealIntact: true, itemDamaged: false,
+        matchesSystem: true, physicalQuantity: 1, systemQuantity: 1, goodsType: 'NCG', expiryDate: null, serialNumbers: [], sealIntact: true, itemDamaged: false,
         functionCheck: 'NORMAL', isComplete: true, matchesDescription: true,
         item: { id: `item-${rmaNumber}`, sku: 'SKU-1', productName: `Kipas ${rmaNumber}`, quantity: 1 },
         order: { rmaNumber, orderItemId: null, status: 'GRADED', notes: null },

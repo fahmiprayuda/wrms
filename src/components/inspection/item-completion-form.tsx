@@ -1,21 +1,26 @@
 'use client';
 
 import React, { useState } from 'react';
+import { z } from 'zod';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Info, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DraftNotice } from '@/components/ui/draft-notice';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
 import { Input } from '@/components/ui/input';
-import { TRADE_TYPE_LABELS, type TradeType } from '@/types/domain';
+import { useFormDraft } from '@/lib/use-form-draft';
+import { TRADE_TYPE_LABELS, TradeType } from '@/types/domain';
 
-interface DraftItem {
-  sku: string;
-  productName: string;
-  quantity: string;
-  merchantName: string;
-}
+const draftSchema = z.object({
+  tradeType: z.enum(TradeType).or(z.literal('')),
+  items: z.array(
+    z.object({ sku: z.string(), productName: z.string(), quantity: z.string(), merchantName: z.string() })
+  ),
+});
+type Draft = z.infer<typeof draftSchema>;
+type DraftItem = Draft['items'][number];
 
 export interface MasterPrefill {
   tradeType: TradeType;
@@ -30,23 +35,31 @@ interface ItemCompletionFormProps {
   blockedReason: string | null;
   report: MissingReport | null;
   returnHref: string;
+  userId: string;
 }
 
 const EMPTY_ITEM: DraftItem = { sku: '', productName: '', quantity: '1', merchantName: '' };
 
-export function ItemCompletionForm({ order, prefill, blockedReason, report, returnHref }: ItemCompletionFormProps) {
+export function ItemCompletionForm({ order, prefill, blockedReason, report, returnHref, userId }: ItemCompletionFormProps) {
   const router = useRouter();
-  const [tradeType, setTradeType] = useState<TradeType | ''>(prefill?.tradeType ?? '');
-  const [items, setItems] = useState<DraftItem[]>(
-    prefill
-      ? prefill.items.map((i) => ({ ...i, quantity: String(i.quantity), merchantName: i.merchantName ?? '' }))
-      : [EMPTY_ITEM]
-  );
+  const { values, setValues, restored, reset, discard } = useFormDraft<Draft>({
+    key: blockedReason ? null : `wrms_item_data_${userId}_${order.id}`,
+    // Data yang baru di-import dari Master Data menggantikan isian manual.
+    base: JSON.stringify(prefill),
+    initial: () => ({
+      tradeType: prefill?.tradeType ?? '',
+      items: prefill
+        ? prefill.items.map((i) => ({ ...i, quantity: String(i.quantity), merchantName: i.merchantName ?? '' }))
+        : [EMPTY_ITEM],
+    }),
+    parse: (saved) => draftSchema.safeParse(saved).data ?? null,
+  });
+  const { tradeType, items } = values;
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const update = (index: number, patch: Partial<DraftItem>) =>
-    setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
+    setValues((prev) => ({ ...prev, items: prev.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,6 +77,7 @@ export function ItemCompletionForm({ order, prefill, blockedReason, report, retu
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan data barang.');
+      discard();
       // Halaman yang sama lalu menampilkan form pemeriksaan QC.
       router.refresh();
     } catch (err) {
@@ -109,6 +123,16 @@ export function ItemCompletionForm({ order, prefill, blockedReason, report, retu
               : 'RMA ini tidak ada di Master Data. Isi sesuai barang fisiknya, lalu form pemeriksaan QC terbuka.'}
           </p>
 
+          {restored && (
+            <DraftNotice
+              onStartOver={() => {
+                reset();
+                setError('');
+              }}
+              disabled={submitting}
+            />
+          )}
+
           <div className="space-y-1.5 max-w-xs">
             <label htmlFor="tradeType" className="block text-xs font-semibold text-slate-700">
               Tipe Trade<span className="text-rose-500 ml-0.5">*</span>
@@ -117,7 +141,7 @@ export function ItemCompletionForm({ order, prefill, blockedReason, report, retu
               id="tradeType"
               required
               value={tradeType}
-              onChange={(e) => setTradeType(e.target.value as TradeType)}
+              onChange={(e) => setValues((prev) => ({ ...prev, tradeType: e.target.value as TradeType }))}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]"
             >
               <option value="" disabled>Pilih tipe trade</option>

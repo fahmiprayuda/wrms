@@ -821,6 +821,8 @@ model InspectionRecord {
   systemQuantity     Int? /// Qty menurut sistem sebelum dikoreksi QC
   physicalQuantity   Int? /// Qty fisik; disalin ke ReturnItem.quantity
   goodsType          GoodsType?
+  expiryDate         DateTime?       @db.Date /// Hanya untuk CG, opsional (Issue #97)
+  serialNumbers      String[]        @default([]) /// SN / IMEI, hanya untuk NCG, opsional (Issue #97)
   itemDamaged        Boolean?
   functionCheck      FunctionCheck?
   isComplete         Boolean? /// Kelengkapan barang
