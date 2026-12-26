@@ -25,7 +25,8 @@ export default async function DashboardLayout({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         <Header user={session.user} />
-        <main className="flex-1 p-6 overflow-y-auto">
+        {/* overflow mematikan `position: sticky` di dalamnya, jadi dilepas untuk halaman yang punya panel sticky. */}
+        <main className="flex-1 p-6 overflow-y-auto has-data-sticky-panel:overflow-visible">
           {children}
         </main>
       </div>

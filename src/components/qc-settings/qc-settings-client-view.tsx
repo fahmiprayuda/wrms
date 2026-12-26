@@ -162,7 +162,7 @@ export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewPro
           <div className="sm:col-span-4">
             <Input
               label="Keterangan Singkat (Opsional)"
-              placeholder="Penjelasan singkat untuk tim QC..."
+              placeholder="Catatan singkat, tidak tampil di form QC"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

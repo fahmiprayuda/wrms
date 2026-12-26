@@ -147,6 +147,8 @@ export class InspectionService {
           grade,
           ...target,
           ...checks,
+          expiryDate: validated.expiryDate,
+          serialNumbers: validated.serialNumbers,
           systemQuantity,
           physicalCondition: validated.notes,
           photoUrls: validated.photoUrls,

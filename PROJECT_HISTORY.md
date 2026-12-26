@@ -321,3 +321,12 @@
   - **ADR:** surat jalan QC → SC baru bisa dicetak setelah checklist selesai, sama seperti Inbound → QC. Penerimanya petugas yang menyelesaikan checklist, dan RMA yang pernah selisih selalu bertanda ditahan supaya cetak ulangnya sama.
   - Riwayat dan surat jalan memakai isi manifest yang sama (`scManifestRows`), yaitu barang dan hasil QC pada saat diserahkan.
   - **Belum:** peran khusus Stock Control.
+
+- **[2026-12-27] Milestone: Form QC Baru, Draft Isian, Tanggal Expired & SN / IMEI (Issue #97)**:
+  - Isian form QC dan Lengkapi Data Barang tidak hilang saat halaman di-refresh. Barang CG bisa dicatat tanggal expired-nya, barang NCG bisa dicatat SN / IMEI-nya (boleh lebih dari satu), dan pilihan tujuan di form QC tampil tanpa keterangan.
+  - **ADR:** draft disimpan di `localStorage` lewat `useFormDraft` (`src/lib/use-form-draft.ts`), dengan kunci per petugas, barang, dan kedatangan karena komputernya dipakai bergantian. Draft mencatat hasil QC yang menjadi dasarnya, dan dibuang kalau sudah ada hasil yang lebih baru. Form baru yang butuh draft memakai hook ini.
+  - **ADR:** tanggal expired hanya disimpan untuk CG dan SN / IMEI hanya untuk NCG. Server membuang yang tidak sesuai jenis barangnya. Keduanya opsional dan tidak mempengaruhi grade.
+  - **ADR:** SN dan IMEI dicatat dalam satu daftar (`InspectionRecord.serialNumbers`) tanpa pemeriksaan format, dan jumlahnya tidak dicocokkan dengan qty karena satu barang bisa punya dua IMEI dan satu SN.
+  - Form QC memakai dua kolom: pertanyaan di kiri, Ringkasan Paket (info produk, alasan retur, resi), kemajuan 11 isian wajib, dan tombol Simpan di kanan. Panelnya sticky; `<main>` di layout dashboard melepas `overflow` untuk halaman yang punya `data-sticky-panel`.
+  - **ADR:** "Isi semua normal" hanya mengisi yang masih kosong, dan tidak mengisi Jenis barang serta Sesuai alasan customer. Barang yang diklaim mati tetapi ternyata normal berarti tidak sesuai alasan customer, jadi jawabannya tidak bisa ditebak sistem.
+  - **Belum:** draft untuk scan Handover QC di Inbound, Serah ke Kurir di Outbound, dan tiket RL. Peringatan barang hampir expired dan pencarian lewat SN / IMEI juga belum ada.

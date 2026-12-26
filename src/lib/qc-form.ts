@@ -45,10 +45,33 @@ export const qcDestinationSchema = z.discriminatedUnion(
 );
 export type QcDestination = z.infer<typeof qcDestinationSchema>;
 
+export const EXPIRY_DATE_RANGE = { min: '2000-01-01', max: '2099-12-31' };
+export const MAX_SERIAL_NUMBERS = 100;
+export const SERIAL_NUMBER_MAX_LENGTH = 64;
+
+/** SN dan IMEI dicatat dalam satu daftar. Formatnya tidak diperiksa karena SN berbeda-beda per merek. */
+const serialNumbersSchema = z
+    .array(
+        z.string().trim().max(SERIAL_NUMBER_MAX_LENGTH, `SN / IMEI maksimal ${SERIAL_NUMBER_MAX_LENGTH} karakter.`),
+        'SN / IMEI tidak valid.'
+    )
+    .transform((codes) => codes.filter(Boolean))
+    .superRefine((codes, ctx) => {
+        if (codes.length > MAX_SERIAL_NUMBERS) ctx.addIssue(`SN / IMEI maksimal ${MAX_SERIAL_NUMBERS} kode.`);
+        const twice = codes.find((code, i) => codes.findIndex((c) => c.toUpperCase() === code.toUpperCase()) !== i);
+        if (twice) ctx.addIssue(`SN / IMEI ${twice} diisi dua kali.`);
+    });
+
 export const createInspectionSchema = z.object({
     returnItemId: z.string('Barang wajib dipilih.').min(1, 'Barang wajib dipilih.'),
     shipmentId: z.string().nullish(),
     checks: qcChecksSchema,
+    expiryDate: z.iso
+        .date('Tanggal expired tidak valid.')
+        // Tahun yang diketik dua angka terbaca sebagai 0026.
+        .refine((d) => d >= EXPIRY_DATE_RANGE.min && d <= EXPIRY_DATE_RANGE.max, 'Tahun expired harus 2000–2099.')
+        .nullish(),
+    serialNumbers: serialNumbersSchema.optional(),
     notes: z
         .string('Catatan wajib diisi.')
         .trim()
@@ -65,8 +88,25 @@ export const createInspectionSchema = z.object({
         .min(1, 'Lampirkan minimal 1 foto.')
         .max(MAX_QC_PHOTOS, `Maksimal ${MAX_QC_PHOTOS} foto.`),
     destination: qcDestinationSchema,
-});
+}).transform((v) => ({
+    ...v,
+    // Expired hanya untuk CG dan SN / IMEI hanya untuk NCG. Isian yang tertinggal setelah jenis barang diganti dibuang.
+    expiryDate: v.checks.goodsType === 'CG' && v.expiryDate ? new Date(v.expiryDate) : null,
+    serialNumbers: (v.checks.goodsType === 'NCG' && v.serialNumbers) || [],
+}));
 export type CreateInspectionInput = z.infer<typeof createInspectionSchema>;
+
+/** Isian form QC yang belum lengkap, disimpan sebagai draft di browser (Issue #97). */
+export const qcDraftSchema = z.object({
+    choices: qcChecksSchema.omit({ physicalQuantity: true }).partial(),
+    quantity: z.string(),
+    expiryDate: z.string(),
+    serialNumbers: z.array(z.string()),
+    notes: z.string(),
+    photoUrls: z.array(z.string()),
+    destination: qcDestinationSchema.nullable(),
+});
+export type QcDraft = z.infer<typeof qcDraftSchema>;
 
 type Option = { value: string | boolean; label: string };
 type CheckKey = Exclude<keyof QcChecks, 'physicalQuantity'>;
@@ -90,14 +130,49 @@ export const QC_CHECK_FIELDS: { key: CheckKey; label: string; options: Option[] 
     { key: 'matchesDescription', label: 'Sesuai alasan customer', options: [{ value: true, label: 'Ya' }, { value: false, label: 'Tidak' }] },
 ];
 
+/** Isian wajib di form QC, urut dari atas ke bawah. Kuncinya sama dengan kunci pesan validasi di form. */
+export const QC_REQUIRED_FIELDS: { key: string; label: string }[] = [
+    { key: 'physicalQuantity', label: 'Qty fisik' },
+    ...QC_CHECK_FIELDS.map(({ key, label }) => ({ key, label })),
+    { key: 'notes', label: 'Catatan' },
+    { key: 'photoUrls', label: 'Foto' },
+    { key: 'destination', label: 'Tujuan barang' },
+];
+
+/**
+ * Jawaban tombol "Isi semua normal". Jenis barang dan alasan customer sengaja tidak ada: barang yang diklaim
+ * mati tetapi ternyata normal justru berarti tidak sesuai alasan customer.
+ */
+export const NORMAL_CHOICES = {
+    matchesSystem: true,
+    sealIntact: true,
+    itemDamaged: false,
+    functionCheck: 'NORMAL',
+    isComplete: true,
+} as const satisfies Partial<QcChecks>;
+
 /** Hasil cek yang tersimpan. Kolomnya null untuk hasil QC sebelum Issue #89. */
-export type StoredChecks = { [K in keyof QcChecks]: QcChecks[K] | null } & { systemQuantity: number | null };
+export type StoredChecks = { [K in keyof QcChecks]: QcChecks[K] | null } & {
+    systemQuantity: number | null;
+    expiryDate: string | Date | null;
+    serialNumbers: string[];
+};
+
+/** Tanggal expired tidak punya jam dan disimpan sebagai 00:00 UTC. */
+const expiryText = (date: string | Date) =>
+    new Date(date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** Baris hasil cek untuk detail dan slip. Hasil lama hanya menampilkan yang memang pernah dicatat. */
 export function describeChecks(record: StoredChecks): { label: string; value: string }[] {
     const rows = QC_CHECK_FIELDS.flatMap(({ key, label, options }) => {
         const option = options.find((o) => o.value === record[key]);
-        return option ? [{ label, value: option.label }] : [];
+        const checked = option ? [{ label, value: option.label }] : [];
+        if (key !== 'goodsType') return checked;
+        return [
+            ...checked,
+            ...(record.expiryDate ? [{ label: 'Tanggal expired', value: expiryText(record.expiryDate) }] : []),
+            ...(record.serialNumbers.length > 0 ? [{ label: 'SN / IMEI', value: record.serialNumbers.join(', ') }] : []),
+        ];
     });
     if (record.physicalQuantity === null) return rows;
     const differs = record.systemQuantity !== null && record.systemQuantity !== record.physicalQuantity;

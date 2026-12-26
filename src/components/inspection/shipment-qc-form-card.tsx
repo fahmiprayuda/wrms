@@ -1,27 +1,34 @@
 'use client';
 
-import React, { useId, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Camera, CheckCircle2, Printer, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCheck, CheckCircle2, Minus, Plus, Printer, ShieldCheck, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
-import { GradeBadge } from '@/components/ui/badge';
+import { DraftNotice } from '@/components/ui/draft-notice';
+import { SerialNumberFields } from '@/components/inspection/serial-number-fields';
+import { GradeBadge, StatusBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { InspectionGrade, TradeType, RmaStatus, ItemOwnership } from '@/types/domain';
 import { generateBarcodeSvgString } from '@/lib/barcode';
 import { errorMessage } from '@/lib/error-message';
 import { printQcResultSlip } from '@/lib/qc-slip';
+import { useFormDraft } from '@/lib/use-form-draft';
 import {
+  EXPIRY_DATE_RANGE,
   MAX_QC_PHOTOS,
+  NORMAL_CHOICES,
   QC_CHECK_FIELDS,
+  QC_REQUIRED_FIELDS,
   SHIP_OUT_ACTION_CODES,
   createInspectionSchema,
   destinationLabel,
   gradeFromChecks,
   qcChecksSchema,
+  qcDraftSchema,
   systemQuantityOf,
-  type QcChecks,
   type QcDestination,
+  type QcDraft,
   type StoredChecks,
 } from '@/lib/qc-form';
 
@@ -148,19 +155,34 @@ const ARRIVAL_TITLES: Record<string, string> = {
   EXCHANGE_REPLACEMENT: 'Barang Tukar Guling',
 };
 
-type ChoiceKey = (typeof QC_CHECK_FIELDS)[number]['key'];
-type Choices = { [K in ChoiceKey]: QcChecks[K] | null };
-
-/** Jawaban awal: kosong, atau isi hasil QC yang sedang diubah. */
-function initialChoices(record: InspectionRecordItem | null): Choices {
-  return Object.fromEntries(QC_CHECK_FIELDS.map(({ key }) => [key, record?.[key] ?? null])) as Choices;
+/** Tujuan yang masih aktif di QC Configuration, atau null supaya petugas memilih ulang. */
+function activeDestination(
+  destination: QcDestination | null,
+  categories: QcOptionItem[],
+  actions: QcOptionItem[]
+): QcDestination | null {
+  if (destination?.type === 'STORAGE') return categories.some((c) => c.code === destination.categoryCode) ? destination : null;
+  return actions.some((a) => a.code === destination?.actionCode) ? destination : null;
 }
 
-function initialDestination(record: InspectionRecordItem | null, categories: QcOptionItem[]): QcDestination | null {
+/** Isian awal: kosong, atau hasil QC yang sedang diubah. */
+function initialDraft(record: InspectionRecordItem | null): QcDraft {
   const actionCode = SHIP_OUT_ACTION_CODES.find((c) => c === record?.qcActionCode);
-  if (actionCode) return { type: 'SHIP_OUT', actionCode };
-  const category = categories.find((c) => c.code === record?.qcCategoryCode);
-  return category ? { type: 'STORAGE', categoryCode: category.code } : null;
+  return {
+    choices: Object.fromEntries(
+      QC_CHECK_FIELDS.flatMap(({ key }) => (record && record[key] !== null ? [[key, record[key]]] : []))
+    ),
+    quantity: record?.physicalQuantity?.toString() ?? '',
+    expiryDate: record?.expiryDate ? new Date(record.expiryDate).toISOString().slice(0, 10) : '',
+    serialNumbers: record?.serialNumbers ?? [],
+    notes: record?.physicalCondition ?? '',
+    photoUrls: record?.photoUrls ?? [],
+    destination: actionCode
+      ? { type: 'SHIP_OUT', actionCode }
+      : record?.qcCategoryCode
+        ? { type: 'STORAGE', categoryCode: record.qcCategoryCode }
+        : null,
+  };
 }
 
 /** Pesan pertama per isian, dengan kunci nama isiannya. */
@@ -173,27 +195,73 @@ function fieldErrors(input: unknown): Record<string, string> {
   return errors;
 }
 
+const IDENTITY_KEYS = ['matchesSystem', 'goodsType'];
+const IDENTITY_FIELDS = QC_CHECK_FIELDS.filter((f) => IDENTITY_KEYS.includes(f.key));
+const PHYSICAL_FIELDS = QC_CHECK_FIELDS.filter((f) => !IDENTITY_KEYS.includes(f.key));
+const CHECK_HINTS: Partial<Record<(typeof QC_CHECK_FIELDS)[number]['key'], string>> = {
+  matchesSystem: 'SKU, warna, dan varian cocok dengan pesanan',
+  goodsType: 'Kategori klasifikasi retur gudang',
+  matchesDescription: 'Temuan QC cocok dengan keterangan retur pembeli',
+};
+
+const arrivedAt = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
+
 const optionClass = (selected: boolean) =>
   clsx(
-    'rounded-md border text-xs cursor-pointer transition-colors has-focus-visible:ring-2 has-focus-visible:ring-[#0A66C2]',
-    selected
-      ? 'border-[#0A66C2] bg-blue-50 text-[#0A66C2] font-semibold'
-      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+    'inline-flex items-center rounded-lg border text-sm font-medium cursor-pointer transition-colors has-focus-visible:ring-2 has-focus-visible:ring-[#0A66C2]',
+    selected ? 'border-[#0A66C2] bg-blue-50 text-[#0A66C2]' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
   );
 
 function FieldError({ message }: { message?: string }) {
-  return message ? <p className="mt-1 text-[11px] font-medium text-rose-700">{message}</p> : null;
+  return message ? <p role="alert" className="mt-2 text-xs font-medium text-rose-700">{message}</p> : null;
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+const cardClass = 'p-5 sm:p-6 rounded-xl bg-white border border-slate-200 shadow-2xs';
+
+function Section({
+  title,
+  description,
+  hint,
+  children,
+}: {
+  title: string;
+  description?: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <section className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 pb-2">
-        <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-        {hint && <span className="text-[11px] text-slate-500">{hint}</span>}
+    <section className={cardClass}>
+      <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+          {description && <p className="mt-0.5 text-[13px] text-slate-600">{description}</p>}
+        </div>
+        {hint && <span className="shrink-0 text-xs font-medium text-slate-600">{hint}</span>}
       </div>
       {children}
     </section>
+  );
+}
+
+/** Satu baris pertanyaan: label di kiri, isian di kanan, dan turun ke bawah label di layar sempit. */
+function Row({ label, hint, children }: { label: React.ReactNode; hint?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4">
+      <div className="flex-1 basis-28">
+        <div className="text-sm font-semibold text-slate-900">{label}</div>
+        {hint && <div className="mt-1 text-[13px] text-slate-600">{hint}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SummaryRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <dt className="shrink-0 text-slate-600">{label}</dt>
+      <dd className="min-w-0 text-right font-medium text-slate-900 wrap-anywhere">{children}</dd>
+    </div>
   );
 }
 
@@ -207,6 +275,8 @@ interface ShipmentQcFormCardProps {
   startBlank?: boolean;
   /** Halaman tujuan setelah hasil disimpan. */
   returnHref: string;
+  /** Pemilik draft isian. `null` untuk form terkunci, yang isiannya tidak disimpan. */
+  draftOwnerId: string | null;
 }
 
 export function ShipmentQcFormCard({
@@ -217,44 +287,75 @@ export function ShipmentQcFormCard({
   qcActions,
   startBlank = false,
   returnHref,
+  draftOwnerId,
 }: ShipmentQcFormCardProps) {
   const router = useRouter();
   const formId = useId();
-  const existingRec = startBlank ? null : getRecordForShipment(item, shipment);
+  const expiryRef = useRef<HTMLInputElement>(null);
+  const latestRec = getRecordForShipment(item, shipment);
+  const existingRec = startBlank ? null : latestRec;
   const systemQuantity = systemQuantityOf(item, item.inspectionRecords ?? []);
 
-  const [choices, setChoices] = useState<Choices>(() => initialChoices(existingRec));
-  const [quantity, setQuantity] = useState(existingRec?.physicalQuantity?.toString() ?? '');
-  const [notes, setNotes] = useState(existingRec?.physicalCondition ?? '');
-  const [photoUrls, setPhotoUrls] = useState<string[]>(existingRec?.photoUrls ?? []);
-  const [destination, setDestination] = useState(() => initialDestination(existingRec, qcCategories));
-  const [attempted, setAttempted] = useState(false);
+  const withActiveDestination = (draft: QcDraft): QcDraft => ({
+    ...draft,
+    destination: activeDestination(draft.destination, qcCategories, qcActions),
+  });
+  const { values, setValues, restored, reset, discard } = useFormDraft<QcDraft>({
+    key: draftOwnerId && `wrms_qc_form_${draftOwnerId}_${item.id}_${shipment?.id ?? 'none'}`,
+    // Draft dari sebelum hasil QC terakhir, atau dari mode Edit saat ini QC ulang, tidak dipakai.
+    base: `${startBlank ? 'new' : 'edit'}:${latestRec?.id ?? ''}`,
+    initial: () => withActiveDestination(initialDraft(existingRec)),
+    parse: (saved) => {
+      const draft = qcDraftSchema.safeParse(saved);
+      return draft.success ? withActiveDestination(draft.data) : null;
+    },
+  });
+  const { choices, quantity, expiryDate, serialNumbers, notes, photoUrls, destination } = values;
+  const update = (patch: Partial<QcDraft>) => setValues((prev) => ({ ...prev, ...patch }));
+
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [photoError, setPhotoError] = useState('');
 
   const checks = { ...choices, physicalQuantity: quantity.trim() === '' ? null : Number(quantity) };
   const payload = {
     returnItemId: item.id,
     shipmentId: shipment?.id,
     checks,
+    expiryDate: (choices.goodsType === 'CG' && expiryDate) || null,
+    serialNumbers: choices.goodsType === 'NCG' ? serialNumbers : [],
     notes,
     photoUrls,
     destination,
   };
-  const allErrors = fieldErrors(payload);
-  const errors = attempted ? allErrors : {};
+  const errors = fieldErrors(payload);
+  const missing = QC_REQUIRED_FIELDS.filter(({ key }) => key in errors);
+  const requiredCount = QC_REQUIRED_FIELDS.length;
+  const doneCount = requiredCount - missing.length;
   const completeChecks = qcChecksSchema.safeParse(checks);
-  const quantityGap = completeChecks.success ? completeChecks.data.physicalQuantity - systemQuantity : 0;
+  const quantityGap = quantity.trim() && !errors.physicalQuantity ? Number(quantity) - systemQuantity : 0;
+
+  const stepQuantity = (step: number) =>
+    setValues((prev) => ({ ...prev, quantity: String(Math.min(9999, Math.max(1, Math.trunc(Number(prev.quantity)) + step))) }));
+
+  const canFillNormal = !quantity.trim() || Object.keys(NORMAL_CHOICES).some((key) => !(key in choices));
+  /** Hanya mengisi yang masih kosong, supaya temuan yang sudah dicatat tidak tertimpa. */
+  const fillNormal = () =>
+    setValues((prev) => ({
+      ...prev,
+      quantity: prev.quantity.trim() || String(systemQuantity),
+      choices: { ...NORMAL_CHOICES, ...prev.choices },
+    }));
 
   const uploadPhotos = async (files: File[]) => {
     if (files.length === 0) return;
     if (photoUrls.length + files.length > MAX_QC_PHOTOS) {
-      setFormError(`Maksimal ${MAX_QC_PHOTOS} foto per pemeriksaan QC.`);
+      setPhotoError(`Maksimal ${MAX_QC_PHOTOS} foto per pemeriksaan QC.`);
       return;
     }
     setUploading(true);
-    setFormError('');
+    setPhotoError('');
     // Satu foto yang gagal tidak membatalkan foto lainnya.
     const failed: string[] = [];
     for (const file of files) {
@@ -264,19 +365,23 @@ export function ShipmentQcFormCard({
         const res = await fetch('/api/upload', { method: 'POST', body });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error);
-        setPhotoUrls((prev) => [...prev, json.url]);
+        setValues((prev) => ({ ...prev, photoUrls: [...prev.photoUrls, json.url] }));
       } catch (err) {
         failed.push(`${file.name} (${errorMessage(err, 'gagal diunggah')})`);
       }
     }
-    if (failed.length > 0) setFormError(`Foto gagal diunggah: ${failed.join(', ')}`);
+    if (failed.length > 0) setPhotoError(`Foto gagal diunggah: ${failed.join(', ')}`);
     setUploading(false);
   };
 
   const handleSubmit = async () => {
-    setAttempted(true);
     setFormError('');
-    if (Object.keys(allErrors).length > 0) return;
+    // Tanggal yang baru terisi sebagian terbaca kosong, jadi dicek langsung di kolomnya.
+    if (expiryRef.current?.validity.badInput) {
+      setFormError('Tanggal expired belum lengkap. Lengkapi atau kosongkan.');
+      return;
+    }
+    if (Object.keys(errors).length > 0) return;
 
     setSubmitting(true);
     try {
@@ -287,6 +392,7 @@ export function ShipmentQcFormCard({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan hasil QC.');
+      discard();
       // Tombol tetap terkunci sampai pindah halaman supaya hasilnya tidak terkirim dua kali.
       router.push(returnHref);
       router.refresh();
@@ -296,246 +402,433 @@ export function ShipmentQcFormCard({
     }
   };
 
+  const startOver = () => {
+    reset();
+    setFormError('');
+    setPhotoError('');
+  };
+
   const destinationOption = (option: QcOptionItem, value: QcDestination, selected: boolean) => (
-    <label key={option.id} className={clsx(optionClass(selected), 'block p-2.5')}>
+    <label key={option.id} className={clsx(optionClass(selected), 'min-h-11 px-4 py-2')}>
       <input
         type="radio"
         name={`${formId}-destination`}
         checked={selected}
-        onChange={() => setDestination(value)}
+        onChange={() => update({ destination: value })}
         className="sr-only"
       />
-      <span className="block font-semibold">{option.label}</span>
-      {option.description && (
-        <span className="block mt-0.5 text-[11px] font-normal text-slate-600">{option.description}</span>
-      )}
+      {option.label}
     </label>
   );
 
-  const missingCount = Object.keys(errors).length;
+  const checkRow = ({ key, label, options }: (typeof QC_CHECK_FIELDS)[number]) => (
+    <Row key={key} label={<span id={`${formId}-${key}`}>{label}</span>} hint={CHECK_HINTS[key]}>
+      <div role="radiogroup" aria-labelledby={`${formId}-${key}`} className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const selected = choices[key] === option.value;
+          return (
+            <label key={option.label} className={clsx(optionClass(selected), 'h-10 px-4')}>
+              <input
+                type="radio"
+                name={`${formId}-${key}`}
+                checked={selected}
+                onChange={() => setValues((prev) => ({ ...prev, choices: { ...prev.choices, [key]: option.value } }))}
+                className="sr-only"
+              />
+              {option.label}
+            </label>
+          );
+        })}
+      </div>
+    </Row>
+  );
+
+  const parcel = shipment ?? { ...order, handoverAt: order.handoverAt ?? order.receivedAt };
+  const stepButtonClass =
+    'w-10 inline-flex items-center justify-center text-slate-700 hover:bg-slate-50 disabled:text-slate-300 disabled:hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0A66C2]';
+
+  /** Sisa isian, supaya petugas tahu kenapa tombol Simpan belum bisa ditekan. */
+  const saveHint = uploading
+    ? 'Menunggu foto selesai diunggah.'
+    : missing.length > 3
+      ? `Lengkapi ${missing.length} poin wajib lainnya untuk menyimpan.`
+      : missing.length > 0
+        ? `Belum terisi: ${missing.map((f) => f.label).join(', ')}.`
+        : Object.keys(errors).length > 0
+          ? 'Perbaiki isian yang bertanda merah untuk menyimpan.'
+          : null;
 
   return (
-    <div className="p-5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <ShieldCheck className="w-4 h-4 text-[#0A66C2]" />
-            <h2 className="text-sm font-bold text-slate-900">
-              {shipment
-                ? `Form QC #${shipment.shipmentSeq} — ${ARRIVAL_TITLES[shipment.shipmentType] ?? shipment.shipmentType}`
-                : 'Form QC'}
-            </h2>
-            <span
-              className={clsx(
-                'px-2 py-0.5 rounded-full text-[11px] font-semibold border',
-                existingRec
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                  : 'bg-amber-100 text-amber-800 border-amber-200'
-              )}
-            >
-              {existingRec ? destinationLabel(existingRec) : startBlank && order.needsReQc ? 'QC ulang' : 'Belum di-QC'}
-            </span>
-          </div>
-          {shipment && (
-            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-              Resi: {shipment.trackingNumber} ({shipment.courierName}) • {koliLabel(shipment)} • Tiba:{' '}
-              {new Date(shipment.handoverAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
-            </div>
-          )}
+    <div data-sticky-panel className="@container space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <ShieldCheck className="w-6 h-6 text-[#0A66C2]" />
+          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
+            {shipment
+              ? `Form QC #${shipment.shipmentSeq} — ${ARRIVAL_TITLES[shipment.shipmentType] ?? shipment.shipmentType}`
+              : 'Form QC'}
+          </h2>
+          <span
+            className={clsx(
+              'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium',
+              existingRec ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+            )}
+          >
+            <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-current" />
+            {existingRec ? destinationLabel(existingRec) : startBlank && order.needsReQc ? 'QC ulang' : 'Belum di-QC'}
+          </span>
         </div>
-
-        <div className="flex items-center gap-3 self-end sm:self-center">
-          <div className="px-2 py-1 rounded bg-white border border-slate-200 flex flex-col items-center">
-            <div
-              dangerouslySetInnerHTML={{ __html: generateBarcodeSvgString(order.rmaNumber, { height: 34, barWidth: 1.5 }) }}
-            />
-            <span className="font-mono text-[10px] font-bold text-slate-700 leading-none mt-0.5">{order.rmaNumber}</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
           {/* Yang dicetak selalu hasil tersimpan, bukan isian yang belum disimpan. */}
           {existingRec && (
             <Button
               type="button"
               variant="outline"
-              size="sm"
               onClick={() => printQcResultSlip({ ...existingRec, shipment, item, order })}
-              className="gap-1.5 text-xs bg-white"
+              className="h-10 gap-2 rounded-lg text-sm font-medium"
             >
-              <Printer className="w-3.5 h-3.5 text-[#0A66C2]" />
-              <span>Print Form</span>
+              <Printer className="w-4 h-4 text-[#0A66C2]" />
+              Print Form
             </Button>
           )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={fillNormal}
+            disabled={!canFillNormal}
+            className="h-10 gap-2 rounded-lg text-sm font-medium"
+          >
+            <CheckCheck className="w-4 h-4 text-[#0A66C2]" />
+            Isi semua normal
+          </Button>
         </div>
       </div>
 
-      <Section title="1. Hasil cek" hint="Semua wajib diisi">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-          <div>
-            <label htmlFor={`${formId}-qty`} className="block mb-1.5 text-xs font-semibold text-slate-800">
-              {shipment?.shipmentType === 'SUPPLEMENTARY' ? 'Qty fisik total' : 'Qty fisik'}
-            </label>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <input
-                id={`${formId}-qty`}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={9999}
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                className="w-24 h-9 px-3 rounded-md border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
-              />
-              <span>dari {systemQuantity} pcs di sistem</span>
-            </div>
-            {shipment?.shipmentType === 'SUPPLEMENTARY' && (
-              <p className="mt-1 text-[11px] text-slate-500">Hitung juga barang dari kedatangan sebelumnya.</p>
-            )}
-            <FieldError message={errors.physicalQuantity} />
-          </div>
+      {restored && <DraftNotice onStartOver={startOver} disabled={uploading || submitting} />}
 
-          {QC_CHECK_FIELDS.map(({ key, label, options }) => (
-            <fieldset key={key} className="min-w-0">
-              <legend className="mb-1.5 text-xs font-semibold text-slate-800">{label}</legend>
-              <div className="flex flex-wrap gap-2">
-                {options.map((option) => {
-                  const selected = choices[key] === option.value;
-                  return (
-                    <label key={option.label} className={clsx(optionClass(selected), 'inline-flex items-center h-9 px-3.5')}>
+      <div className="grid gap-6 items-start @[52rem]:grid-cols-[minmax(0,1fr)_minmax(20rem,32%)]">
+        <div className="min-w-0 space-y-6">
+          <Section
+            title="1. Identitas & Kuantitas Barang"
+            description="Cocokkan jumlah fisik dan tipe barang terhadap data sistem"
+            hint="Wajib diisi"
+          >
+            <div className="divide-y divide-slate-200 -mb-4">
+              <Row
+                label={
+                  <label htmlFor={`${formId}-qty`}>
+                    {shipment?.shipmentType === 'SUPPLEMENTARY' ? 'Qty fisik total' : 'Qty fisik'}
+                  </label>
+                }
+                hint={
+                  quantityGap !== 0 ? (
+                    <span className="font-semibold text-amber-800">
+                      Qty {quantityGap > 0 ? 'lebih' : 'kurang'} {Math.abs(quantityGap)} pcs dari sistem.
+                    </span>
+                  ) : shipment?.shipmentType === 'SUPPLEMENTARY' ? (
+                    'Hitung juga barang dari kedatangan sebelumnya.'
+                  ) : (
+                    `Target di sistem: ${systemQuantity} pcs`
+                  )
+                }
+              >
+                <div>
+                  <div className="flex items-center gap-2.5 text-[13px] text-slate-600">
+                    <div className="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden divide-x divide-slate-300">
+                      <button
+                        type="button"
+                        aria-label="Kurangi qty"
+                        disabled={!(Number(quantity) > 1)}
+                        onClick={() => stepQuantity(-1)}
+                        className={stepButtonClass}
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
                       <input
-                        type="radio"
-                        name={`${formId}-${key}`}
-                        checked={selected}
-                        onChange={() => setChoices((prev) => ({ ...prev, [key]: option.value }))}
-                        className="sr-only"
+                        id={`${formId}-qty`}
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={9999}
+                        placeholder="0"
+                        value={quantity}
+                        onChange={(e) => update({ quantity: e.target.value })}
+                        className="w-16 text-center font-mono text-sm text-slate-900 placeholder:text-slate-400 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none focus:outline-hidden focus:ring-2 focus:ring-inset focus:ring-[#0A66C2]"
                       />
-                      {option.label}
+                      <button
+                        type="button"
+                        aria-label="Tambah qty"
+                        disabled={Number(quantity) >= 9999}
+                        onClick={() => stepQuantity(1)}
+                        className={stepButtonClass}
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <span>dari {systemQuantity} pcs di sistem</span>
+                  </div>
+                  {quantity.trim() && <FieldError message={errors.physicalQuantity} />}
+                </div>
+              </Row>
+
+              {IDENTITY_FIELDS.map(checkRow)}
+
+              {choices.goodsType === 'CG' && (
+                <Row
+                  label={
+                    <label htmlFor={`${formId}-expiry`}>
+                      Tanggal expired <span className="font-normal text-slate-500">(opsional)</span>
                     </label>
-                  );
+                  }
+                >
+                  <div>
+                    <input
+                      ref={expiryRef}
+                      id={`${formId}-expiry`}
+                      type="date"
+                      {...EXPIRY_DATE_RANGE}
+                      value={expiryDate}
+                      onChange={(e) => update({ expiryDate: e.target.value })}
+                      className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                    />
+                    <FieldError message={errors.expiryDate} />
+                  </div>
+                </Row>
+              )}
+              {choices.goodsType === 'NCG' && (
+                <div className="py-4">
+                  <SerialNumberFields values={serialNumbers} onChange={(codes) => update({ serialNumbers: codes })} />
+                  <FieldError message={errors.serialNumbers} />
+                </div>
+              )}
+            </div>
+          </Section>
+
+          <Section
+            title="2. Inspeksi Fisik & Fungsi"
+            description="Periksa kemasan, fisik unit, kelengkapan, dan kesesuaian keluhan"
+            hint={`${PHYSICAL_FIELDS.length} poin wajib`}
+          >
+            <div className="divide-y divide-slate-200 -mb-4">{PHYSICAL_FIELDS.map(checkRow)}</div>
+          </Section>
+
+          <Section
+            title="3. Catatan"
+            description="Wajib diisi. Tulis ketidaksesuaian atau kondisi barangnya"
+            hint={`${notes.length}/500`}
+          >
+            <textarea
+              aria-label="Catatan QC"
+              value={notes}
+              onChange={(e) => update({ notes: e.target.value })}
+              rows={3}
+              maxLength={500}
+              placeholder="Contoh: warna yang datang hitam, di pesanan putih. Charger tidak ada."
+              className="block w-full mt-4 px-4 py-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-[#0A66C2] focus:outline-hidden"
+            />
+          </Section>
+
+          <Section
+            title="4. Foto"
+            description="Minimal 1 foto. JPG, PNG, atau WebP, maks. 5 MB per foto"
+            hint={`${photoUrls.length}/${MAX_QC_PHOTOS} foto`}
+          >
+            <label
+              className={clsx(
+                'mt-4 flex items-center justify-center gap-2 px-4 py-5 rounded-lg border border-dashed text-sm font-medium has-focus-visible:ring-2 has-focus-visible:ring-[#0A66C2]',
+                uploading || photoUrls.length >= MAX_QC_PHOTOS
+                  ? 'border-slate-300 bg-slate-50 text-slate-500'
+                  : 'border-[#0A66C2] bg-blue-50/50 text-[#0A66C2] cursor-pointer hover:bg-blue-50'
+              )}
+            >
+              <Camera className="w-4 h-4" />
+              <span>{uploading ? 'Mengunggah foto...' : 'Pilih / Ambil Foto QC'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={uploading || photoUrls.length >= MAX_QC_PHOTOS}
+                onChange={(e) => {
+                  uploadPhotos(Array.from(e.target.files ?? []));
+                  e.target.value = '';
+                }}
+                className="sr-only"
+              />
+            </label>
+            <FieldError message={photoError} />
+
+            {photoUrls.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-4">
+                {photoUrls.map((url, idx) => (
+                  <div
+                    key={url}
+                    className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-100 aspect-square"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
+                    <img src={url} alt={`Foto QC ${idx + 1}`} className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setValues((prev) => ({ ...prev, photoUrls: prev.photoUrls.filter((u) => u !== url) }))}
+                      aria-label={`Hapus foto ${idx + 1}`}
+                      className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow-xs"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+
+          <Section title="5. Barang mau ke mana?" hint="Pilih satu">
+            <fieldset className="min-w-0 mt-4">
+              <legend className="mb-2 text-sm font-semibold text-slate-900">
+                Simpan di gudang <span className="font-normal text-slate-500">(lewat Stock Control)</span>
+              </legend>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {qcCategories.map((c) =>
+                  destinationOption(
+                    c,
+                    { type: 'STORAGE', categoryCode: c.code },
+                    destination?.type === 'STORAGE' && destination.categoryCode === c.code
+                  )
+                )}
+              </div>
+            </fieldset>
+            <fieldset className="min-w-0 mt-5">
+              <legend className="mb-2 text-sm font-semibold text-slate-900">
+                Langsung ke Packer <span className="font-normal text-slate-500">(tidak masuk storage)</span>
+              </legend>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {SHIP_OUT_ACTION_CODES.flatMap((actionCode) => {
+                  const option = qcActions.find((a) => a.code === actionCode);
+                  return option
+                    ? [
+                        destinationOption(
+                          option,
+                          { type: 'SHIP_OUT', actionCode },
+                          destination?.type === 'SHIP_OUT' && destination.actionCode === actionCode
+                        ),
+                      ]
+                    : [];
                 })}
               </div>
-              <FieldError message={errors[key]} />
             </fieldset>
-          ))}
+          </Section>
         </div>
 
-        {completeChecks.success && (
-          <p className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
-            <GradeBadge grade={gradeFromChecks(completeChecks.data, systemQuantity)} />
-            <span>Dihitung dari hasil cek.</span>
-            {quantityGap !== 0 && (
-              <span className="font-semibold text-amber-800">
-                Qty {quantityGap > 0 ? 'lebih' : 'kurang'} {Math.abs(quantityGap)} pcs dari sistem.
-              </span>
+        {/*
+          Layar lebar: satu kartu sticky. top-22 = tinggi header (h-16) + jarak 1,5rem. Di layar pendek hanya info
+          paketnya yang di-scroll, supaya tombol Simpan tetap terlihat.
+          Layar sempit: `contents` memecahnya jadi dua kartu, info paket di atas form dan tombol Simpan di bawah.
+        */}
+        <aside
+          aria-label="Ringkasan Paket"
+          className="contents text-[13px] @[52rem]:flex @[52rem]:flex-col @[52rem]:sticky top-22 @[52rem]:max-h-[calc(100dvh-7rem)] @[52rem]:overflow-hidden @[52rem]:rounded-xl @[52rem]:bg-white @[52rem]:border @[52rem]:border-slate-200 @[52rem]:shadow-2xs"
+        >
+          <div
+            className={clsx(
+              cardClass,
+              'order-first space-y-4 @[52rem]:min-h-0 @[52rem]:overflow-y-auto @[52rem]:border-0 @[52rem]:rounded-none @[52rem]:shadow-none @[52rem]:pb-4'
             )}
-          </p>
-        )}
-      </Section>
-
-      <Section title="2. Catatan" hint={`${notes.length}/500`}>
-        <textarea
-          aria-label="Catatan QC"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={3}
-          maxLength={500}
-          placeholder="Contoh: warna yang datang hitam, di pesanan putih. Charger tidak ada."
-          className="w-full px-3 py-2 rounded-md border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-[#0A66C2] focus:outline-hidden"
-        />
-        <FieldError message={errors.notes} />
-      </Section>
-
-      <Section title="3. Foto" hint={`${photoUrls.length}/${MAX_QC_PHOTOS} foto`}>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-[#0A66C2] bg-blue-50/50 text-xs font-semibold text-[#0A66C2] cursor-pointer hover:bg-blue-50 has-focus-visible:ring-2 has-focus-visible:ring-[#0A66C2]">
-            <Camera className="w-4 h-4" />
-            <span>{uploading ? 'Mengunggah foto...' : 'Pilih / Ambil Foto QC'}</span>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              disabled={uploading || photoUrls.length >= MAX_QC_PHOTOS}
-              onChange={(e) => {
-                uploadPhotos(Array.from(e.target.files ?? []));
-                e.target.value = '';
-              }}
-              className="sr-only"
-            />
-          </label>
-          <span className="text-[11px] text-slate-500">Minimal 1 foto. JPG, PNG, atau WebP, maks. 5 MB per foto.</span>
-        </div>
-        <FieldError message={errors.photoUrls} />
-
-        {photoUrls.length > 0 && (
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 pt-1">
-            {photoUrls.map((url, idx) => (
-              <div
-                key={url}
-                className="relative rounded-md overflow-hidden border border-slate-200 bg-slate-100 aspect-square"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
-                <img src={url} alt={`Foto QC ${idx + 1}`} className="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setPhotoUrls((prev) => prev.filter((u) => u !== url))}
-                  aria-label={`Hapus foto ${idx + 1}`}
-                  className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white shadow-xs"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+          >
+            <div className="space-y-2.5 pb-3 border-b border-slate-200">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-base font-semibold text-slate-900">Ringkasan Paket</h3>
+                <span aria-hidden className="px-2.5 py-0.5 rounded-full bg-slate-100 font-mono text-xs font-medium text-slate-700">
+                  {doneCount}/{requiredCount}
+                </span>
               </div>
-            ))}
-          </div>
-        )}
-      </Section>
+              <div className="flex flex-wrap items-center gap-2">
+                <TradeTypeBadge type={order.tradeType} merchantName={item.merchantName} />
+                <StatusBadge status={order.status} />
+              </div>
+            </div>
 
-      <Section title="4. Barang mau ke mana?" hint="Pilih satu">
-        <fieldset className="min-w-0">
-          <legend className="mb-1.5 text-xs font-semibold text-slate-800">
-            Simpan di gudang <span className="font-normal text-slate-500">(lewat Stock Control)</span>
-          </legend>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {qcCategories.map((c) =>
-              destinationOption(
-                c,
-                { type: 'STORAGE', categoryCode: c.code },
-                destination?.type === 'STORAGE' && destination.categoryCode === c.code
-              )
+            <div className="flex flex-col items-center gap-1.5 p-3 rounded-lg bg-slate-50 border border-slate-200">
+              <div
+                className="max-w-full [&>svg]:max-w-full"
+                dangerouslySetInnerHTML={{ __html: generateBarcodeSvgString(order.rmaNumber, { height: 36, barWidth: 1.5 }) }}
+              />
+              <span className="font-mono text-sm font-medium text-slate-900">{order.rmaNumber}</span>
+            </div>
+
+            <div>
+              <p className="text-sm font-semibold text-slate-900 wrap-anywhere">{item.productName}</p>
+              <p className="mt-0.5 font-mono text-slate-600 wrap-anywhere">{item.sku}</p>
+            </div>
+
+            <div className="px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-200">
+              <p className="text-xs text-amber-900">Alasan retur customer</p>
+              <p className="mt-0.5 font-semibold text-slate-900 wrap-anywhere">{order.notes || '—'}</p>
+            </div>
+
+            <dl className="space-y-2">
+              <SummaryRow label="Qty di sistem">{systemQuantity} pcs</SummaryRow>
+              <SummaryRow label="No. Order Id-item">
+                <span className="font-mono">{order.orderItemId || '—'}</span>
+              </SummaryRow>
+              <SummaryRow label="No. Resi">
+                <span className="block font-mono">{parcel.trackingNumber}</span>
+                <span className="block font-normal text-slate-600">{parcel.courierName}</span>
+              </SummaryRow>
+              <SummaryRow label="Jumlah Koli">{koliLabel(parcel)}</SummaryRow>
+              <SummaryRow label="Waktu Tiba">{arrivedAt.format(new Date(parcel.handoverAt))}</SummaryRow>
+              {completeChecks.success && (
+                <SummaryRow label="Grade dari hasil cek">
+                  <GradeBadge grade={gradeFromChecks(completeChecks.data, systemQuantity)} />
+                </SummaryRow>
+              )}
+            </dl>
+          </div>
+
+          <div
+            className={clsx(
+              cardClass,
+              'order-last space-y-4 @[52rem]:shrink-0 @[52rem]:border-x-0 @[52rem]:border-b-0 @[52rem]:rounded-none @[52rem]:shadow-none @[52rem]:pt-4'
             )}
-          </div>
-        </fieldset>
-        <fieldset className="min-w-0">
-          <legend className="mb-1.5 text-xs font-semibold text-slate-800">
-            Langsung ke Packer <span className="font-normal text-slate-500">(tidak masuk storage)</span>
-          </legend>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {SHIP_OUT_ACTION_CODES.flatMap((actionCode) => {
-              const option = qcActions.find((a) => a.code === actionCode);
-              return option
-                ? [
-                    destinationOption(
-                      option,
-                      { type: 'SHIP_OUT', actionCode },
-                      destination?.type === 'SHIP_OUT' && destination.actionCode === actionCode
-                    ),
-                  ]
-                : [];
-            })}
-          </div>
-        </fieldset>
-        <FieldError message={errors.destination} />
-      </Section>
+          >
+            <div className="space-y-2">
+              <div className="flex justify-between gap-4">
+                <span id={`${formId}-progress`} className="text-slate-600">Kelengkapan QC</span>
+                <span className="font-medium text-[#0A66C2]">{doneCount} dari {requiredCount} poin</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-labelledby={`${formId}-progress`}
+                aria-valuemin={0}
+                aria-valuemax={requiredCount}
+                aria-valuenow={doneCount}
+                className="h-2 rounded-full bg-slate-100 overflow-hidden"
+              >
+                <div
+                  className="h-full rounded-full bg-[#0A66C2] transition-[width]"
+                  style={{ width: `${(doneCount / requiredCount) * 100}%` }}
+                />
+              </div>
+            </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {(formError || missingCount > 0) && (
-          <p role="alert" className="flex items-center gap-2 text-xs font-medium text-rose-700">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            {formError || `${missingCount} isian belum lengkap.`}
-          </p>
-        )}
-        <Button onClick={handleSubmit} disabled={uploading} isLoading={submitting} className="gap-1.5">
-          <CheckCircle2 className="w-4 h-4" />
-          {existingRec ? 'Update Hasil QC' : 'Simpan Hasil QC'}
-          {shipment ? ` #${shipment.shipmentSeq}` : ''}
-        </Button>
+            <div className="space-y-2.5">
+              {formError && (
+                <p role="alert" className="flex items-start gap-2 text-xs font-medium text-rose-700">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  {formError}
+                </p>
+              )}
+              <Button
+                size="lg"
+                onClick={handleSubmit}
+                disabled={saveHint !== null}
+                isLoading={submitting}
+                className="w-full gap-2 rounded-lg"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {existingRec ? 'Update hasil QC' : 'Simpan hasil QC'}
+              </Button>
+              {saveHint && <p className="text-center text-xs text-slate-600">{saveHint}</p>}
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

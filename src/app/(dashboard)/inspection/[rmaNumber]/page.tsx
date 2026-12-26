@@ -58,6 +58,7 @@ export default async function InspectionRmaPage({
     );
   }
 
+  const userId = session?.user?.id ?? '';
   const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : PENDING_QC_HREF;
 
   const records = order.returnItems.flatMap((i) => i.inspectionRecords);
@@ -100,6 +101,7 @@ export default async function InspectionRmaPage({
         })}
         report={reports.find((r) => r.shipmentId === shipmentId) ?? reports[0] ?? null}
         returnHref={returnHref}
+        userId={userId}
       />
     );
   }
@@ -127,6 +129,7 @@ export default async function InspectionRmaPage({
       locks={locks}
       reports={reports}
       returnHref={returnHref}
+      userId={userId}
     />
   );
 }

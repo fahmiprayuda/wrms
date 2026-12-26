@@ -7,16 +7,25 @@ const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, refresh: vi.fn() }) }));
 
 const option = (optionType: 'CATEGORY' | 'ACTION', code: string, label: string) => ({
-    id: code, optionType, code, label, description: null, defaultBinType: null, isActive: true, sortOrder: 0,
+    id: code, optionType, code, label, description: `Keterangan ${label}`, defaultBinType: null, isActive: true, sortOrder: 0,
 });
 const record = {
     id: 'r1', shipmentId: null, grade: 'GRADE_B' as const, qcCategoryCode: 'KEEP_WH', qcCategoryLabel: 'Keep WH',
     qcActionCode: null, qcActionLabel: null, physicalCondition: 'Charger tidak ada.', notes: null, inspectedAt: new Date(),
     photoUrls: ['/uploads/qc/a.jpg'], matchesSystem: true, physicalQuantity: 1, systemQuantity: 2, goodsType: 'NCG' as const,
     sealIntact: true, itemDamaged: false, functionCheck: 'NORMAL' as const, isComplete: false, matchesDescription: true,
+    expiryDate: null as string | null, serialNumbers: [] as string[],
 };
 
-function renderForm(props: { records?: (typeof record)[]; startBlank?: boolean } = {}) {
+interface FormProps {
+    records?: (typeof record)[];
+    startBlank?: boolean;
+    owner?: string | null;
+    shipmentSeq?: number;
+    categories?: string[];
+}
+
+function renderForm(props: FormProps = {}) {
     const item = {
         id: 'i1', sku: 'SKU-1', productName: 'Kipas', quantity: props.records ? 1 : 2, tradeType: 'TD' as const,
         ownershipType: 'FIRST_PARTY' as const, merchantName: null, conditionNotes: null, currentGrade: null,
@@ -26,23 +35,35 @@ function renderForm(props: { records?: (typeof record)[]; startBlank?: boolean }
         <ShipmentQcFormCard
             order={{
                 id: 'o1', rmaNumber: 'RMA1', trackingNumber: 'JNE1', courierName: 'JNE', senderName: 'Budi', senderContact: '',
-                tradeType: 'TD', koliCount: 1, notes: null, status: 'UNDER_INSPECTION', isHandoverComplete: true,
+                tradeType: 'TD', koliCount: 1, notes: 'Klaim tidak bisa nyala', status: 'UNDER_INSPECTION', isHandoverComplete: true,
                 handoverAt: null, receivedAt: new Date(), returnItems: [item],
             }}
             item={item}
-            shipment={null}
-            qcCategories={[option('CATEGORY', 'KEEP_WH', 'Keep WH'), option('CATEGORY', 'BKP', 'BKP')]}
+            shipment={
+                props.shipmentSeq
+                    ? {
+                          id: `s${props.shipmentSeq}`, shipmentSeq: props.shipmentSeq, shipmentType: 'MAIN', trackingNumber: 'JNE1',
+                          courierName: 'JNE', koliCount: 1, handoverAt: new Date(),
+                      }
+                    : null
+            }
+            qcCategories={(props.categories ?? ['Keep WH', 'BKP']).map((label) => option('CATEGORY', label.toUpperCase().replace(' ', '_'), label))}
             qcActions={[option('ACTION', 'RETURN_TO_MP', 'Send MP')]}
             startBlank={props.startBlank}
             returnHref="/inspection"
+            draftOwnerId={props.owner === undefined ? 'qc-1' : props.owner}
         />
     );
 }
 
 const checkedCount = () => screen.getAllByRole('radio').filter((r) => (r as HTMLInputElement).checked).length;
 const pick = (group: string, label: string) =>
-    fireEvent.click(within(screen.getByRole('group', { name: group })).getByRole('radio', { name: label }));
-const submit = () => fireEvent.click(screen.getByRole('button', { name: /Hasil QC/ }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name: label }));
+/** Pilihan yang terpilih di satu pertanyaan. */
+const answer = (group: string) =>
+    within(screen.getByRole('radiogroup', { name: group })).queryByRole('radio', { checked: true })?.closest('label')?.textContent ?? null;
+const saveButton = () => screen.getByRole('button', { name: /(Simpan|Update) hasil QC/ });
+const submit = () => fireEvent.click(saveButton());
 
 function fillChecks(quantity: string) {
     fireEvent.change(screen.getByLabelText('Qty fisik'), { target: { value: quantity } });
@@ -63,21 +84,72 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.localStorage.clear();
 });
 
 describe('ShipmentQcFormCard', () => {
-    it('dibuka tanpa isian dan tidak terkirim sebelum lengkap', () => {
+    it('dibuka tanpa isian dan tidak bisa disimpan sebelum lengkap', () => {
         renderForm();
         expect(checkedCount()).toBe(0);
         expect(screen.getByLabelText('Qty fisik')).toHaveValue(null);
         expect(screen.getByLabelText('Catatan QC')).toHaveValue('');
         expect(screen.queryByRole('button', { name: /Print/ })).not.toBeInTheDocument();
 
-        submit();
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(screen.getByRole('alert')).toHaveTextContent('11 isian belum lengkap.');
-        expect(screen.getByText('Tujuan barang belum dipilih.')).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled();
+        expect(screen.getByText('Lengkapi 11 poin wajib lainnya untuk menyimpan.')).toBeInTheDocument();
+
+        fillChecks('2');
+        expect(screen.getByRole('progressbar', { name: 'Kelengkapan QC' })).toHaveAttribute('aria-valuenow', '8');
+        expect(screen.getByText('Belum terisi: Catatan, Foto, Tujuan barang.')).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled();
+    });
+
+    it('Ringkasan Paket memuat data yang dicocokkan QC', () => {
+        renderForm({ records: [record] });
+        const summary = within(screen.getByRole('complementary', { name: 'Ringkasan Paket' }));
+        for (const text of ['Kipas', 'SKU-1', 'RMA1', 'Klaim tidak bisa nyala', '2 pcs', 'JNE1']) {
+            expect(summary.getByText(text)).toBeInTheDocument();
+        }
+    });
+
+    it('menolak qty yang salah langsung di kolomnya', () => {
+        renderForm({ records: [record] });
+        expect(saveButton()).toBeEnabled();
+        fireEvent.change(screen.getByLabelText('Qty fisik'), { target: { value: '1.5' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('Qty fisik harus bilangan bulat.');
+        expect(saveButton()).toBeDisabled();
+    });
+
+    it('tombol kurang dan tambah qty tidak turun di bawah 1', () => {
+        renderForm();
+        const minus = screen.getByRole('button', { name: 'Kurangi qty' });
+        const plus = screen.getByRole('button', { name: 'Tambah qty' });
+        expect(minus).toBeDisabled();
+        fireEvent.click(plus);
+        fireEvent.click(plus);
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(2);
+        fireEvent.click(minus);
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(1);
+        expect(minus).toBeDisabled();
+    });
+
+    it('Isi semua normal hanya mengisi yang kosong dan tidak menebak jenis barang atau alasan customer', () => {
+        renderForm();
+        pick('Kondisi barang', 'Rusak');
+        fireEvent.click(screen.getByRole('button', { name: 'Isi semua normal' }));
+
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(2);
+        expect(answer('Kondisi barang')).toBe('Rusak');
+        expect(answer('Barang sesuai sistem')).toBe('Ya');
+        expect(answer('Kemasan / segel')).toBe('Utuh');
+        expect(answer('Fungsi')).toBe('Normal');
+        expect(answer('Kelengkapan')).toBe('Lengkap');
+        expect(answer('Jenis barang')).toBeNull();
+        expect(answer('Sesuai alasan customer')).toBeNull();
+        expect(checkedCount()).toBe(5);
+        expect(screen.getByRole('button', { name: 'Isi semua normal' })).toBeDisabled();
     });
 
     it('memberi tahu selisih qty dan mengirim tujuan yang terakhir dipilih', async () => {
@@ -119,5 +191,221 @@ describe('ShipmentQcFormCard', () => {
         renderForm({ records: [record], startBlank: true });
         expect(checkedCount()).toBe(0);
         expect(screen.getByText('dari 2 pcs di sistem')).toBeInTheDocument();
+    });
+});
+
+describe('tanggal expired', () => {
+    it('muncul untuk CG saja dan tidak terkirim setelah diganti ke NCG', async () => {
+        renderForm({ records: [{ ...record, expiryDate: '2027-05-12T00:00:00.000Z' }] });
+        expect(screen.queryByLabelText(/Tanggal expired/)).not.toBeInTheDocument();
+        pick('Jenis barang', 'CG');
+        expect(screen.getByLabelText(/Tanggal expired/)).toHaveValue('2027-05-12');
+
+        fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'Gagal.' }) });
+        submit();
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        expect(JSON.parse(fetchMock.mock.lastCall![1].body).expiryDate).toBe('2027-05-12');
+        await screen.findByText('Gagal.');
+
+        pick('Jenis barang', 'NCG');
+        submit();
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        expect(JSON.parse(fetchMock.mock.lastCall![1].body).expiryDate).toBeNull();
+    });
+
+    it('tidak menyimpan tanggal yang baru diketik sebagian', () => {
+        renderForm({ records: [{ ...record }] });
+        pick('Jenis barang', 'CG');
+        Object.defineProperty(screen.getByLabelText(/Tanggal expired/), 'validity', { value: { badInput: true } });
+        submit();
+        expect(screen.getByRole('alert')).toHaveTextContent('Tanggal expired belum lengkap.');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('SN / IMEI', () => {
+    const serial = (n: number) => screen.getByLabelText(`SN / IMEI ${n}`);
+    /** Scanner mengetik kode ke kolom yang aktif, lalu Enter. */
+    const scan = (code: string) => {
+        const input = document.activeElement as HTMLInputElement;
+        fireEvent.change(input, { target: { value: code } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+    };
+
+    it('bisa di-scan beruntun, ditambah, dihapus, dan pulih setelah refresh', () => {
+        renderForm();
+        expect(screen.queryByLabelText(/^SN \/ IMEI/)).not.toBeInTheDocument();
+        pick('Jenis barang', 'NCG');
+        serial(1).focus();
+        scan('IMEI-1');
+        expect(serial(2)).toHaveFocus();
+        // Enter di baris kosong tidak menambah baris.
+        fireEvent.keyDown(serial(2), { key: 'Enter' });
+        expect(screen.queryByLabelText('SN / IMEI 3')).not.toBeInTheDocument();
+        scan('IMEI-2');
+        fireEvent.click(screen.getByRole('button', { name: 'Tambah SN / IMEI' }));
+        // Baris 3 masih kosong, jadi dipakai dulu.
+        expect(serial(3)).toHaveFocus();
+        expect(screen.queryByLabelText('SN / IMEI 4')).not.toBeInTheDocument();
+        scan('SN-1');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Hapus SN / IMEI 1' }));
+        expect(serial(1)).toHaveValue('IMEI-2');
+
+        cleanup();
+        renderForm();
+        expect(serial(1)).toHaveValue('IMEI-2');
+        expect(serial(2)).toHaveValue('SN-1');
+    });
+
+    it('langsung memberi tahu kode yang dobel dan tidak mengirimnya', () => {
+        renderForm({ records: [{ ...record, serialNumbers: ['IMEI-1'] }] });
+        fireEvent.keyDown(serial(1), { key: 'Enter' });
+        scan('imei-1');
+        expect(screen.getByText('SN / IMEI imei-1 diisi dua kali.')).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled();
+        expect(screen.getByText('Perbaiki isian yang bertanda merah untuk menyimpan.')).toBeInTheDocument();
+    });
+
+    it('tidak terkirim setelah jenis barang diganti ke CG', async () => {
+        renderForm({ records: [{ ...record, serialNumbers: ['IMEI-1', 'IMEI-2'] }] });
+        fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'Gagal.' }) });
+        submit();
+        await screen.findByText('Gagal.');
+        expect(JSON.parse(fetchMock.mock.lastCall![1].body).serialNumbers).toEqual(['IMEI-1', 'IMEI-2']);
+
+        pick('Jenis barang', 'CG');
+        expect(screen.queryByLabelText(/^SN \/ IMEI/)).not.toBeInTheDocument();
+        submit();
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        expect(JSON.parse(fetchMock.mock.lastCall![1].body).serialNumbers).toEqual([]);
+    });
+});
+
+it('pilihan tujuan tampil tanpa keterangan', () => {
+    renderForm();
+    expect(screen.getByRole('radio', { name: 'Keep WH' })).toBeInTheDocument();
+    expect(screen.queryByText(/Keterangan/)).not.toBeInTheDocument();
+});
+
+describe('draft isian', () => {
+    const notes = () => screen.getByLabelText('Catatan QC');
+    const typeNotes = (value: string) => fireEvent.change(notes(), { target: { value } });
+    /** Tutup form lalu buka lagi, seperti refresh. */
+    const reopen = (props: FormProps = {}) => {
+        cleanup();
+        renderForm(props);
+    };
+
+    it('memulihkan semua isian setelah refresh', async () => {
+        renderForm();
+        fillChecks('2');
+        pick('Jenis barang', 'CG');
+        fireEvent.change(screen.getByLabelText(/Tanggal expired/), { target: { value: '2027-05-12' } });
+        typeNotes('Dus penyok.');
+        fireEvent.click(screen.getByRole('radio', { name: 'BKP' }));
+        fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ url: '/uploads/qc/b.jpg' }) });
+        fireEvent.change(screen.getByLabelText(/Pilih \/ Ambil Foto QC/), { target: { files: [new File(['b'], 'b.jpg')] } });
+        await screen.findByAltText('Foto QC 1');
+
+        reopen();
+        expect(screen.getByRole('status')).toHaveTextContent('Isian sebelumnya dipulihkan');
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(2);
+        expect(screen.getByLabelText(/Tanggal expired/)).toHaveValue('2027-05-12');
+        expect(notes()).toHaveValue('Dus penyok.');
+        expect(screen.getByAltText('Foto QC 1')).toHaveAttribute('src', '/uploads/qc/b.jpg');
+        expect(screen.getByRole('radio', { name: 'BKP' })).toBeChecked();
+        expect(checkedCount()).toBe(8);
+    });
+
+    it('form yang belum disentuh tidak membuat draft', () => {
+        renderForm();
+        expect(window.localStorage).toHaveLength(0);
+        reopen();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('Mulai dari awal mengembalikan isian awal dan membuang draft', () => {
+        const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+        vi.stubGlobal('confirm', confirm);
+        renderForm({ records: [record] });
+        typeNotes('Diubah.');
+        reopen({ records: [record] });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Mulai dari awal' }));
+        expect(notes()).toHaveValue('Diubah.');
+        fireEvent.click(screen.getByRole('button', { name: 'Mulai dari awal' }));
+        expect(notes()).toHaveValue('Charger tidak ada.');
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(window.localStorage).toHaveLength(0);
+    });
+
+    it('dibuang setelah tersimpan, tetapi tetap ada bila penyimpanan gagal', async () => {
+        renderForm({ records: [record] });
+        typeNotes('Diubah.');
+        fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'Gagal.' }) });
+        submit();
+        await screen.findByText('Gagal.');
+        expect(window.localStorage).toHaveLength(1);
+
+        fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+        submit();
+        await waitFor(() => expect(push).toHaveBeenCalled());
+        expect(window.localStorage).toHaveLength(0);
+        // Ketikan terakhir sebelum pindah halaman tidak menghidupkan draft lagi.
+        typeNotes('Terlambat.');
+        expect(window.localStorage).toHaveLength(0);
+    });
+
+    it('tidak muncul untuk petugas, kedatangan, atau form terkunci', () => {
+        renderForm({ shipmentSeq: 1 });
+        typeNotes('Punya qc-1.');
+        for (const other of [{ shipmentSeq: 1, owner: 'qc-2' }, { shipmentSeq: 2 }, { shipmentSeq: 1, owner: null }]) {
+            reopen(other);
+            expect(notes()).toHaveValue('');
+        }
+        reopen({ shipmentSeq: 1 });
+        expect(notes()).toHaveValue('Punya qc-1.');
+    });
+
+    it('tidak dipakai bila sudah ada hasil QC baru atau form menjadi QC ulang', () => {
+        renderForm({ records: [record] });
+        typeNotes('Draft lama.');
+        const saved = window.localStorage.getItem(window.localStorage.key(0)!)!;
+        const key = window.localStorage.key(0)!;
+
+        reopen({ records: [{ ...record, id: 'r2', physicalCondition: 'Hasil baru.' }] });
+        expect(notes()).toHaveValue('Hasil baru.');
+
+        window.localStorage.setItem(key, saved);
+        reopen({ records: [record], startBlank: true });
+        expect(notes()).toHaveValue('');
+        expect(checkedCount()).toBe(0);
+    });
+
+    it('mengosongkan tujuan yang sudah dinonaktifkan', () => {
+        renderForm();
+        typeNotes('Dus penyok.');
+        fireEvent.click(screen.getByRole('radio', { name: 'BKP' }));
+        reopen({ categories: ['Keep WH'] });
+        expect(notes()).toHaveValue('Dus penyok.');
+        expect(checkedCount()).toBe(0);
+    });
+
+    it('draft rusak atau penyimpanan yang diblokir tidak merusak form', () => {
+        renderForm();
+        typeNotes('Dus penyok.');
+        const key = window.localStorage.key(0)!;
+        for (const broken of ['{', '{"base":"edit:","values":{"notes":1}}']) {
+            window.localStorage.setItem(key, broken);
+            reopen();
+            expect(notes()).toHaveValue('');
+        }
+
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('diblokir'); });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('penuh'); });
+        reopen();
+        typeNotes('Tetap bisa diisi.');
+        expect(notes()).toHaveValue('Tetap bisa diisi.');
     });
 });
