@@ -3,6 +3,7 @@
 import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState, useRef, useEffect } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -126,7 +127,7 @@ export function QcScHandoverView({
   const readyEntries = flattenReadyOrders(initialReadyOrders);
   const manifests = initialManifests;
 
-  const [activeTab, setActiveTab] = useState<'READY' | 'WEIGH' | 'VALIDATE' | 'DISCREPANCY' | 'HISTORY'>('READY');
+  const [activeTab, setActiveTab] = useUrlTab('sc', ['READY', 'WEIGH', 'VALIDATE', 'DISCREPANCY', 'HISTORY'], 'READY');
   const [selectedScId, setSelectedScId] = useState<string>(() => {
     const op = staff.find((u) => u.role === 'OPERATOR' || u.role === 'WAREHOUSE_LEAD');
     return op?.id || staff[0]?.id || '';

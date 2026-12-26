@@ -2,6 +2,7 @@
 
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -80,7 +81,7 @@ export function QcPackerHandoverView({
     historyManifests,
 }: QcPackerHandoverViewProps) {
     const router = useRouter();
-    const [subTab, setSubTab] = useState<SubTab>('READY');
+    const [subTab, setSubTab] = useUrlTab<SubTab>('packer', ['READY', 'WAITING', 'HISTORY'], 'READY');
 
     const [items, setItems] = useState(pendingItems);
     const [waiting, setWaiting] = useState(waitingManifests);

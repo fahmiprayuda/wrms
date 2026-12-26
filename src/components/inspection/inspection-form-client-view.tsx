@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
 import { TradeTypeBadge, StatusBadge } from '@/components/ui/badge';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
@@ -57,7 +58,7 @@ export function InspectionFormClientView({
     const report = reports.find((r) => r.shipmentId === shipmentId);
     return report && (
       <div className="mb-2 flex justify-end">
-        <ReportMissingButton {...report} onReported={() => router.push('/inspection')} />
+        <ReportMissingButton {...report} onReported={() => router.push(PENDING_QC_HREF)} />
       </div>
     );
   };

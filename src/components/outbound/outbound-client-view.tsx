@@ -2,6 +2,7 @@
 
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -45,7 +46,7 @@ const card = 'rounded-lg bg-white border border-slate-200 shadow-2xs';
 
 export function OutboundClientView({ manifests, kolis }: { manifests: PendingManifest[]; kolis: OutboundKoli[] }) {
   const router = useRouter();
-  const [tab, setTab] = useState<'receive' | 'courier'>(manifests.length ? 'receive' : 'courier');
+  const [tab, setTab] = useUrlTab('tab', ['receive', 'courier'], manifests.length ? 'receive' : 'courier');
   const [picked, setPicked] = useState<string[]>([]);
   const [scan, setScan] = useState('');
   const [logistics, setLogistics] = useState('');

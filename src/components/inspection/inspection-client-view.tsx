@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { koliLabel } from '@/constants/koli';
 import { rmasOfAwb } from '@/lib/shared-awb';
 import { isArrivalInspected, matchMissingScan, missingReportBlock, type MissingPackage } from '@/lib/investigation';
@@ -65,7 +66,7 @@ export function InspectionClientView({
     return acc + shPending + ordPending;
   }, 0);
 
-  const [activeTab, setActiveTab] = useState<'MANIFEST' | 'PENDING'>('MANIFEST');
+  const [activeTab, setActiveTab] = useUrlTab('tab', ['MANIFEST', 'PENDING'], 'MANIFEST');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [scannedRma, setScannedRma] = useState('');

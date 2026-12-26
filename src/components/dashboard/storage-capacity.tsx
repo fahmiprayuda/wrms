@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { clsx } from 'clsx';
 import { Meter } from '@/components/ui/meter';
@@ -18,7 +19,7 @@ export function StorageCapacity({
   headingClass: string;
   monoClass: string;
 }) {
-  const [filter, setFilter] = useState<StorageFilter>('ALL');
+  const [filter, setFilter] = useUrlTab<StorageFilter>('capacity', STORAGE_FILTERS, 'ALL');
   const visible = filterStorage(storage, filter);
   const occupied = storage.reduce((n, s) => n + s.occupied, 0);
   const capacity = storage.reduce((n, s) => n + s.capacity, 0);

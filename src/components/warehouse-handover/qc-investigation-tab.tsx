@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -94,7 +95,7 @@ function ageLabel(value: string | Date) {
 
 export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigationTabProps) {
     const router = useRouter();
-    const [filter, setFilter] = useState<Filter>('OPEN');
+    const [filter, setFilter] = useUrlTab<Filter>('case', ['OPEN', 'PENDING_BAC', 'CLOSED'], 'OPEN');
     const [expanded, setExpanded] = useState<Set<string>>(new Set());
     const [notes, setNotes] = useState<Record<string, string>>({});
     const [bac, setBac] = useState<Record<string, string>>({});

@@ -3,6 +3,7 @@
 import type { DispositionType } from '@/types/domain';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import {
@@ -77,7 +78,7 @@ export function PackerClientView({
     outboundStaff,
 }: PackerClientViewProps) {
     const router = useRouter();
-    const [tab, setTab] = useState<TabKey>('incoming');
+    const [tab, setTab] = useUrlTab<TabKey>('tab', ['incoming', 'ready-to-pack', 'packed'], 'incoming');
 
     const [incomingManifests, setIncomingManifests] = useState(initialIncomingManifests);
     // Per manifest: barang pending yang dipilih untuk diproses (default: tidak ada yang terpilih).

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import {
   SlidersHorizontal,
   Plus,
@@ -31,7 +32,7 @@ interface QcSettingsClientViewProps {
 
 export function QcSettingsClientView({ initialOptions }: QcSettingsClientViewProps) {
   const [options, setOptions] = useState<QcOptionRecord[]>(initialOptions);
-  const [activeType, setActiveType] = useState<'CATEGORY' | 'ACTION'>('CATEGORY');
+  const [activeType, setActiveType] = useUrlTab('tab', ['CATEGORY', 'ACTION'], 'CATEGORY');
 
   // Form tambah opsi baru
   const [code, setCode] = useState('');

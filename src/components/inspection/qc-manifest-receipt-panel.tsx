@@ -3,6 +3,7 @@
 import { koliLabel } from '@/constants/koli';
 import { groupByAwb, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { CompleteHandoverBar } from '@/components/inspection/complete-handover-bar';
@@ -150,7 +151,7 @@ export function QcManifestReceiptPanel({
   onValidated,
   onMissingScan,
 }: QcManifestReceiptPanelProps) {
-  const [filterMode, setFilterMode] = useState<'PENDING' | 'ALL'>('PENDING');
+  const [filterMode, setFilterMode] = useUrlTab('manifest', ['PENDING', 'ALL'], 'PENDING');
   const [scanInput, setScanInput] = useState('');
   // Fallback manual (barcode rusak): baris yang sedang diisi alasannya.
   const [manualRowKey, setManualRowKey] = useState<string | null>(null);

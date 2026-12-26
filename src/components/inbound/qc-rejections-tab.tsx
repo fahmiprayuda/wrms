@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
@@ -116,7 +117,7 @@ function ResolveForm({ item, onDone, onCancel }: {
 
 export function QcRejectionsTab({ cases, canResolve }: { cases: QcRejectionCase[]; canResolve: boolean }) {
   const router = useRouter();
-  const [status, setStatus] = useState<Status>('OPEN');
+  const [status, setStatus] = useUrlTab<Status>('case', ['OPEN', 'SOLVED'], 'OPEN');
   const [search, setSearch] = useState('');
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
