@@ -7,6 +7,7 @@ import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { canReceiveForSc } from '@/lib/sc-checklist';
 import { QcHandoverLanes } from '@/components/warehouse-handover/qc-handover-lanes';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'QC Handover — WRMS',
@@ -16,7 +17,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function QcHandoverPage() {
+async function QcHandoverPage() {
   const [
     readyOrders,
     manifests,
@@ -67,3 +68,5 @@ export default async function QcHandoverPage() {
     />
   );
 }
+
+export default withPageAccess('/qc-handover', QcHandoverPage);

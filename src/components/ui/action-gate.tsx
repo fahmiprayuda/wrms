@@ -1,7 +1,8 @@
 'use client';
 
 import React, { createContext, useContext } from 'react';
-import { canPerform, deniedMessage, type OperationalAction } from '@/lib/permissions';
+import Link from 'next/link';
+import { canOpenPage, canPerform, deniedMessage, type OperationalAction } from '@/lib/permissions';
 
 const RoleContext = createContext<string | null>(null);
 
@@ -11,6 +12,22 @@ export function RoleProvider({ role, children }: { role: string | null; children
 }
 
 export const useCanPerform = (action: OperationalAction) => canPerform(useContext(RoleContext), action);
+
+export const useCanOpenPage = (href: string) => canOpenPage(useContext(RoleContext), href);
+
+/**
+ * Tautan ke halaman lain yang menjadi teks biasa bila perannya tidak boleh membukanya.
+ * `plainClassName` untuk isi berbentuk kartu, yang kotaknya tetap harus tampil.
+ */
+export function PageLink({ href, className, plainClassName, children }: {
+  href: string;
+  className: string;
+  plainClassName?: string;
+  children: React.ReactNode;
+}) {
+  if (useCanOpenPage(href)) return <Link href={href} className={className}>{children}</Link>;
+  return plainClassName ? <div className={plainClassName}>{children}</div> : <>{children}</>;
+}
 
 /** Keterangan siapa yang boleh, hanya untuk peran yang tidak berwenang. */
 export function ActionNotice({ action }: { action: OperationalAction }) {

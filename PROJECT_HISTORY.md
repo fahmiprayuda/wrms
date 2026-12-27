@@ -374,3 +374,10 @@
   - Upload Excel RL melewati barang yang sudah punya pengganti. Tanggal pickup yang sudah lewat ditolak menurut WIB, kecuali tanggal lama tiket yang tidak diubah.
   - **ADR:** jenis foto QC ditentukan dari byte pembuka file (`src/lib/qc-photo.ts`), karena jenis yang dikirim browser hanya mengikuti nama file.
   - **Belum:** barang ber-BAC setelah ditolak Packer yang datang lagi, dan data lama yang terlanjur berhenti di putaway. Data lama bisa dibuka lewat tiket QC Ulang.
+
+- **[2026-12-28] Milestone: Menu dan Halaman per Peran (Issue #111)**:
+  - Setiap peran hanya melihat menu dan membuka halaman yang dipakainya bekerja. Warehouse Lead membuka semuanya kecuali tiga halaman admin, dan Audit Trail hanya untuk Warehouse Lead dan Super Admin. Ini mengganti keputusan #105 bahwa semua peran bisa melihat semua halaman.
+  - **ADR:** daftar halaman dan perannya ada di `PAGES` (`src/lib/permissions.ts`), dipakai sidebar, pemeriksaan halaman, dan tautan.
+  - **ADR:** halaman dashboard diekspor lewat `withPageAccess` (`src/components/ui/page-access.tsx`), bukan diperiksa di layout. Next.js tetap menjalankan halaman dan mengirim isinya ke browser walaupun layout tidak menampilkannya. Halaman yang tidak dibungkus membuat unit test gagal.
+  - Tautan ke halaman yang mungkin tertutup memakai `PageLink` atau `useCanOpenPage` (`src/components/ui/action-gate.tsx`).
+  - **Belum:** API yang hanya membaca data belum dibatasi per peran, dan tab di dalam halaman belum disembunyikan.

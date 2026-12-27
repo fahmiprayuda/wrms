@@ -3,10 +3,11 @@ import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { RmaDetailClientView } from '@/components/rma/rma-detail-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const dynamic = 'force-dynamic';
 
-export default async function RmaDetailPage({
+async function RmaDetailPage({
   params,
 }: {
   params: Promise<{ rmaNumber: string }>;
@@ -108,11 +109,11 @@ export default async function RmaDetailPage({
           </p>
         </div>
         <Link
-          href="/inbound"
+          href="/dashboard"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0A66C2] text-white text-xs font-semibold hover:bg-[#084e96] transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Kembali ke Inbound</span>
+          <span>Kembali ke Dashboard</span>
         </Link>
       </div>
     );
@@ -150,3 +151,5 @@ export default async function RmaDetailPage({
 
   return <RmaDetailClientView order={order} auditLogs={auditLogs} rejections={rejections} />;
 }
+
+export default withPageAccess('/rma', RmaDetailPage);

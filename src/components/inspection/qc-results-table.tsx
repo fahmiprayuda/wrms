@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { GradeBadge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useCanOpenPage } from '@/components/ui/action-gate';
 import { ActionMenu, actionMenuItemClass } from '@/components/ui/action-menu';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { describeChecks, destinationLabel } from '@/lib/qc-form';
@@ -27,6 +28,7 @@ const editHref = (rec: QcResultRecord) => {
 };
 
 function EditAction({ record }: { record: QcResultRecord }) {
+  if (!useCanOpenPage('/inspection')) return null;
   if (record.lock) {
     return (
       <button
@@ -52,13 +54,14 @@ function EditAction({ record }: { record: QcResultRecord }) {
 }
 
 function ResultActionMenu({ record, onView }: { record: QcResultRecord; onView: () => void }) {
+  const canEdit = useCanOpenPage('/inspection');
   return (
     <ActionMenu trigger={<EllipsisVertical className="w-4 h-4" />} ariaLabel={`Aksi ${record.order.rmaNumber}`}>
       <button type="button" onClick={onView} className={actionMenuItemClass}>
         <Eye className="w-3.5 h-3.5 text-[#0A66C2]" />
         View
       </button>
-      {record.lock ? (
+      {!canEdit ? null : record.lock ? (
         <>
           <button type="button" disabled className={actionMenuItemClass}>
             <Lock className="w-3.5 h-3.5" />

@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import { parseRegisterRange, type RegisterRange } from '@/services/inbound-register-service';
 import { OutboundRegisterService, type OutboundRegisterRow } from '@/services/outbound-register-service';
 import { todayInWib } from '@/lib/wib';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Register Outbound — WRMS',
@@ -20,7 +21,7 @@ const dateTime = new Intl.DateTimeFormat('id-ID', {
 const inputClass =
   'h-9 px-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]';
 
-export default async function OutboundRegisterPage({
+async function OutboundRegisterPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -121,3 +122,5 @@ export default async function OutboundRegisterPage({
     </div>
   );
 }
+
+export default withPageAccess('/outbound-register', OutboundRegisterPage);

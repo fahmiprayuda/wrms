@@ -13,10 +13,11 @@ import { isArrivalInspected, isPackageMissing, missingReportBlock, packageCaseSt
 import type { MissingReport } from '@/components/inspection/report-missing-button';
 import { MasterDataService } from '@/services/master-data-service';
 import { InspectionFormClientView } from '@/components/inspection/inspection-form-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const dynamic = 'force-dynamic';
 
-export default async function InspectionRmaPage({
+async function InspectionRmaPage({
   params,
   searchParams,
 }: {
@@ -133,3 +134,5 @@ export default async function InspectionRmaPage({
     />
   );
 }
+
+export default withPageAccess('/inspection', InspectionRmaPage);

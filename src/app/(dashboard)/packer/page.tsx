@@ -4,6 +4,7 @@ import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { PackerService } from '@/services/packer-service';
 import { OutboundHandoverService } from '@/services/outbound-handover-service';
 import { PackerClientView } from '@/components/packer/packer-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
     title: 'Packer — WRMS',
@@ -12,7 +13,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function PackerPage() {
+async function PackerPage() {
     const session = await auth();
     const currentUserId = await resolveAuthenticatedUserId(session);
     const canConfirmAny = session?.user?.role === 'SUPER_ADMIN';
@@ -35,3 +36,5 @@ export default async function PackerPage() {
         />
     );
 }
+
+export default withPageAccess('/packer', PackerPage);

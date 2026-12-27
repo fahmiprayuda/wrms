@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QcResultsTable } from '@/components/inspection/qc-results-table';
+import { RoleProvider } from '@/components/ui/action-gate';
 import type { QcResultRecord } from '@/types/views';
 
 const LOCK = 'Barang sudah diserahkan ke Stock Control dan menunggu checklist.';
@@ -19,11 +20,14 @@ const record = (rmaNumber: string, lock: string | null) =>
 
 const detail = () => screen.queryByRole('heading', { name: /QC Result — RMA1/ });
 
+const show = (role: string) =>
+    render(<RoleProvider role={role}><QcResultsTable records={[record('RMA1', null), record('RMA2', LOCK)]} /></RoleProvider>);
+
 describe('QcResultsTable', () => {
     beforeEach(() => {
         // jsdom belum mendukung popover, jadi isi menu selalu dianggap tersembunyi (`hidden: true`).
         HTMLElement.prototype.hidePopover = vi.fn();
-        render(<QcResultsTable records={[record('RMA1', null), record('RMA2', LOCK)]} />);
+        show('QC_INSPECTOR');
     });
     afterEach(cleanup);
 
@@ -48,5 +52,12 @@ describe('QcResultsTable', () => {
         expect(screen.getAllByRole('link', { name: 'Edit', hidden: true })).toHaveLength(1);
         expect(screen.getByRole('button', { name: 'Edit', hidden: true })).toBeDisabled();
         expect(screen.getByText(LOCK)).toBeInTheDocument();
+    });
+
+    it('Edit tidak ada untuk peran yang tidak bisa membuka form QC (Issue #111)', () => {
+        cleanup();
+        show('REVERSE_LOGISTIC');
+        expect(screen.queryAllByText('Edit')).toHaveLength(0);
+        expect(screen.getAllByRole('button', { name: 'View', hidden: true })).toHaveLength(2);
     });
 });

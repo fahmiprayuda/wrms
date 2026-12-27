@@ -15,6 +15,7 @@ import {
   type InboundStatus,
 } from '@/lib/inbound-status';
 import { todayInWib } from '@/lib/wib';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Register Inbound — WRMS',
@@ -45,7 +46,7 @@ const HEADERS = [
 const inputClass =
   'h-9 px-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]';
 
-export default async function InboundRegisterPage({
+async function InboundRegisterPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -194,3 +195,5 @@ export default async function InboundRegisterPage({
     </div>
   );
 }
+
+export default withPageAccess('/inbound-register', InboundRegisterPage);

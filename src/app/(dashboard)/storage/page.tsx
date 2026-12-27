@@ -6,6 +6,7 @@ import { GradeBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { StorageService } from '@/services/storage-service';
 import { summarizeByType } from '@/lib/storage';
 import type { InspectionGrade, TradeType } from '@/types/domain';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Storage — WRMS',
@@ -16,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 const card = 'rounded-lg bg-white border border-slate-200 shadow-2xs';
 
-export default async function StoragePage({
+async function StoragePage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -152,3 +153,5 @@ export default async function StoragePage({
     </div>
   );
 }
+
+export default withPageAccess('/storage', StoragePage);

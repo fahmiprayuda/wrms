@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { parseInspectedRange } from '@/lib/qc-result';
 import { QcResultService } from '@/services/qc-result-service';
 import { QcResultsTable } from '@/components/inspection/qc-results-table';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'QC Result — WRMS',
@@ -25,7 +26,7 @@ function rangeError(from: string, to: string): string {
   }
 }
 
-export default async function QcResultsPage({
+async function QcResultsPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -122,3 +123,5 @@ export default async function QcResultsPage({
     </div>
   );
 }
+
+export default withPageAccess('/qc-results', QcResultsPage);

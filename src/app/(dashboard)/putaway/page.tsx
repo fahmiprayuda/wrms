@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { PutawayService } from '@/services/putaway-service';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PutawayPanel } from '@/components/putaway/putaway-panel';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Putaway — WRMS',
@@ -26,7 +27,7 @@ function Counter({ label, value, valueClass }: { label: string; value: number; v
   );
 }
 
-export default async function PutawayPage() {
+async function PutawayPage() {
   const [session, items, bins, checklists, storedToday] = await Promise.all([
     auth(),
     PutawayService.getQueue(),
@@ -80,3 +81,5 @@ export default async function PutawayPage() {
     </div>
   );
 }
+
+export default withPageAccess('/putaway', PutawayPage);
