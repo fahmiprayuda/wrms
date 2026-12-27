@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import readXlsxFile from 'read-excel-file/node';
 import { errorResponse, requireUser } from '@/lib/api-session';
+import { readFirstSheet } from '@/lib/read-xlsx';
 import { canManageInstruction } from '@/lib/rl-instruction';
 import { parseImportRows } from '@/lib/rl-instruction-xlsx';
 import { RlInstructionService } from '@/services/rl-instruction-service';
@@ -20,11 +20,10 @@ export async function POST(req: NextRequest) {
     if (!(file instanceof File)) throw new Error('File belum dipilih.');
     if (file.size > MAX_FILE_BYTES) throw new Error('Ukuran file maksimal 2 MB.');
 
-    const [firstSheet] = await readXlsxFile(Buffer.from(await file.arrayBuffer()));
-    const data = (firstSheet && 'data' in firstSheet ? firstSheet.data : []) as unknown[][];
-    return NextResponse.json({ data: await RlInstructionService.previewImport(parseImportRows(data)) });
+    const rows = parseImportRows(await readFirstSheet(file));
+    return NextResponse.json({ data: await RlInstructionService.previewImport(rows) });
   } catch (error) {
     console.error('Error importing RL instructions:', error);
-    return errorResponse(error, 'File tidak bisa dibaca. Pastikan formatnya .xlsx.');
+    return errorResponse(error, 'Gagal memeriksa file instruksi. Coba lagi.');
   }
 }

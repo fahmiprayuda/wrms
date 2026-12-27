@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import writeXlsxFile from 'write-excel-file/node';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { buildOutboundRegisterSheet, OUTBOUND_REGISTER_COLUMNS } from '@/lib/outbound-register-xlsx';
 import { parseRegisterRange, type RegisterRange } from '@/services/inbound-register-service';
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   try {
     range = parseRegisterRange(searchParams.get('from'), searchParams.get('to'));
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    return errorResponse(error, 'Filter tidak valid.');
   }
 
   try {

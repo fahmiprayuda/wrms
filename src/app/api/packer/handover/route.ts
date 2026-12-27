@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAction } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { PackerService, processPackerReceiptSchema } from '@/services/packer-service';
 
@@ -13,9 +13,8 @@ export async function GET() {
         const data = await PackerService.getPackerStaff();
         return NextResponse.json({ data });
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal mengambil daftar petugas Packer';
         console.error('Error in /api/packer/handover GET:', error);
-        return NextResponse.json({ error: message }, { status: 500 });
+        return errorResponse(error, 'Gagal mengambil daftar petugas Packer', 500);
     }
 }
 
@@ -35,9 +34,8 @@ export async function POST(req: NextRequest) {
             { status: 201 }
         );
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal membuat serah terima ke Packer.';
         console.error('Error in /api/packer/handover POST:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal membuat serah terima ke Packer.');
     }
 }
 
@@ -70,8 +68,7 @@ export async function PATCH(req: NextRequest) {
 
         return NextResponse.json({ message: `${parts.join(', ')}. ${status}`, data: result });
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal memproses penerimaan Packer.';
         console.error('Error in /api/packer/handover PATCH:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal memproses penerimaan Packer.');
     }
 }

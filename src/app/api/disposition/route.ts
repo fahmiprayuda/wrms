@@ -24,9 +24,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ data: queue });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal mengambil antrean disposisi';
     console.error('Error in /api/disposition GET:', error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(error, 'Gagal mengambil antrean disposisi', 500);
   }
 }
 

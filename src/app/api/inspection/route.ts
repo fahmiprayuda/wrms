@@ -1,4 +1,3 @@
-import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { errorResponse, requireUser } from '@/lib/api-session';
@@ -35,10 +34,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ data: queue });
   } catch (error) {
     console.error('Error in /api/inspection GET:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal mengambil data antrean inspeksi') },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Gagal mengambil data antrean inspeksi', 500);
   }
 }
 

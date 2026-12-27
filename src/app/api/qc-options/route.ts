@@ -1,6 +1,6 @@
-import { errorMessage } from '@/lib/error-message';
 import { BinType } from '@/types/domain';
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
@@ -98,10 +98,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (error) {
     console.error('Error creating QC option:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal menambah opsi QC.') },
-      { status: 400 }
-    );
+    return errorResponse(error, 'Gagal menambah opsi QC.');
   }
 }
 
@@ -135,9 +132,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ data: updated });
   } catch (error) {
     console.error('Error updating QC option:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal memperbarui opsi QC.') },
-      { status: 400 }
-    );
+    return errorResponse(error, 'Gagal memperbarui opsi QC.');
   }
 }

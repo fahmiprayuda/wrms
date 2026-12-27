@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAction } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { OutboundHandoverService } from '@/services/outbound-handover-service';
 
@@ -13,10 +13,8 @@ export async function GET() {
         const data = await OutboundHandoverService.getOutboundStaff();
         return NextResponse.json({ data });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : 'Gagal mengambil daftar petugas Outbound';
         console.error('Error in /api/outbound-handover GET:', error);
-        return NextResponse.json({ error: message }, { status: 500 });
+        return errorResponse(error, 'Gagal mengambil daftar petugas Outbound', 500);
     }
 }
 
@@ -36,10 +34,8 @@ export async function POST(req: NextRequest) {
             { status: 201 }
         );
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : 'Gagal membuat serah terima ke Outbound.';
         console.error('Error in /api/outbound-handover POST:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal membuat serah terima ke Outbound.');
     }
 }
 
@@ -60,9 +56,7 @@ export async function PATCH(req: NextRequest) {
             data: result,
         });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : 'Gagal mengkonfirmasi penerimaan Outbound.';
         console.error('Error in /api/outbound-handover PATCH:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal mengkonfirmasi penerimaan Outbound.');
     }
 }

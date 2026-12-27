@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import readXlsxFile from 'read-excel-file/node';
 import { errorResponse, requireUser } from '@/lib/api-session';
 import { MAX_MASTER_IMPORT_BYTES, parseCsv } from '@/lib/master-data-import';
+import { readFirstSheet } from '@/lib/read-xlsx';
 import { MasterDataService } from '@/services/master-data-service';
 
 /** CSV dari Excel lama bisa memakai Windows-1252, bukan UTF-8. */
@@ -17,8 +17,7 @@ async function readRows(file: File): Promise<unknown[][]> {
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv')) return parseCsv(decodeText(await file.arrayBuffer()));
   if (!name.endsWith('.xlsx')) throw new Error('File harus .csv atau .xlsx.');
-  const [firstSheet] = await readXlsxFile(Buffer.from(await file.arrayBuffer()));
-  return (firstSheet && 'data' in firstSheet ? firstSheet.data : []) as unknown[][];
+  return await readFirstSheet(file);
 }
 
 /** `commit=true` menyimpan; selain itu hanya preview. File divalidasi ulang di kedua mode. */
@@ -43,6 +42,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ data: result });
   } catch (error) {
     console.error('Error importing master data:', error);
-    return errorResponse(error, 'File tidak bisa dibaca. Pastikan formatnya .csv atau .xlsx.');
+    return errorResponse(error, 'Gagal mengimport Master Data. Coba lagi.');
   }
 }
