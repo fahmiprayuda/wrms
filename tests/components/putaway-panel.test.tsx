@@ -1,6 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { RoleProvider } from '@/components/ui/action-gate';
 import { PutawayPanel } from '@/components/putaway/putaway-panel';
 import type { PutawayItem } from '@/types/views';
 
@@ -33,7 +34,11 @@ const bins = [
     { id: 'b2', code: 'NOM-01-01-02', label: 'Rak 2', binType: 'NOT_MATCH' },
 ];
 
-const panel = (list = items, userId = 'u1') => <PutawayPanel items={list} bins={bins} awbPackages={[]} userId={userId} />;
+const panel = (list = items, userId = 'u1', role = 'OPERATOR') => (
+    <RoleProvider role={role}>
+        <PutawayPanel items={list} bins={bins} awbPackages={[]} userId={userId} />
+    </RoleProvider>
+);
 const scan = (...codes: string[]) => {
     for (const code of codes) {
         const input = screen.getByLabelText('Scan No RMA, AWB, atau rak');
@@ -131,5 +136,16 @@ describe('PutawayPanel (Issue #101)', () => {
         await waitFor(() => expect(screen.getByText('RMA9 sudah tersimpan di NOM-01-01-01.')).toBeInTheDocument());
         expect(screen.getByText('2 scan ditolak')).toBeInTheDocument();
         expect(results().getByText('RMA1')).toBeInTheDocument();
+    });
+
+    it('peran lain hanya bisa melihat dan mencari, juga lewat scan ke kolom cari', () => {
+        render(panel(items, 'u1', 'QC_INSPECTOR'));
+        expect(screen.getByRole('note')).toHaveTextContent('Hanya Operator atau Warehouse Lead yang bisa melakukan putaway.');
+        expect(screen.getByRole('checkbox', { name: 'Pilih RMA1 SKU1' })).toBeDisabled();
+        const search = screen.getByRole('searchbox');
+        fireEvent.change(search, { target: { value: 'RMA1' } });
+        fireEvent.keyDown(search, { key: 'Enter' });
+        expect(screen.queryByRole('region', { name: 'Hasil scan' })).toBeNull();
+        expect(screen.getAllByRole('checkbox')).toHaveLength(1);
     });
 });

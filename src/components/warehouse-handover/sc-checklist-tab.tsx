@@ -5,8 +5,10 @@ import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode } from 'lucide-react';
 import { matchScan } from '@/lib/sc-handover';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
+import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { PrintLink } from '@/components/surat-jalan/print-link';
+import { deniedMessage } from '@/lib/permissions';
 import { formatKg } from '@/lib/surat-jalan';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
@@ -229,14 +231,15 @@ function MismatchForm({
 
 function Checklist({
     manifest,
-    readOnly,
+    lockedReason,
     onFinished,
 }: {
     manifest: ScChecklistManifest;
-    /** Yang menyerahkan hanya boleh melihat. */
-    readOnly: boolean;
+    /** Alasan user ini hanya boleh melihat. */
+    lockedReason: string | null;
     onFinished: (message: string) => void;
 }) {
+    const readOnly = lockedReason !== null;
     // Hanya dirender di browser (lihat `inBrowser`), jadi localStorage aman dibaca saat inisialisasi.
     const [draft] = useState(() => readDraft(manifest));
     const [marks, setMarks] = useState<Marks>(draft.marks);
@@ -341,7 +344,7 @@ function Checklist({
         <div className="space-y-4">
             {readOnly ? (
                 <p role="note" className="px-3 py-2 rounded-md text-xs border bg-amber-50 border-amber-200 text-amber-900">
-                    {OWN_MANIFEST_MESSAGE}
+                    {lockedReason}
                 </p>
             ) : (
                 <form onSubmit={handleScan} className="bg-white rounded-lg border border-slate-200 p-4 space-y-2">
@@ -558,6 +561,7 @@ export function ScChecklistTab({
     currentUserId: string | null;
     onDone: () => void;
 }) {
+    const canAct = useCanPerform('SC_CHECKLIST');
     const [selectedId, setSelectedId] = useState<string | null>(null);
     // Server tidak punya draft, jadi daftar baru dirender setelah hydration supaya isinya tidak berbeda.
     const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
@@ -595,7 +599,7 @@ export function ScChecklistTab({
                 <Checklist
                     key={selected.id}
                     manifest={selected}
-                    readOnly={isOwn(selected)}
+                    lockedReason={!canAct ? deniedMessage('SC_CHECKLIST') : isOwn(selected) ? OWN_MANIFEST_MESSAGE : null}
                     onFinished={(text) => {
                         setFinished({ id: selected.id, text });
                         onDone();

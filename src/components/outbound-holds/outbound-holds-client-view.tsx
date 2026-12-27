@@ -4,6 +4,7 @@ import type { OutboundHoldItem } from '@/types/views';
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { AlertTriangle, Loader2, CheckCircle2, RotateCw } from 'lucide-react';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 
 function agingLabel(holdAt: string | Date | null) {
@@ -16,6 +17,7 @@ function agingLabel(holdAt: string | Date | null) {
 }
 
 export function OutboundHoldsClientView({ initialHolds }: { initialHolds: OutboundHoldItem[] }) {
+    const canAct = useCanPerform('OUTBOUND');
     const [holds, setHolds] = useState(initialHolds);
     const [resolvingId, setResolvingId] = useState<string | null>(null);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -52,6 +54,8 @@ export function OutboundHoldsClientView({ initialHolds }: { initialHolds: Outbou
                     Barang yang di-HOLD karena belum ada instruksi pengiriman dari tim Reverse Logistic
                 </p>
             </div>
+
+            <ActionNotice action="OUTBOUND" />
 
             {message && (
                 <div
@@ -96,7 +100,7 @@ export function OutboundHoldsClientView({ initialHolds }: { initialHolds: Outbou
                             <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={resolvingId === item.id}
+                                disabled={!canAct || resolvingId === item.id}
                                 onClick={() => handleResolve(item.id)}
                             >
                                 {resolvingId === item.id ? (

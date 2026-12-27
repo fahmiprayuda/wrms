@@ -352,3 +352,11 @@
   - **ADR:** cetak dicatat dari event `beforeprint`, supaya tombol Cetak dan Ctrl+P sama-sama tercatat. Browser tidak memberi tahu kalau dialognya dibatalkan, jadi cetak yang batal tetap tercatat. Hanya cetak pertama yang disimpan, beserta audit log `SURAT_JALAN_PRINTED`.
   - Tombol di kartu tidak mengambil fokus dari kolom scan, supaya Enter dari scanner tidak menekannya.
   - **Belum:** notifikasi untuk surat jalan lain, termasuk QC → SC.
+
+- **[2026-12-27] Milestone: Peran untuk Aksi Operasional (Issue #105)**:
+  - Serah terima, checklist SC, putaway, Packer, Outbound, dan unggah foto QC dibatasi per peran di API (403) dan di tampilan. Semua peran tetap bisa melihat, mencari, export, dan mencetak.
+  - **ADR:** aturannya hanya ada di `src/lib/permissions.ts`. Route memakai `requireAction`, tampilan memakai `useCanPerform` dan `ActionNotice` (`src/components/ui/action-gate.tsx`). Aksi operasional baru ditambahkan di sana.
+  - **ADR:** peran dan status aktif dibaca ulang dari database di callback `jwt` (`src/lib/auth.ts`) setiap kali sesi dibaca. Perubahan peran berlaku tanpa login ulang, dan akun yang dinonaktifkan langsung keluar. Biayanya satu query tambahan per pembacaan sesi.
+  - **ADR:** checklist dan selisih SC tidak lagi bisa dikerjakan QC lain. Penerima di Packer dan Outbound hanya Operator atau Warehouse Lead.
+  - `POST` dan `PATCH /api/inbound` dihapus bersama form registrasi lama, karena tidak dipakai dan bisa membatalkan RMA tanpa alasan.
+  - **Belum:** peran terpisah untuk Stock Control, Packer, dan Outbound, serta fitur pembatalan RMA.

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { errorResponse, requireUser } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 
 export async function POST(req: NextRequest) {
-    const user = await requireUser();
+    const user = await requireAction('SC_CHECKLIST');
     if (user.response) return user.response;
 
     try {

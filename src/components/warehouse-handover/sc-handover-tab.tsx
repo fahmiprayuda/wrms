@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode, Send } from 'lucide-react';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import {
   HANDOVER_FILTERS,
@@ -37,6 +38,7 @@ interface ScHandoverTabProps {
 
 /** Pilih barang, isi berat, dan serahkan ke Stock Control dalam satu tab (Issue #94). */
 export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHandoverTabProps) {
+  const canAct = useCanPerform('HANDOVER_TO_SC');
   /** RMA yang ikut diserahkan. */
   const [picked, setPicked] = useState<Set<string>>(new Set());
   /** Isi kolom berat per RMA. Tetap ada saat centangnya dilepas (Issue #99). */
@@ -220,6 +222,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
 
   return (
     <div className="space-y-4">
+      <ActionNotice action="HANDOVER_TO_SC" />
       <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
         <div className="grid gap-4 md:grid-cols-[2fr_1fr]">
           <form onSubmit={handleScan} className="space-y-2">
@@ -229,6 +232,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
             </label>
             <input
               id="sc-handover-scan"
+              disabled={!canAct}
               ref={scanRef}
               autoComplete="off"
               value={scan}
@@ -302,7 +306,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                     className="w-4 h-4 align-middle"
                     aria-label="Pilih semua yang tampil"
                     checked={allVisiblePicked}
-                    disabled={visible.length === 0}
+                    disabled={!canAct || visible.length === 0}
                     onChange={() => {
                       if (allVisiblePicked) return unpick(visible.map((e) => e.orderId));
                       addPicks(visible.map((e) => e.orderId));
@@ -326,6 +330,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                         type="checkbox"
                         className="w-4 h-4"
                         aria-label={`Serahkan ${entry.rmaNumber}`}
+                        disabled={!canAct}
                         checked={isPicked}
                         onChange={() => (isPicked ? unpick([entry.orderId]) : pick(entry.orderId))}
                       />
@@ -369,6 +374,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                         inputMode="decimal"
                         autoComplete="off"
                         aria-label={`Berat ${entry.rmaNumber} (kg)`}
+                        disabled={!canAct}
                         aria-invalid={invalid}
                         title={!isPicked && weight.trim() ? 'Belum dicentang, jadi tidak ikut diserahkan' : undefined}
                         placeholder="Opsional"
@@ -408,7 +414,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           </table>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-b-lg border-t border-slate-200 bg-white text-xs">
+        <fieldset disabled={!canAct} className="min-w-0 flex flex-wrap items-center gap-3 px-4 py-3 rounded-b-lg border-t border-slate-200 bg-white text-xs">
           <select
             aria-label="Penerima Stock Control"
             value={receiverId}
@@ -444,7 +450,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
               Serahkan ({chosen.length} RMA{totalKg > 0 && ` · ${formatKg(totalKg)}`})
             </Button>
           )}
-        </div>
+        </fieldset>
       </div>
     </div>
   );

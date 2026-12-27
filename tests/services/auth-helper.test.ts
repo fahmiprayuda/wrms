@@ -11,7 +11,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { findActiveUser, resolveAuthenticatedUserId } from '@/lib/auth-helper';
 
 describe('resolveAuthenticatedUserId', () => {
   beforeEach(() => {
@@ -57,5 +57,13 @@ describe('resolveAuthenticatedUserId', () => {
     } as unknown as Session);
 
     expect(id).toBeNull();
+  });
+
+  it('peran diambil dari database, dan akun nonaktif dianggap tidak ada (Issue #105)', async () => {
+    findUniqueMock.mockResolvedValueOnce({ id: 'u1', role: 'REVERSE_LOGISTIC', isActive: true });
+    expect(await findActiveUser({ id: 'u1', email: 'a@wrms.id' })).toEqual({ id: 'u1', role: 'REVERSE_LOGISTIC' });
+
+    findUniqueMock.mockResolvedValue({ id: 'u1', role: 'OPERATOR', isActive: false });
+    expect(await findActiveUser({ id: 'u1', email: 'a@wrms.id' })).toBeNull();
   });
 });

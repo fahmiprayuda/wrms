@@ -2,8 +2,10 @@
 
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
+import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
+import { deniedMessage } from '@/lib/permissions';
 import { formatKg } from '@/lib/surat-jalan';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { OWN_MANIFEST_MESSAGE } from '@/lib/sc-checklist';
@@ -14,12 +16,12 @@ const inputClass =
 
 function DiscrepancyCard({
     order,
-    isOwn,
+    lockedReason,
     onResolved,
 }: {
     order: ScDiscrepancyOrder;
-    /** User ini yang menyerahkan barangnya. */
-    isOwn: boolean;
+    /** Alasan user ini tidak boleh menyelesaikannya. */
+    lockedReason: string | null;
     onResolved: (message: string) => void;
 }) {
     const [qty, setQty] = useState('');
@@ -71,8 +73,8 @@ function DiscrepancyCard({
                     {order.reweighedKg != null && ` · timbang ulang ${formatKg(order.reweighedKg)} (dipakai)`}
                 </p>
             </div>
-            {isOwn ? (
-                <p role="note" className="px-3 py-2 rounded-md border bg-amber-50 border-amber-200 text-amber-900">{OWN_MANIFEST_MESSAGE}</p>
+            {lockedReason ? (
+                <p role="note" className="px-3 py-2 rounded-md border bg-amber-50 border-amber-200 text-amber-900">{lockedReason}</p>
             ) : (
                 <div className="flex flex-wrap items-center gap-2">
                     <input
@@ -124,6 +126,11 @@ export function ScDiscrepancyTab({
     onDone: () => void;
 }) {
     const [message, setMessage] = useState('');
+    const canAct = useCanPerform('SC_CHECKLIST');
+    const lockedReason = (order: ScDiscrepancyOrder) => {
+        if (!canAct) return deniedMessage('SC_CHECKLIST');
+        return currentUserId !== null && order.handedOverByIds.includes(currentUserId) ? OWN_MANIFEST_MESSAGE : null;
+    };
     return (
         <div className="space-y-4">
             {message && (
@@ -140,7 +147,7 @@ export function ScDiscrepancyTab({
                 <DiscrepancyCard
                     key={order.orderId}
                     order={order}
-                    isOwn={currentUserId !== null && order.handedOverByIds.includes(currentUserId)}
+                    lockedReason={lockedReason(order)}
                     onResolved={(text) => {
                         setMessage(text);
                         onDone();

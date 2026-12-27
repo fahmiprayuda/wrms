@@ -2,6 +2,7 @@ import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { findActiveUser } from '@/lib/auth-helper';
 import { loginSchema } from '@/lib/validators/schemas';
 import type { UserRole } from '@/types/domain';
 
@@ -55,8 +56,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (user) {
         token.id = user.id;
         token.role = user.role as UserRole;
+        return token;
       }
-      return token;
+      // Dibaca ulang dari database, supaya perubahan peran dan penonaktifan akun berlaku tanpa login ulang.
+      const current = await findActiveUser({ id: token.id as string | undefined, email: token.email });
+      return current && { ...token, ...current };
     },
     async session({ session, token }) {
       if (token && session.user) {

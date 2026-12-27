@@ -1,6 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { RoleProvider } from '@/components/ui/action-gate';
 import { ScHandoverTab } from '@/components/warehouse-handover/sc-handover-tab';
 import type { ReadyScOrder } from '@/types/views';
 
@@ -17,8 +18,12 @@ const entry = (n: number): ReadyScOrder => ({
 });
 const entries = [entry(1), entry(2), entry(3)];
 
-const open = () =>
-  render(<ScHandoverTab entries={entries} receivers={[{ id: 'u1', name: 'Budi' }]} onDone={() => {}} />);
+const open = (role = 'QC_INSPECTOR') =>
+  render(
+    <RoleProvider role={role}>
+      <ScHandoverTab entries={entries} receivers={[{ id: 'u1', name: 'Budi' }]} onDone={() => {}} />
+    </RoleProvider>
+  );
 const weight = (n: number) => screen.getByLabelText(`Berat RMA100${n} (kg)`) as HTMLInputElement;
 const tick = (n: number) => screen.getByLabelText(`Serahkan RMA100${n}`) as HTMLInputElement;
 const all = () => screen.getByLabelText('Pilih semua yang tampil');
@@ -100,5 +105,14 @@ describe('ScHandoverTab (Issue #99)', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).items).toEqual([{ orderId: 'o1', weightKg: 1.5 }]);
     expect(weight(2).value).toBe('9999');
     vi.unstubAllGlobals();
+  });
+
+  it('selain QC hanya bisa melihat dan mencari', () => {
+    open('OPERATOR');
+    expect(screen.getByRole('note')).toHaveTextContent('Hanya QC atau Warehouse Lead yang bisa menyerahkan barang ke Stock Control.');
+    for (const el of [tick(1), weight(1), all(), screen.getByLabelText('Penerima Stock Control'), screen.getByLabelText(/Scan No RMA/)]) {
+      expect(el).toBeDisabled();
+    }
+    expect(screen.getByLabelText('Cari di daftar')).toBeEnabled();
   });
 });

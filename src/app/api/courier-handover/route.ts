@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { errorResponse, requireUser } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { CourierHandoverService } from '@/services/courier-handover-service';
 
 export async function POST(req: NextRequest) {
-  const user = await requireUser();
+  const user = await requireAction('OUTBOUND');
   if ('response' in user) return user.response;
 
   try {

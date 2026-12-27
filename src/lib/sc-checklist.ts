@@ -1,14 +1,12 @@
 /** Aturan checklist serah terima QC -> Stock Control (Issue #67). Murni, aman di client. */
 import { z } from 'zod';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
+import { canReceiveInWarehouse } from '@/lib/permissions';
 import { isAlreadyStored, type SettlementItem } from '@/lib/order-settlement';
-
-/** Belum ada peran khusus Stock Control, jadi petugasnya memakai peran ini. */
-const SC_RECEIVER_ROLES: string[] = ['OPERATOR', 'WAREHOUSE_LEAD'];
 
 /** Boleh dipilih sebagai penerima manifest yang diserahkan `handedOverById`. */
 export const canReceiveForSc = (user: { id: string; role: string }, handedOverById: string | null) =>
-    SC_RECEIVER_ROLES.includes(user.role) && user.id !== handedOverById;
+    canReceiveInWarehouse(user.role) && user.id !== handedOverById;
 
 export const OWN_MANIFEST_MESSAGE = 'Barang ini Anda serahkan sendiri, jadi harus dicocokkan petugas lain.';
 

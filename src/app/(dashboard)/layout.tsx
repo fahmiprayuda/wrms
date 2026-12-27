@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { Sidebar } from '@/components/layout/sidebar';
 import { PresencePing } from '@/components/layout/presence-ping';
+import { RoleProvider } from '@/components/ui/action-gate';
 import { Header } from '@/components/layout/header';
 import { PrintNotifications } from '@/components/layout/print-notifications';
 import { canSeePrintNotifications } from '@/lib/print-notification';
@@ -30,7 +31,7 @@ export default async function DashboardLayout({
         <Header user={session.user} />
         {/* overflow mematikan `position: sticky` di dalamnya, jadi dilepas untuk halaman yang punya panel sticky. */}
         <main className="flex-1 p-6 overflow-y-auto has-data-sticky-panel:overflow-visible">
-          {children}
+          <RoleProvider role={session.user.role}>{children}</RoleProvider>
         </main>
         {canSeePrintNotifications(session.user.role) && <PrintNotifications userId={session.user.id} />}
       </div>

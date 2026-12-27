@@ -1,7 +1,7 @@
 import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { HandoverService } from '@/services/handover-service';
 import { prisma } from '@/lib/prisma';
 
@@ -46,18 +46,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
+  const user = await requireAction('COURIER_RECEIPT');
+  if (user.response) return user.response;
 
   try {
     const body = await req.json();
-    const manifest = await HandoverService.createManifest(body, userId);
+    const manifest = await HandoverService.createManifest(body, user.userId);
 
     return NextResponse.json(
       {

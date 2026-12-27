@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { PackerService, processPackerReceiptSchema } from '@/services/packer-service';
 
 export async function GET() {
@@ -20,18 +20,12 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-    const session = await auth();
-    const userId = await resolveAuthenticatedUserId(session);
-    if (!userId) {
-        return NextResponse.json(
-            { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-            { status: 401 }
-        );
-    }
+    const user = await requireAction('HANDOVER_TO_PACKER');
+    if (user.response) return user.response;
 
     try {
         const body = await req.json();
-        const manifest = await PackerService.createPackerHandover(body, userId);
+        const manifest = await PackerService.createPackerHandover(body, user.userId);
 
         return NextResponse.json(
             {
@@ -48,14 +42,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-    const session = await auth();
-    const userId = await resolveAuthenticatedUserId(session);
-    if (!userId) {
-        return NextResponse.json(
-            { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-            { status: 401 }
-        );
-    }
+    const user = await requireAction('PACKER');
+    if (user.response) return user.response;
 
     try {
         const body = await req.json();
@@ -67,8 +55,8 @@ export async function PATCH(req: NextRequest) {
             );
         }
 
-        const result = await PackerService.processPackerReceipt(parsed.data, userId, {
-            allowAnyReceiver: session?.user?.role === 'SUPER_ADMIN',
+        const result = await PackerService.processPackerReceipt(parsed.data, user.userId, {
+            allowAnyReceiver: user.role === 'SUPER_ADMIN',
         });
 
         const parts: string[] = [];

@@ -15,6 +15,7 @@ import {
     CheckCircle2,
     AlertCircle,
 } from 'lucide-react';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DispositionBadge } from '@/components/ui/badge';
 
@@ -78,6 +79,7 @@ export function PackerClientView({
     outboundStaff,
 }: PackerClientViewProps) {
     const router = useRouter();
+    const canAct = useCanPerform('PACKER');
     const [tab, setTab] = useUrlTab<TabKey>('tab', ['incoming', 'ready-to-pack', 'packed'], 'incoming');
 
     const [incomingManifests, setIncomingManifests] = useState(initialIncomingManifests);
@@ -377,6 +379,8 @@ export function PackerClientView({
                 })}
             </div>
 
+            <ActionNotice action="PACKER" />
+
             {message && (
                 <div
                     className={clsx(
@@ -417,7 +421,7 @@ export function PackerClientView({
                             const picked = getPicked(m);
                             const pendingItems = m.returnItems.filter(isPendingItem);
                             const receivedCount = m.returnItems.filter((i) => !!i.packerReceivedAt).length;
-                            const canProcess = canConfirmAny || m.receivedByPackerId === currentUserId;
+                            const canProcess = canAct && (canConfirmAny || m.receivedByPackerId === currentUserId);
                             return (
                                 <div key={m.id} className="border border-slate-200 rounded-md overflow-hidden bg-white">
                                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -432,50 +436,52 @@ export function PackerClientView({
                                             {pendingItems.length} menunggu · {receivedCount} diterima
                                         </span>
                                     </div>
-                                    {!canProcess && (
+                                    {canAct && !canProcess && (
                                         <p className="px-3 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">
                                             Hanya {m.receivedByPackerName || 'petugas Packer yang ditunjuk'} yang dapat memproses manifest ini.
                                         </p>
                                     )}
-                                    <IncomingItemTable
-                                        items={m.returnItems}
-                                        picked={picked}
-                                        isPending={isPendingItem}
-                                        onToggle={(id) => togglePicked(m, id)}
-                                        onToggleAll={() => toggleAllPending(m)}
-                                    />
-                                    <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-t border-slate-100 bg-slate-50/60">
-                                        <Button
-                                            size="sm"
-                                            disabled={isSubmitting || !canProcess || picked.size === 0}
-                                            onClick={() => handleProcessManifest(m, 'receive')}
-                                        >
-                                            {isSubmitting ? (
-                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                            ) : (
-                                                `Terima Fisik (${picked.size})`
-                                            )}
-                                        </Button>
-                                        <input
-                                            value={returnNotes[m.id] ?? ''}
-                                            onChange={(e) => setReturnNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                                            placeholder="Alasan wajib untuk pengembalian ke QC (bahan investigasi)"
-                                            className="px-3 py-1.5 rounded-md border border-slate-300 text-xs w-72"
+                                    <fieldset disabled={!canProcess} className="min-w-0">
+                                        <IncomingItemTable
+                                            items={m.returnItems}
+                                            picked={picked}
+                                            isPending={isPendingItem}
+                                            onToggle={(id) => togglePicked(m, id)}
+                                            onToggleAll={() => toggleAllPending(m)}
                                         />
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            disabled={
-                                                isSubmitting ||
-                                                !canProcess ||
-                                                picked.size === 0 ||
-                                                (returnNotes[m.id]?.trim().length ?? 0) < 5
-                                            }
-                                            onClick={() => handleProcessManifest(m, 'return')}
-                                        >
-                                            Actual fisik tidak diterima, kembalikan ke QC ({picked.size})
-                                        </Button>
-                                    </div>
+                                        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-t border-slate-100 bg-slate-50/60">
+                                            <Button
+                                                size="sm"
+                                                disabled={isSubmitting || !canProcess || picked.size === 0}
+                                                onClick={() => handleProcessManifest(m, 'receive')}
+                                            >
+                                                {isSubmitting ? (
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    `Terima Fisik (${picked.size})`
+                                                )}
+                                            </Button>
+                                            <input
+                                                value={returnNotes[m.id] ?? ''}
+                                                onChange={(e) => setReturnNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                                                placeholder="Alasan wajib untuk pengembalian ke QC (bahan investigasi)"
+                                                className="px-3 py-1.5 rounded-md border border-slate-300 text-xs w-72"
+                                            />
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={
+                                                    isSubmitting ||
+                                                    !canProcess ||
+                                                    picked.size === 0 ||
+                                                    (returnNotes[m.id]?.trim().length ?? 0) < 5
+                                                }
+                                                onClick={() => handleProcessManifest(m, 'return')}
+                                            >
+                                                Actual fisik tidak diterima, kembalikan ke QC ({picked.size})
+                                            </Button>
+                                        </div>
+                                    </fieldset>
                                     <p className="px-3 py-2 text-[11px] text-slate-500 border-t border-slate-100">
                                         Penerimaan boleh sebagian. Barang yang tidak dipilih tetap menunggu di manifest ini sampai
                                         diterima atau dikembalikan ke QC. Manifest selesai otomatis saat tidak ada lagi barang menunggu.
@@ -488,7 +494,7 @@ export function PackerClientView({
             )}
 
             {tab === 'ready-to-pack' && (
-                <div className="space-y-3">
+                <fieldset disabled={!canAct} className="min-w-0 space-y-3">
                     <ItemTable items={filtered} selected={selected} onToggle={toggleSelect} />
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
                         <input
@@ -506,11 +512,11 @@ export function PackerClientView({
                             Centang semua barang yang masuk dalam 1 box yang sama, lalu klik tombol ini.
                         </span>
                     </div>
-                </div>
+                </fieldset>
             )}
 
             {tab === 'packed' && (
-                <div className="space-y-4">
+                <fieldset disabled={!canAct} className="min-w-0 space-y-4">
                     {packedGroups.length === 0 && (
                         <p className="text-xs text-slate-500 py-6 text-center">Belum ada box yang siap diserahkan ke Outbound.</p>
                     )}
@@ -558,7 +564,7 @@ export function PackerClientView({
                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Serahkan ke Outbound'}
                         </Button>
                     </div>
-                </div>
+                </fieldset>
             )}
         </div>
     );

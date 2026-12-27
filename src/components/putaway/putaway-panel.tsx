@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode, X } from 'lucide-react';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
@@ -89,6 +90,7 @@ interface PutawayPanelProps {
 /** Putaway dengan scan: hasilnya dikumpulkan di daftar, lalu disimpan sekali di akhir (Issue #101). */
 export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: PutawayPanelProps) {
     const router = useRouter();
+    const canAct = useCanPerform('PUTAWAY');
     const { values: draft, setValues: setDraft, restored, reset } = useFormDraft<PutawayDraft>({
         key: `wrms_putaway_draft_v1:${userId}`,
         base: 'v1',
@@ -246,9 +248,10 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
 
     return (
         <div className="space-y-4">
-            {restored && !savedOnce && live.rows.length > 0 && <DraftNotice onStartOver={reset} disabled={submitting} />}
+            <ActionNotice action="PUTAWAY" />
+            {canAct && restored && !savedOnce && live.rows.length > 0 && <DraftNotice onStartOver={reset} disabled={submitting} />}
 
-            {gone.length > 0 && (
+            {canAct && gone.length > 0 && (
                 <div role="status" className="flex items-start justify-between gap-3 px-3 py-2 rounded-md text-xs border bg-amber-50 border-amber-200 text-amber-900">
                     <span>
                         <strong className="font-mono">{[...new Set(gone.map((r) => r.rmaNumber))].join(', ')}</strong> dikeluarkan
@@ -258,7 +261,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                 </div>
             )}
 
-            <section className={clsx(cardClass, 'p-4 grid gap-4 md:grid-cols-2')}>
+            <section className={clsx(cardClass, canAct ? 'p-4 grid gap-4 md:grid-cols-2' : 'hidden')}>
                 <form
                     className="space-y-2"
                     onSubmit={(e) => {
@@ -354,7 +357,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                 )}
             </section>
 
-            {live.rows.length > 0 && (
+            {canAct && live.rows.length > 0 && (
                 <section className={cardClass} aria-label="Hasil scan">
                     <h2 className="px-4 py-3 border-b border-slate-200 text-sm font-bold text-slate-900">
                         Hasil Scan <span className="font-normal text-slate-600">· {live.rows.length} barang, belum disimpan</span>
@@ -470,7 +473,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                         onKeyDown={(e) => {
                             // Barcode yang ter-scan ke kolom ini tetap diproses sebagai scan.
                             const code = search.trim();
-                            if (e.key !== 'Enter' || !code || !applyScan(live, code, { items, bins, awbPackages })) return;
+                            if (e.key !== 'Enter' || !canAct || !code || !applyScan(live, code, { items, bins, awbPackages })) return;
                             setSearch('');
                             handleCode(code);
                         }}
@@ -495,7 +498,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                             type="checkbox"
                                             className="w-4 h-4"
                                             aria-label={`Pilih ${item.rmaNumber} ${item.sku}`}
-                                            disabled={!item.graded}
+                                            disabled={!canAct || !item.graded}
                                             checked={listed.has(item.id)}
                                             onChange={() => toggle(item)}
                                         />
