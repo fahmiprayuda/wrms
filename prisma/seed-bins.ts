@@ -3,7 +3,7 @@
  *
  * Beda dengan `prisma/seed.ts`, script ini TIDAK menghapus data apa pun.
  * - Bin yang belum ada  -> dibuat.
- * - Bin yang sudah ada  -> dibiarkan (kapasitas & occupancy tidak ditimpa).
+ * - Bin yang sudah ada  -> dibiarkan (isinya tidak ditimpa).
  *
  * Jalankan: npx tsx prisma/seed-bins.ts
  */

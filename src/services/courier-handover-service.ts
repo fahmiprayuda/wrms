@@ -8,7 +8,7 @@ import { generateHandoverManifestNumber } from '@/constants/rma';
 import { startOfWibDay } from '@/lib/wib';
 import { koliMixReason, resolveAwbs, sameText, type KoliItem } from '@/lib/koli';
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
-import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
+import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 
 
 export const courierHandoverSchema = z.object({
@@ -164,7 +164,7 @@ export class CourierHandoverService {
                     where: { id: item.id },
                     data: { outboundReleasedAt: now, outboundReleasedById: userId, outboundAwb: awb, currentBinId: null },
                 });
-                if (item.currentBinId) await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+                if (item.currentBinId) await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
 
                 await tx.auditLog.createMany({
                     data: [

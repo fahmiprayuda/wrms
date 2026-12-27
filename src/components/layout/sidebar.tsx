@@ -42,7 +42,7 @@ const navItems: NavItem[] = [
   { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
   { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
   { name: 'QC Handover', href: '/qc-handover', icon: Scale },
-  { name: 'Stock Control & Storage', href: '/disposition', icon: Split },
+  { name: 'Putaway', href: '/putaway', icon: Split },
   { name: 'Packer', href: '/packer', icon: PackageCheck },
   { name: 'Outbound', href: '/outbound', icon: Truck },
   { name: 'Register Outbound', href: '/outbound-register', icon: Table2 },

@@ -4,13 +4,12 @@ import React from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { clsx } from 'clsx';
-import { Meter } from '@/components/ui/meter';
 import { STORAGE_FILTERS, type StorageFilter, filterStorage } from '@/lib/dashboard';
 import type { summarizeStorage } from '@/lib/storage';
 
 const FILTER_LABELS: Record<StorageFilter, string> = { ALL: 'Semua', FILLED: 'Terisi', EMPTY: 'Kosong' };
 
-export function StorageCapacity({
+export function StorageContents({
   storage,
   headingClass,
   monoClass,
@@ -19,24 +18,23 @@ export function StorageCapacity({
   headingClass: string;
   monoClass: string;
 }) {
-  const [filter, setFilter] = useUrlTab<StorageFilter>('capacity', STORAGE_FILTERS, 'ALL');
+  const [filter, setFilter] = useUrlTab<StorageFilter>('storage', STORAGE_FILTERS, 'ALL');
   const visible = filterStorage(storage, filter);
   const occupied = storage.reduce((n, s) => n + s.occupied, 0);
-  const capacity = storage.reduce((n, s) => n + s.capacity, 0);
 
   return (
     <section className="rounded-lg bg-white border border-slate-300 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-300">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={clsx(headingClass, 'text-lg font-semibold text-slate-900')}>Kapasitas Gudang</h2>
+            <h2 className={clsx(headingClass, 'text-lg font-semibold text-slate-900')}>Isi Gudang</h2>
             <span className={clsx(monoClass, 'px-2 py-0.5 rounded bg-slate-100 text-xs text-slate-600')}>
-              {occupied} / {capacity} unit
+              {occupied} unit
             </span>
           </div>
-          <p className="mt-1 text-xs text-slate-600">Isi {storage.length} kategori penyimpanan saat ini.</p>
+          <p className="mt-1 text-xs text-slate-600">{storage.length} kategori penyimpanan.</p>
         </div>
-        <div role="group" aria-label="Filter kapasitas" className="flex rounded-md border border-slate-300 bg-slate-50 p-1">
+        <div role="group" aria-label="Filter isi gudang" className="flex rounded-md border border-slate-300 bg-slate-50 p-1">
           {STORAGE_FILTERS.map((f) => (
             <button
               key={f}
@@ -69,11 +67,12 @@ export function StorageCapacity({
               <span className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold text-slate-900">{s.label}</span>
                 <span className={clsx(monoClass, 'text-xs text-slate-600')}>
-                  {s.occupied}/{s.capacity} ({s.percent}%)
+                  {s.binCount} bin
                 </span>
               </span>
-              <Meter percent={s.percent} trackClass="bg-slate-200" />
-              <span className="block text-xs text-slate-600">Tersedia {Math.max(0, s.capacity - s.occupied)} slot</span>
+              <span className={clsx(headingClass, 'block text-2xl font-bold text-slate-900')}>
+                {s.occupied} <span className="text-xs font-normal text-slate-600">unit</span>
+              </span>
             </Link>
           ))}
         </div>

@@ -2,31 +2,21 @@
 
 import React, { useMemo, useState } from 'react';
 import { clsx } from 'clsx';
-import { Warehouse, Plus, Trash2, Pencil, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Warehouse, Plus, Trash2, Printer, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BIN_TYPE_PREFIXES, generateStorageBinCode } from '@/constants/rma';
+import { printBinLabels } from '@/lib/bin-label';
+import { BIN_TYPE_LABELS } from '@/lib/storage';
 
-const BIN_TYPE_OPTIONS = [
-    { value: 'INBOUND_STAGING', label: 'Inbound Staging', prefix: 'IB' },
-    { value: 'QC_AREA', label: 'QC Area', prefix: 'QC' },
-    { value: 'RESTOCK', label: 'Restock', prefix: 'RS' },
-    { value: 'CLEARANCE', label: 'Clearance', prefix: 'CL' },
-    { value: 'QUARANTINE', label: 'Quarantine', prefix: 'QR' },
-    { value: 'SCRAP', label: 'Scrap', prefix: 'SC' },
-    { value: 'MERCHANT_RETURN', label: 'Merchant Return', prefix: 'MR' },
-    { value: 'OUTBOUND_STAGING', label: 'Outbound Staging', prefix: 'OS' },
-    { value: 'NOT_MATCH', label: 'Notmatch', prefix: 'NOM' },
-    { value: 'KEEP_LOG', label: 'Keep Log', prefix: 'LOG' },
-    { value: 'KEEP_WH', label: 'Keep WH', prefix: 'WH' },
-    { value: 'KEEP_PO', label: 'Keep PO', prefix: 'PO' },
-    { value: 'BKP', label: 'BKP', prefix: 'BKP' },
-    { value: 'MP_INTERNATIONAL', label: 'MP International', prefix: 'MPI' },
-];
+const BIN_TYPE_OPTIONS = Object.entries(BIN_TYPE_LABELS).map(([value, label]) => ({
+    value,
+    label,
+    prefix: BIN_TYPE_PREFIXES[value],
+}));
 
 function previewCode(binType: string, zone: string, rack: string, level: string) {
-    const opt = BIN_TYPE_OPTIONS.find((o) => o.value === binType);
-    if (!opt || !zone || !rack || !level) return null;
-    const pad = (n: string) => n.padStart(2, '0');
-    return `${opt.prefix}-${pad(zone)}-${pad(rack)}-${pad(level)}`;
+    if (!zone || !rack || !level) return null;
+    return generateStorageBinCode(binType, Number(zone), Number(rack), Number(level));
 }
 
 interface Bin {
@@ -34,7 +24,6 @@ interface Bin {
     code: string;
     label: string;
     binType: string;
-    capacity: number;
     currentOccupancy: number;
     zone: number | null;
     rack: number | null;
@@ -53,10 +42,8 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
     const [rack, setRack] = useState('');
     const [level, setLevel] = useState('');
     const [label, setLabel] = useState('');
-    const [capacity, setCapacity] = useState('');
-
-    const [editingCapacityId, setEditingCapacityId] = useState<string | null>(null);
-    const [editingCapacityValue, setEditingCapacityValue] = useState('');
+    /** Bin yang labelnya akan dicetak. */
+    const [selected, setSelected] = useState<Set<string>>(new Set());
 
     const filteredBins = useMemo(
         () => (filterType === 'ALL' ? bins : bins.filter((b) => b.binType === filterType)),
@@ -66,7 +53,7 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
     const codePreview = previewCode(binType, zone, rack, level);
 
     async function handleCreate() {
-        if (!zone || !rack || !level || !label.trim() || !capacity) {
+        if (!zone || !rack || !level || !label.trim()) {
             setMessage({ type: 'error', text: 'Semua field wajib diisi.' });
             return;
         }
@@ -82,7 +69,6 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
                     rack: Number(rack),
                     level: Number(level),
                     label: label.trim(),
-                    capacity: Number(capacity),
                 }),
             });
             const json = await res.json();
@@ -94,7 +80,6 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
             setRack('');
             setLevel('');
             setLabel('');
-            setCapacity('');
             setShowForm(false);
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
@@ -103,31 +88,23 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
         }
     }
 
-    async function handleUpdateCapacity(binId: string) {
-        const newCapacity = Number(editingCapacityValue);
-        if (!newCapacity || newCapacity <= 0) {
-            setMessage({ type: 'error', text: 'Kapasitas harus angka positif.' });
-            return;
-        }
-        setIsSubmitting(true);
-        setMessage(null);
-        try {
-            const res = await fetch('/api/storage-bins', {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ binId, capacity: newCapacity }),
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || 'Gagal mengubah kapasitas.');
+    const selectedBins = bins.filter((b) => selected.has(b.id));
+    const allVisibleSelected = filteredBins.length > 0 && filteredBins.every((b) => selected.has(b.id));
 
-            setBins((prev) => prev.map((b) => (b.id === binId ? json.data : b)));
-            setMessage({ type: 'success', text: json.message });
-            setEditingCapacityId(null);
-        } catch (error: unknown) {
-            setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
-        } finally {
-            setIsSubmitting(false);
-        }
+    function select(ids: string[], checked: boolean) {
+        setSelected((prev) => {
+            const next = new Set(prev);
+            for (const id of ids) {
+                if (checked) next.add(id);
+                else next.delete(id);
+            }
+            return next;
+        });
+    }
+
+    function handlePrint(list: Bin[]) {
+        const opened = printBinLabels(list);
+        setMessage(opened ? null : { type: 'error', text: 'Jendela cetak diblokir browser. Izinkan pop-up untuk halaman ini, lalu coba lagi.' });
     }
 
     async function handleDelete(bin: Bin) {
@@ -158,7 +135,7 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
                         <Warehouse className="w-5 h-5 text-[#0A66C2]" />
                         Storage Bin Management
                     </h1>
-                    <p className="text-xs text-slate-500 mt-0.5">Kelola bin storage: kategori, koordinat Zona-Rak-Level, kapasitas</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Kelola bin storage: kategori, koordinat Zona-Rak-Level, dan cetak label rak</p>
                 </div>
                 <Button size="sm" onClick={() => setShowForm((v) => !v)}>
                     <Plus className="w-3.5 h-3.5 mr-1" /> Tambah Bin
@@ -245,16 +222,6 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
                             className="w-full px-2 py-1.5 rounded border border-slate-300 text-xs"
                         />
                     </div>
-                    <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 uppercase mb-1">Kapasitas</label>
-                        <input
-                            type="number"
-                            min={1}
-                            value={capacity}
-                            onChange={(e) => setCapacity(e.target.value)}
-                            className="w-full px-2 py-1.5 rounded border border-slate-300 text-xs"
-                        />
-                    </div>
                     <Button size="sm" onClick={handleCreate} disabled={isSubmitting}>
                         {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Simpan Bin'}
                     </Button>
@@ -275,75 +242,71 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
                         </option>
                     ))}
                 </select>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    className="ml-auto"
+                    disabled={selectedBins.length === 0}
+                    onClick={() => handlePrint(selectedBins)}
+                >
+                    <Printer className="w-3.5 h-3.5 mr-1.5" /> Cetak Label ({selectedBins.length})
+                </Button>
             </div>
 
             <div className="border border-slate-200 rounded-md overflow-hidden">
                 <table className="w-full text-xs">
                     <thead className="bg-slate-50 text-slate-500 text-left">
                         <tr>
+                            <th className="py-2 px-3 w-8">
+                                <input
+                                    type="checkbox"
+                                    className="w-4 h-4 align-middle"
+                                    aria-label="Pilih semua bin yang tampil"
+                                    checked={allVisibleSelected}
+                                    disabled={filteredBins.length === 0}
+                                    onChange={() => select(filteredBins.map((b) => b.id), !allVisibleSelected)}
+                                />
+                            </th>
                             <th className="py-2 px-3">Kode</th>
                             <th className="py-2 px-3">Label</th>
                             <th className="py-2 px-3">Kategori</th>
                             <th className="py-2 px-3">Zona/Rak/Level</th>
-                            <th className="py-2 px-3">Occupancy</th>
+                            <th className="py-2 px-3">Isi (unit)</th>
                             <th className="py-2 px-3 text-right">Aksi</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {filteredBins.map((bin) => {
-                            const pct = bin.capacity > 0 ? Math.round((bin.currentOccupancy / bin.capacity) * 100) : 0;
                             return (
                                 <tr key={bin.id}>
+                                    <td className="py-2 px-3">
+                                        <input
+                                            type="checkbox"
+                                            className="w-4 h-4 align-middle"
+                                            aria-label={`Pilih ${bin.code}`}
+                                            checked={selected.has(bin.id)}
+                                            onChange={(e) => select([bin.id], e.target.checked)}
+                                        />
+                                    </td>
                                     <td className="py-2 px-3 font-mono font-semibold text-[#0A66C2]">{bin.code}</td>
                                     <td className="py-2 px-3">{bin.label}</td>
                                     <td className="py-2 px-3">
                                         <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px]">
-                                            {bin.binType}
+                                            {BIN_TYPE_LABELS[bin.binType] ?? bin.binType}
                                         </span>
                                     </td>
                                     <td className="py-2 px-3 font-mono text-[11px]">
                                         {bin.zone ?? '-'}/{bin.rack ?? '-'}/{bin.level ?? '-'}
                                     </td>
-                                    <td className="py-2 px-3">
-                                        {editingCapacityId === bin.id ? (
-                                            <div className="flex items-center gap-1">
-                                                <input
-                                                    type="number"
-                                                    value={editingCapacityValue}
-                                                    onChange={(e) => setEditingCapacityValue(e.target.value)}
-                                                    className="w-16 px-1 py-0.5 rounded border border-slate-300 text-xs"
-                                                />
-                                                <button
-                                                    onClick={() => handleUpdateCapacity(bin.id)}
-                                                    className="text-[10px] text-emerald-600 font-semibold"
-                                                >
-                                                    Simpan
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <div className="flex items-center gap-2">
-                                                <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                                    <div
-                                                        className={clsx('h-full', pct >= 90 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-emerald-500')}
-                                                        style={{ width: `${Math.min(pct, 100)}%` }}
-                                                    />
-                                                </div>
-                                                <span className="text-[10px] text-slate-500">
-                                                    {bin.currentOccupancy}/{bin.capacity}
-                                                </span>
-                                            </div>
-                                        )}
-                                    </td>
+                                    <td className="py-2 px-3 font-mono">{bin.currentOccupancy}</td>
                                     <td className="py-2 px-3 text-right">
                                         <button
-                                            onClick={() => {
-                                                setEditingCapacityId(bin.id);
-                                                setEditingCapacityValue(String(bin.capacity));
-                                            }}
-                                            className="text-slate-400 hover:text-[#0A66C2] mr-2"
-                                            title="Edit kapasitas"
+                                            onClick={() => handlePrint([bin])}
+                                            className="text-slate-500 hover:text-[#0A66C2] mr-3"
+                                            title="Cetak label"
+                                            aria-label={`Cetak label ${bin.code}`}
                                         >
-                                            <Pencil className="w-3.5 h-3.5 inline" />
+                                            <Printer className="w-3.5 h-3.5 inline" />
                                         </button>
                                         <button
                                             onClick={() => handleDelete(bin)}

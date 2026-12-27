@@ -15,7 +15,7 @@ import { prisma } from '@/lib/prisma';
 import { RmaStatus, type ItemOwnership } from '@/types/domain';
 import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
-import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
+import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
 import { qcReceiveSchema, scannedCodeMatches, type QcReceiveInput } from '@/lib/qc-receive';
 import {
@@ -171,7 +171,7 @@ export class InspectionService {
           data: { currentOccupancy: { increment: quantityChange } },
         });
       } else if (item.currentBinId && quantityChange < 0) {
-        await releaseBinCapacityWithinTx(tx, item.currentBinId, -quantityChange);
+        await releaseBinWithinTx(tx, item.currentBinId, -quantityChange);
       }
 
       // 6. Update status order induk menjadi GRADED (kecuali sudah DISPOSITION_PENDING/SETTLED non-ReQC) & reset flag needsReQc

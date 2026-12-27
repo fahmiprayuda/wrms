@@ -3,14 +3,13 @@ import Link from 'next/link';
 import { Search } from 'lucide-react';
 import { clsx } from 'clsx';
 import { GradeBadge, TradeTypeBadge } from '@/components/ui/badge';
-import { Meter } from '@/components/ui/meter';
 import { StorageService } from '@/services/storage-service';
-import { NEARLY_FULL_PERCENT, occupancyPercent, summarizeByType } from '@/lib/storage';
+import { summarizeByType } from '@/lib/storage';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 
 export const metadata = {
   title: 'Storage — WRMS',
-  description: 'Okupansi per tipe bin, daftar bin, dan isi bin',
+  description: 'Isi per tipe bin, daftar bin, dan isi bin',
 };
 
 export const dynamic = 'force-dynamic';
@@ -70,12 +69,8 @@ export default async function StoragePage({
               <span className="font-bold text-slate-900">{s.label}</span>
               <span className="text-slate-500">{s.binCount} bin</span>
             </div>
-            <Meter percent={s.percent} />
-            <p className="text-xs font-mono text-slate-700">
-              {s.occupied}/{s.capacity} ({s.percent}%)
-            </p>
-            <p className={clsx('text-[11px]', s.nearlyFull > 0 ? 'text-rose-700 font-semibold' : 'text-slate-400')}>
-              {s.nearlyFull} bin hampir penuh (≥ {NEARLY_FULL_PERCENT}%)
+            <p className="text-lg font-mono font-bold text-slate-900">
+              {s.occupied} <span className="text-xs font-sans font-normal text-slate-600">unit</span>
             </p>
           </Link>
         ))}
@@ -90,35 +85,26 @@ export default async function StoragePage({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                {['Kode Bin', 'Label', 'Zona-Rak-Level', 'Terisi', 'Okupansi'].map((h) => (
+                {['Kode Bin', 'Label', 'Zona-Rak-Level', 'Isi (unit)'].map((h) => (
                   <th key={h} className="py-2.5 px-4 font-semibold">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
-              {listed.map((b) => {
-                const percent = occupancyPercent(b.currentOccupancy, b.capacity);
-                return (
-                  <tr key={b.id} className={b.id === selectedBin?.id ? 'bg-[#EBF4FC]' : 'hover:bg-slate-50'}>
-                    <td className="py-2.5 px-4 font-mono font-bold">
-                      <Link href={`/storage?type=${b.binType}&bin=${encodeURIComponent(b.code)}`} className="text-[#0A66C2] hover:underline">
-                        {b.code}
-                      </Link>
-                    </td>
-                    <td className="py-2.5 px-4">{b.label}</td>
-                    <td className="py-2.5 px-4 font-mono">
-                      {b.zone != null ? `${b.zone}-${b.rack}-${b.level}` : '-'}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono">{b.currentOccupancy}/{b.capacity}</td>
-                    <td className="py-2.5 px-4 w-56">
-                      <div className="flex items-center gap-2">
-                        <Meter percent={percent} />
-                        <span className="font-mono w-10 text-right">{percent}%</span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+              {listed.map((b) => (
+                <tr key={b.id} className={b.id === selectedBin?.id ? 'bg-[#EBF4FC]' : 'hover:bg-slate-50'}>
+                  <td className="py-2.5 px-4 font-mono font-bold">
+                    <Link href={`/storage?type=${b.binType}&bin=${encodeURIComponent(b.code)}`} className="text-[#0A66C2] hover:underline">
+                      {b.code}
+                    </Link>
+                  </td>
+                  <td className="py-2.5 px-4">{b.label}</td>
+                  <td className="py-2.5 px-4 font-mono">
+                    {b.zone != null ? `${b.zone}-${b.rack}-${b.level}` : '-'}
+                  </td>
+                  <td className="py-2.5 px-4 font-mono">{b.currentOccupancy}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

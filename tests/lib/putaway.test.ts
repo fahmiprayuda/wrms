@@ -1,22 +1,152 @@
 import { describe, it, expect } from 'vitest';
-import { isWaitingPutaway, putawaySchema, suggestBins, type PutawayState } from '@/lib/putaway';
+import {
+    addItems,
+    applyScan,
+    binProblem,
+    EMPTY_PUTAWAY,
+    isWaitingPutaway,
+    MAX_PUTAWAY_ITEMS,
+    notWaitingReason,
+    parsePutawayDraft,
+    putawaySchema,
+    type PutawayDraft,
+    type PutawayState,
+} from '@/lib/putaway';
 
 const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
 
-describe('suggestBins', () => {
-    const bins = [
-        { id: 'qr', binType: 'QUARANTINE', capacity: 50, currentOccupancy: 0 },
-        { id: 'log1', binType: 'KEEP_LOG', capacity: 5, currentOccupancy: 2 },
-        { id: 'log2', binType: 'KEEP_LOG', capacity: 5, currentOccupancy: 0 },
-    ];
-    const item = (id: string, quantity: number, binType: string | null = 'KEEP_LOG') => ({ id, quantity, binType });
+const bin = (code: string, binType: string) => ({ id: code, code, label: code, binType });
+const bins = [
+    bin('NOM-01-01-01', 'NOT_MATCH'),
+    bin('LOG-01-01-01', 'KEEP_LOG'),
+    bin('BIN-IB-001', 'INBOUND_STAGING'),
+    bin('BIN-QC-001', 'QC_AREA'),
+    bin('BIN-OS-001', 'OUTBOUND_STAGING'),
+];
+const item = (n: number, over = {}) => ({
+    id: `i${n}`,
+    rmaNumber: `RMA${n}`,
+    awbs: [`AWB${n}`],
+    graded: true,
+    storage: 'Notmatch',
+    binType: 'NOT_MATCH',
+    ...over,
+});
+const context: Parameters<typeof applyScan>[2] = { items: [1, 2, 3].map((n) => item(n)), bins, awbPackages: [] };
 
-    it('mengikuti tipe storage dan membagi ke bin berikutnya saat penuh', () => {
-        expect(suggestBins([item('a', 2), item('b', 2), item('c', 1)], bins)).toEqual({ a: 'log1', b: 'log2', c: 'log1' });
+/** Scan beruntun. Return draft akhir, tujuan tiap barang, dan tanggapan terakhir. */
+function scan(codes: string[], ctx: Parameters<typeof applyScan>[2] = context, start: PutawayDraft = EMPTY_PUTAWAY) {
+    let draft = start;
+    let last: ReturnType<typeof applyScan> = null;
+    for (const code of codes) {
+        last = applyScan(draft, code, ctx);
+        draft = last?.draft ?? draft;
+    }
+    return { draft, last, bins: Object.fromEntries(draft.rows.map((r) => [r.rmaNumber, r.binId])) };
+}
+
+describe('applyScan: urutan scan (Issue #101)', () => {
+    it('RMA lalu bin, satu per satu', () => {
+        const r = scan(['RMA1', 'NOM-01-01-01', 'RMA2', 'LOG-01-01-01']);
+        expect(r.bins).toEqual({ RMA1: 'NOM-01-01-01', RMA2: 'LOG-01-01-01' });
+        expect(r.draft.activeBinId).toBeNull();
     });
 
-    it('tidak menyarankan bin lain bila tidak muat atau tanpa tipe', () => {
-        expect(suggestBins([item('a', 6), item('b', 1, null)], bins)).toEqual({ a: '', b: '' });
+    it('banyak RMA lalu satu bin, dan RMA berikutnya menunggu lagi', () => {
+        const many = { ...context, items: Array.from({ length: 21 }, (_, n) => item(n + 1)) };
+        const r = scan([...many.items.slice(0, 20).map((i) => i.rmaNumber), 'NOM-01-01-01', 'RMA21'], many);
+        expect(Object.values(r.bins).filter((b) => b === 'NOM-01-01-01')).toHaveLength(20);
+        expect(r.bins.RMA21).toBeNull();
+    });
+
+    it('bin dulu lalu banyak RMA, sampai bin lain di-scan', () => {
+        const r = scan(['NOM-01-01-01', 'RMA1', 'RMA2', 'LOG-01-01-01', 'RMA3']);
+        expect(r.bins).toEqual({ RMA1: 'NOM-01-01-01', RMA2: 'NOM-01-01-01', RMA3: 'LOG-01-01-01' });
+    });
+
+    it('mengenali AWB dan huruf kecil', () => {
+        expect(scan(['awb1', 'nom-01-01-01']).bins).toEqual({ RMA1: 'NOM-01-01-01' });
+    });
+});
+
+describe('applyScan: pengecekan', () => {
+    const rejected = (code: string, ctx = context) => {
+        const r = scan(['RMA1', code], ctx);
+        expect(r.last).toMatchObject({ tone: 'error', text: expect.stringContaining(code) });
+        expect(r.bins).toEqual({ RMA1: null });
+        expect(r.draft.activeBinId).toBeNull();
+    };
+
+    it('menolak bin transit dan bin yang belum terdaftar', () => {
+        ['BIN-IB-001', 'BIN-QC-001', 'BIN-OS-001', 'NOM-09-09-09', 'BIN-XX-009'].forEach((code) => rejected(code));
+    });
+
+    it('meminta No RMA untuk AWB bersama, walaupun RMA lainnya tidak antre', () => {
+        const awbPackages = [
+            { rmaNumber: 'RMA2', trackingNumber: 'AWB2' },
+            { rmaNumber: 'RMA99', trackingNumber: 'AWB2' },
+        ];
+        rejected('AWB2', { ...context, awbPackages });
+    });
+
+    it('memperingatkan bin beda storage, tetapi tetap mengisinya', () => {
+        const r = scan(['RMA1', 'LOG-01-01-01']);
+        expect(r.last?.tone).toBe('warn');
+        expect(r.bins).toEqual({ RMA1: 'LOG-01-01-01' });
+        expect(scan(['LOG-01-01-01', 'RMA1']).last?.tone).toBe('warn');
+        const noStorage = { ...context, items: [item(1, { binType: null })] };
+        expect(scan(['RMA1', 'LOG-01-01-01'], noStorage).last?.tone).toBe('ok');
+    });
+
+    it('RMA yang sudah di daftar tidak berubah walaupun ada bin aktif', () => {
+        const r = scan(['RMA1', 'NOM-01-01-01', 'LOG-01-01-01', 'RMA1']);
+        expect(r.last).toMatchObject({ tone: 'warn', text: expect.stringContaining('NOM-01-01-01') });
+        expect(r.bins).toEqual({ RMA1: 'NOM-01-01-01' });
+    });
+
+    it('kode di luar antrean ditanyakan ke server, termasuk nomor RMA berformat tanggal', () => {
+        expect(scan(['RMA77']).last).toBeNull();
+        expect(scan(['RMA-20261124-00042']).last).toBeNull();
+    });
+
+    it('barang yang belum dinilai QC tidak masuk daftar', () => {
+        const r = scan(['RMA1'], { ...context, items: [item(1, { graded: false })] });
+        expect(r.last?.tone).toBe('error');
+        expect(r.draft.rows).toEqual([]);
+    });
+
+    it('menolak barang di atas batas sekali simpan', () => {
+        const items = Array.from({ length: MAX_PUTAWAY_ITEMS + 1 }, (_, n) => item(n + 1));
+        const full = addItems(EMPTY_PUTAWAY, items.slice(0, -1), bins).draft;
+        expect(full.rows).toHaveLength(MAX_PUTAWAY_ITEMS);
+        const over = addItems(full, items.slice(-1), bins);
+        expect(over.tone).toBe('error');
+        expect(over.draft.rows).toHaveLength(MAX_PUTAWAY_ITEMS);
+    });
+});
+
+describe('binProblem dan notWaitingReason', () => {
+    it('hanya bin transit yang ditolak', () => {
+        expect(bins.filter((b) => binProblem(b)).map((b) => b.code)).toEqual(['BIN-IB-001', 'BIN-QC-001', 'BIN-OS-001']);
+    });
+
+    it('membedakan tersimpan, ditahan, belum diterima, dan sudah keluar', () => {
+        const at = (stage: Parameters<typeof notWaitingReason>[0]['stage'], label = '', over = {}) =>
+            notWaitingReason({ stage, label, released: false, held: false, ...over });
+        expect(at('STORED', 'NOM-01-01-01')).toContain('NOM-01-01-01');
+        expect(at('WAITING_SC', '', { held: true })).toContain('ditahan');
+        expect(at('WAITING_SC')).toContain('belum diterima');
+        expect(at('QC', 'QC')).toContain('belum diterima');
+        expect(at('STORED', 'NOM-01-01-01', { released: true })).toContain('keluar');
+    });
+});
+
+describe('parsePutawayDraft', () => {
+    it('membaca draft yang utuh dan membuang yang rusak', () => {
+        const { draft } = scan(['NOM-01-01-01', 'RMA1']);
+        expect(parsePutawayDraft(JSON.parse(JSON.stringify(draft)))).toEqual(draft);
+        expect(parsePutawayDraft({ rows: [{ itemId: 1 }], activeBinId: null })).toBeNull();
+        expect(parsePutawayDraft('x')).toBeNull();
     });
 });
 

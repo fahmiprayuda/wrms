@@ -10,7 +10,6 @@ describe('Storage Bin Service Module Unit Tests', () => {
             rack: 2,
             level: 3,
             label: 'Rak Notmatch Zona 1',
-            capacity: 50,
         };
 
         it('harus lolos validasi untuk payload lengkap', () => {
@@ -22,10 +21,6 @@ describe('Storage Bin Service Module Unit Tests', () => {
             expect(createStorageBinSchema.safeParse({ ...validPayload, zone: 0 }).success).toBe(false);
             expect(createStorageBinSchema.safeParse({ ...validPayload, rack: -1 }).success).toBe(false);
             expect(createStorageBinSchema.safeParse({ ...validPayload, level: 0 }).success).toBe(false);
-        });
-
-        it('harus menolak kapasitas nol atau negatif', () => {
-            expect(createStorageBinSchema.safeParse({ ...validPayload, capacity: 0 }).success).toBe(false);
         });
 
         it('harus menolak label kosong atau terlalu pendek', () => {
@@ -42,7 +37,7 @@ describe('Storage Bin Service Module Unit Tests', () => {
             expect(generateStorageBinCode('NOT_MATCH', 1, 2, 3)).toBe('NOM-01-02-03');
             expect(generateStorageBinCode('KEEP_LOG', 1, 1, 2)).toBe('LOG-01-01-02');
             expect(generateStorageBinCode('KEEP_WH', 2, 3, 4)).toBe('WH-02-03-04');
-            expect(generateStorageBinCode('KEEP_PO', 5, 6, 7)).toBe('PO-05-06-07');
+            expect(generateStorageBinCode('KEEP_PO', 5, 6, 7)).toBe('KPO-05-06-07');
         });
 
         it('tidak memotong angka 2 digit (hanya nambah leading zero kalau kurang dari 2 digit)', () => {
@@ -63,7 +58,7 @@ describe('Storage Bin Service Module Unit Tests', () => {
             expect(BIN_TYPE_PREFIXES.NOT_MATCH).toBe('NOM');
             expect(BIN_TYPE_PREFIXES.KEEP_LOG).toBe('LOG');
             expect(BIN_TYPE_PREFIXES.KEEP_WH).toBe('WH');
-            expect(BIN_TYPE_PREFIXES.KEEP_PO).toBe('PO');
+            expect(BIN_TYPE_PREFIXES.KEEP_PO).toBe('KPO');
         });
     });
 });

@@ -1,7 +1,8 @@
 import { isAlreadyStored, settleOrderIfComplete } from '@/lib/order-settlement';
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@prisma/client';
+import type { BinType, Prisma } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
+import { binProblem } from '@/lib/putaway';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
 import type { CreateDispositionInput } from '@/lib/validators/schemas';
@@ -73,7 +74,7 @@ export async function executeDispositionWithinTx(
     RmaStateMachine.validateTransition(currentStatus, RmaStatus.DISPOSITION_PENDING);
   }
 
-  // 3. Validasi Destination Bin & Kapasitasnya
+  // 3. Validasi Destination Bin
   const destBin = await tx.inventoryBin.findUnique({
     where: { id: validated.destinationBinId },
   });
@@ -81,20 +82,16 @@ export async function executeDispositionWithinTx(
   if (!destBin) {
     throw new Error(`Bin tujuan dengan ID "${validated.destinationBinId}" tidak ditemukan.`);
   }
+  const problem = binProblem(destBin);
+  if (problem) throw new Error(problem);
 
-  // 4. Pindahkan okupansi. Kapasitas dicek di klausa WHERE supaya aman dari request bersamaan.
+  // 4. Pindahkan isi bin
   if (item.currentBinId !== destBin.id) {
-    const reserved = await tx.inventoryBin.updateMany({
-      where: { id: destBin.id, currentOccupancy: { lte: destBin.capacity - item.quantity } },
+    await tx.inventoryBin.update({
+      where: { id: destBin.id },
       data: { currentOccupancy: { increment: item.quantity } },
     });
-    if (reserved.count === 0) {
-      throw new Error(
-        `Kapasitas bin "${destBin.code}" tidak cukup untuk ${item.quantity} unit ` +
-        `(terisi ${destBin.currentOccupancy}/${destBin.capacity}).`
-      );
-    }
-    if (item.currentBinId) await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+    if (item.currentBinId) await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
   }
 
   // 5. Catat DispositionAction
@@ -160,41 +157,21 @@ export async function executeDispositionWithinTx(
   };
 }
 
-/**
- * Reservasi kapasitas 1 bin bertipe `binType` untuk `quantity` unit secara ATOMIK.
- *
- * Cek kapasitas dilakukan di dalam klausa WHERE pada UPDATE (bukan baca-lalu-tulis di JS),
- * jadi dua request bersamaan tidak bisa sama-sama lolos dan melebihi kapasitas.
- * Return bin yang berhasil direservasi, atau null kalau tidak ada bin yang cukup.
- */
-export async function reserveBinCapacityWithinTx(
-  tx: Prisma.TransactionClient,
-  binType: string,
-  quantity: number
-) {
-  const candidates = await tx.inventoryBin.findMany({
-    where: { binType: binType as never },
-    orderBy: { code: 'asc' },
+/** Masukkan `quantity` unit ke bin pertama bertipe `binType`. Return bin-nya, atau null bila tipe itu belum punya bin. */
+export async function occupyBinOfTypeWithinTx(tx: Prisma.TransactionClient, binType: BinType, quantity: number) {
+  const bin = await tx.inventoryBin.findFirst({ where: { binType }, orderBy: { code: 'asc' } });
+  if (!bin) return null;
+  return await tx.inventoryBin.update({
+    where: { id: bin.id },
+    data: { currentOccupancy: { increment: quantity } },
   });
-
-  for (const bin of candidates) {
-    if (bin.currentOccupancy + quantity > bin.capacity) continue;
-
-    const reserved = await tx.inventoryBin.updateMany({
-      where: { id: bin.id, currentOccupancy: { lte: bin.capacity - quantity } },
-      data: { currentOccupancy: { increment: quantity } },
-    });
-    if (reserved.count === 1) return bin;
-  }
-
-  return null;
 }
 
 /**
  * Lepaskan `quantity` unit dari occupancy sebuah bin (barang keluar dari bin).
  * Tidak pernah membuat occupancy negatif.
  */
-export async function releaseBinCapacityWithinTx(
+export async function releaseBinWithinTx(
   tx: Prisma.TransactionClient,
   binId: string,
   quantity: number

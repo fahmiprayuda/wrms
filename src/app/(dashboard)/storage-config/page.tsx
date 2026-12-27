@@ -7,7 +7,7 @@ import { StorageConfigClientView } from '@/components/storage-config/storage-con
 
 export const metadata = {
     title: 'Storage Bin Management — WRMS',
-    description: 'Pengelolaan bin storage gudang: kategori, koordinat Zona-Rak-Level, dan kapasitas (Super Admin)',
+    description: 'Pengelolaan bin storage gudang: kategori, koordinat Zona-Rak-Level, dan label rak (Super Admin)',
 };
 
 export const dynamic = 'force-dynamic';

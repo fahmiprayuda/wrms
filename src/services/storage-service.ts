@@ -1,7 +1,7 @@
 /** Tampilan storage per bin dan pelepasan bin staging inbound (Issue #51). */
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
+import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 
 export class StorageService {
@@ -49,7 +49,7 @@ export async function releaseInboundStagingWithinTx(
             data: { currentBinId: null },
         });
         if (count === 0) continue;
-        await releaseBinCapacityWithinTx(tx, item.currentBinId!, item.quantity);
+        await releaseBinWithinTx(tx, item.currentBinId!, item.quantity);
         await tx.auditLog.create({
             data: {
                 entityType: 'ReturnItem',
