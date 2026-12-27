@@ -79,7 +79,10 @@ export function ManifestsClientView({ entries }: { entries: ManifestEntry[] }) {
                   {e.pendingLabel ? (
                     <span className="text-slate-500">{e.pendingLabel}</span>
                   ) : (
-                    <PrintLink type={e.type} id={e.id} label="Lihat & Cetak" />
+                    <>
+                      <PrintLink type={e.type} id={e.id} label="Lihat & Cetak" />
+                      {e.printLabel && <div className="mt-0.5 text-[11px] text-slate-500">{e.printLabel}</div>}
+                    </>
                   )}
                 </td>
               </tr>

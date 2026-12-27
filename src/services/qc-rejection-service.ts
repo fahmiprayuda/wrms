@@ -241,6 +241,7 @@ export class QcRejectionService {
                 data: {
                     completedAt,
                     completedById: user.id,
+                    needsPrint: packages.length > 0,
                     totalPackages: packages.length,
                     totalKoli: packages.reduce((n, p) => n + p.koliCount, 0),
                     notes: [manifest.notes, note].filter(Boolean).join('\n') || null,

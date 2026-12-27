@@ -166,19 +166,7 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
         </nav>
       </div>
 
-      {/* Footer Info */}
-      <div className="p-3 border-t border-slate-200">
-        <div className="p-2.5 rounded bg-slate-50 border border-slate-200 text-[11px] text-slate-500 space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-600">Fulfillment Hub</span>
-            <span className="font-medium text-slate-900">Jakarta Timur</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-600">Strategy</span>
-            <span className="font-mono text-[#0A66C2] font-medium">1P / 3P / FBB</span>
-          </div>
-        </div>
-      </div>
+
     </aside>
   );
 }

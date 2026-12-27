@@ -1,13 +1,32 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { mergedRowSpans, type SuratJalan } from '@/lib/surat-jalan';
 
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 
-export function SuratJalanSheet({ doc }: { doc: SuratJalan }) {
+export function SuratJalanSheet({ doc, recordPrintId }: {
+  doc: SuratJalan;
+  /** ID manifest yang cetak pertamanya dicatat (Issue #103). */
+  recordPrintId?: string;
+}) {
+  // `beforeprint` mencakup tombol Cetak dan Ctrl+P. Gagal mencatat tidak boleh menghalangi cetak.
+  useEffect(() => {
+    if (!recordPrintId) return;
+    const record = () => {
+      fetch('/api/surat-jalan/prints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manifestId: recordPrintId }),
+        keepalive: true,
+      }).catch(() => {});
+    };
+    window.addEventListener('beforeprint', record);
+    return () => window.removeEventListener('beforeprint', record);
+  }, [recordPrintId]);
+
   const spans = mergedRowSpans(doc.merge?.keys ?? doc.rows.map(() => null));
 
   return (

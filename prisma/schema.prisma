@@ -196,6 +196,7 @@ model User {
   qcHandoverManifests     QcHandoverManifest[]        @relation("QcManifestHandedOverByUser")
   qcManifestsAssigned     QcHandoverManifest[]        @relation("QcManifestReceivedByUser")
   qcManifestsCompleted    QcHandoverManifest[]        @relation("QcManifestCompletedByUser")
+  qcManifestsPrinted      QcHandoverManifest[]        @relation("QcManifestPrintedByUser")
   qcRejectionsInput       QcRejection[]               @relation("QcRejectionInputByUser")
   qcRejectionsHandedOver  QcRejection[]               @relation("QcRejectionHandedOverByUser")
   qcRejectionsRejected    QcRejection[]               @relation("QcRejectionRejectedByUser")
@@ -280,6 +281,9 @@ model QcHandoverManifest {
   receivedByQcName String? /// Nama petugas QC penerima saat manifest dibuat
   completedAt      DateTime? /// Waktu Selesai Terima; surat jalan baru bisa dicetak setelah ini
   completedById    String? /// Yang menutup serah terima, jadi penanggung jawab paketnya
+  needsPrint       Boolean   @default(false) /// Surat jalannya ditagih ke Operator; false untuk manifest sebelum Issue #103 dan yang semua paketnya ditolak
+  printedAt        DateTime? /// Cetak pertama; cetak ulang tidak mengubahnya
+  printedById      String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -287,6 +291,7 @@ model QcHandoverManifest {
   handedOverBy    User             @relation("QcManifestHandedOverByUser", fields: [handedOverById], references: [id], onDelete: Restrict)
   receivedByQc    User?            @relation("QcManifestReceivedByUser", fields: [receivedByQcId], references: [id], onDelete: Restrict)
   completedBy     User?            @relation("QcManifestCompletedByUser", fields: [completedById], references: [id], onDelete: Restrict)
+  printedBy       User?            @relation("QcManifestPrintedByUser", fields: [printedById], references: [id], onDelete: Restrict)
   qcRejections    QcRejection[]
   returnOrders    ReturnOrder[]
   returnShipments ReturnShipment[]
