@@ -2,6 +2,7 @@
 import type { Prisma } from '@prisma/client';
 import { boxLabel } from '@/constants/koli';
 import { groupByAwb } from '@/lib/shared-awb';
+import { printStatusLabel } from '@/lib/print-notification';
 import { prisma } from '@/lib/prisma';
 import {
     SC_PACKER_NOTE,
@@ -357,6 +358,8 @@ export interface ManifestEntry {
     keywords: string;
     /** Alasan belum bisa dicetak. */
     pendingLabel: string | null;
+    /** Status cetak pertama, hanya untuk Inbound → QC. */
+    printLabel: string | null;
 }
 
 const HISTORY_LIMIT = 300;
@@ -381,6 +384,7 @@ function entry(
         summary,
         keywords: [m.manifestNumber, from, to, ...keywords].filter(Boolean).join(' ').toLowerCase(),
         pendingLabel: null,
+        printLabel: null,
     };
 }
 
@@ -422,7 +426,7 @@ export class SuratJalanService {
 
         const [courier, inbound, sc, scPending, toPacker, outbound, toCourier, reqc] = await Promise.all([
             prisma.handoverManifest.findMany({ ...recent, include: { receivedBy: person, ...packages } }),
-            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, completedBy: person, ...packages } }),
+            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, completedBy: person, printedBy: person, ...packages } }),
             prisma.warehouseHandoverManifest.findMany({
                 ...recent,
                 include: {
@@ -475,6 +479,7 @@ export class SuratJalanService {
             ...inbound.map((m) => ({
                 ...entry('inbound-qc', m, m.handedOverBy.name, m.completedBy?.name ?? m.receivedByQcName ?? '-', `${m.totalPackages} paket · ${m.totalKoli} koli`, [m.notes, ...packageWords(m)]),
                 pendingLabel: m.completedAt ? null : 'Menunggu Selesai Terima',
+                printLabel: printStatusLabel(m),
             })),
             ...sc.map((m) => ({
                 ...entry('qc-sc', m, m.handedOverBy.name, scCheckerName(m) ?? m.receivedByScName, `${m.totalPackages} paket · ${formatKg(m.totalWeightKg || null)}`, packageWords(m)),

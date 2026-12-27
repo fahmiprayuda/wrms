@@ -27,5 +27,5 @@ export default async function SuratJalanPage({ params }: { params: Promise<{ typ
     );
   }
 
-  return <SuratJalanSheet doc={doc} />;
+  return <SuratJalanSheet doc={doc} recordPrintId={type === 'inbound-qc' ? id : undefined} />;
 }

@@ -344,3 +344,11 @@
   - **ADR:** kode bin di sistem mengikuti label rak, jadi prefix Keep PO menjadi `KPO`. Audit log lama tetap memuat `PO-...`.
   - AWB bersama diperiksa terhadap semua RMA, bukan hanya yang sedang antre, karena paket yang dipegang petugas bisa salah satu RMA yang belum diterima SC.
   - **Belum:** kode rak Keep WH dan MP International perlu dikonfirmasi ke gudang, tampilan handheld, dan pendaftaran banyak bin sekaligus.
+
+- **[2026-12-27] Milestone: Notifikasi Cetak Surat Jalan Inbound → QC (Issue #103)**:
+  - Setelah QC menekan Selesai Terima, semua Operator melihat kartu pengingat di pojok kanan bawah sampai surat jalannya dicetak. Manifest History menampilkan pencetak pertama dan waktunya.
+  - **ADR:** notifikasi tidak punya tabel sendiri. Daftarnya dibaca dari `QcHandoverManifest` (`needsPrint` dan `printedAt` kosong), jadi tidak bisa berbeda dari keadaan manifestnya. Manifest lama dan manifest yang semua paketnya ditolak tetap `needsPrint = false`.
+  - **ADR:** kartu mengambil data tiap 30 detik selama tabnya terlihat (`src/components/layout/print-notifications.tsx`), tanpa WebSocket atau SSE. Batas yang dibutuhkan hanya 1 menit.
+  - **ADR:** cetak dicatat dari event `beforeprint`, supaya tombol Cetak dan Ctrl+P sama-sama tercatat. Browser tidak memberi tahu kalau dialognya dibatalkan, jadi cetak yang batal tetap tercatat. Hanya cetak pertama yang disimpan, beserta audit log `SURAT_JALAN_PRINTED`.
+  - Tombol di kartu tidak mengambil fokus dari kolom scan, supaya Enter dari scanner tidak menekannya.
+  - **Belum:** notifikasi untuk surat jalan lain, termasuk QC → SC.
