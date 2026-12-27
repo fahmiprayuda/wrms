@@ -160,7 +160,7 @@ async function qcSc(id: string) {
         rows: rows.map((r) => [
             ...itemCells(r.rmaNumber, r),
             r.storage ?? '-',
-            r.notes || '-',
+            [r.notes, r.scNotes && `SC: ${r.scNotes}`].filter(Boolean).join(' · ') || '-',
             // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
             r.isFirstOfRma ? formatKg(r.weightKg) : '',
             r.held ? 'DITAHAN (selisih)' : 'Diterima',

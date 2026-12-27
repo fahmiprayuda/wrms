@@ -74,6 +74,7 @@ const scOrderSelect = {
   weightKg: true,
   scActualWeightKg: true,
   scDiscrepancyNotes: true,
+  scNotes: true,
   returnItems: { orderBy: { createdAt: 'asc' }, select: scItemSelect },
 } satisfies Prisma.ReturnOrderSelect;
 
@@ -195,6 +196,7 @@ export const scManifestInclude = {
     orderBy: { shipmentSeq: 'asc' },
     select: {
       weightKg: true,
+      scNotes: true,
       scValidationStatus: true,
       scValidatedBy: person,
       returnOrder: { select: scManifestOrderSelect },
@@ -202,7 +204,7 @@ export const scManifestInclude = {
   },
   returnOrders: {
     where: { shipments: { none: {} } },
-    select: { ...scManifestOrderSelect, weightKg: true, scValidationStatus: true, scValidatedBy: person },
+    select: { ...scManifestOrderSelect, weightKg: true, scNotes: true, scValidationStatus: true, scValidatedBy: person },
   },
 } satisfies Prisma.WarehouseHandoverManifestInclude;
 
@@ -232,6 +234,8 @@ export function scManifestRows(m: ScManifest) {
           storage: qc?.qcCategoryLabel ?? null,
           notes: qc?.notes || qc?.physicalCondition || '',
           weightKg: row.weightKg,
+          /** Catatan SC berlaku per RMA, jadi hanya ditulis di baris pertamanya. */
+          scNotes: index === 0 ? row.scNotes : null,
           isFirstOfRma: index === 0,
           // Selisih yang sudah selesai berstatus RESOLVED, jadi tandanya tetap ada saat dicetak ulang.
           held: row.scValidationStatus === 'DISCREPANCY' || row.scValidationStatus === 'RESOLVED',
@@ -253,7 +257,7 @@ const scDiscrepancySelect = {
   warehouseHandoverById: true,
   shipments: {
     where: { scValidationStatus: 'DISCREPANCY' },
-    select: { weightKg: true, scActualWeightKg: true, scDiscrepancyNotes: true, warehouseHandoverById: true },
+    select: { weightKg: true, scActualWeightKg: true, scDiscrepancyNotes: true, scNotes: true, warehouseHandoverById: true },
   },
 } satisfies Prisma.ReturnOrderSelect;
 
@@ -569,7 +573,7 @@ export class WarehouseHandoverService {
    * RMA selisih atau tidak dicentang ditahan di Discrepancy tanpa menahan yang lain.
    */
   static async completeChecklist(input: unknown, scUserId: string) {
-    const { manifestId, entries, unlistedCodes } = completeChecklistSchema.parse(input);
+    const { manifestId, entries, unlistedCodes, scNotes } = completeChecklistSchema.parse(input);
     const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
@@ -579,8 +583,9 @@ export class WarehouseHandoverService {
       if (manifest.handedOverBy.id === scUserId) throw new Error(OWN_MANIFEST_MESSAGE);
 
       const answers = new Map(entries.map((e) => [e.orderId, e]));
+      const notes = new Map(scNotes.map((n) => [n.orderId, n.note]));
       const listed = new Set(manifest.entries.map((e) => e.orderId));
-      if (entries.some((e) => !listed.has(e.orderId))) throw new Error(STALE_CHECKLIST);
+      if ([...entries, ...scNotes].some((e) => !listed.has(e.orderId))) throw new Error(STALE_CHECKLIST);
 
       let matchedCount = 0;
       for (const row of manifest.entries) {
@@ -591,6 +596,7 @@ export class WarehouseHandoverService {
           scActualQty: outcome.actualQty,
           scActualWeightKg: outcome.actualWeightKg,
           scDiscrepancyNotes: outcome.notes,
+          scNotes: notes.get(row.orderId) ?? null,
           scValidatedAt: now,
           scValidatedById: scUserId,
           ...(matched ? { warehouseReceivedAt: now, warehouseReceivedById: scUserId } : {}),
@@ -621,6 +627,7 @@ export class WarehouseHandoverService {
               actualQty: outcome.actualQty,
               actualWeightKg: outcome.actualWeightKg,
               notes: outcome.notes,
+              scNotes: data.scNotes,
             },
             performedById: scUserId,
           },
@@ -714,6 +721,7 @@ export class WarehouseHandoverService {
         ...toScEntry(order, source.weightKg, []),
         reweighedKg: source.scActualWeightKg,
         discrepancyNotes: source.scDiscrepancyNotes,
+        scNotes: source.scNotes,
       };
     });
   }

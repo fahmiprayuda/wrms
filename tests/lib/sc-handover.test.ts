@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { matchScan, readWeightField, toKg, weightProblem } from '@/lib/sc-handover';
+import {
+    matchesHandoverFilter,
+    matchScan,
+    parseHandoverDraft,
+    readWeightField,
+    toKg,
+    weightProblem,
+} from '@/lib/sc-handover';
 
 const entries = [
     { rmaNumber: 'RMA1001', awbs: ['JX1234567890'] },
@@ -47,5 +54,34 @@ describe('readWeightField', () => {
     it('berat biasa dan kode asing dikembalikan apa adanya', () => {
         expect(readWeightField(' 2.5 ', codes)).toEqual({ weight: '2.5', scanned: null });
         expect(readWeightField('RMA9999', codes)).toEqual({ weight: 'RMA9999', scanned: null });
+    });
+});
+
+describe('parseHandoverDraft (Issue #99)', () => {
+    it('mempertahankan berat RMA yang centangnya dilepas dan membuang RMA yang sudah tidak siap', () => {
+        const raw = JSON.stringify({ picked: ['a', 'x'], weights: { a: '1', b: '2,5', x: '3' }, notes: 'pagi' });
+        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a'], weights: { a: '1', b: '2,5' }, notes: 'pagi' });
+    });
+
+    it('tetap membaca draft format lama', () => {
+        const raw = JSON.stringify({ picks: { a: '1,2', b: '' }, notes: '' });
+        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a', 'b'], weights: { a: '1,2', b: '' }, notes: '' });
+    });
+
+    it('mulai dari kosong bila draft tidak ada atau rusak', () => {
+        for (const raw of [null, '{', '[]', '"x"', '{"picked":1,"weights":[1]}']) {
+            expect(parseHandoverDraft(raw, ['a'])).toEqual({ picked: [], weights: {}, notes: '' });
+        }
+    });
+});
+
+describe('matchesHandoverFilter', () => {
+    it('Belum ditimbang hanya berisi yang dicentang tanpa berat', () => {
+        expect(matchesHandoverFilter('UNWEIGHED', true, ' ')).toBe(true);
+        expect(matchesHandoverFilter('UNWEIGHED', true, '1')).toBe(false);
+        expect(matchesHandoverFilter('UNWEIGHED', false, '')).toBe(false);
+        expect(matchesHandoverFilter('UNPICKED', false, '1')).toBe(true);
+        expect(matchesHandoverFilter('UNPICKED', true, '')).toBe(false);
+        expect(matchesHandoverFilter('ALL', false, '')).toBe(true);
     });
 });

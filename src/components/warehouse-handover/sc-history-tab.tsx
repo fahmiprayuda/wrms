@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { clsx } from 'clsx';
 import { PrintLink } from '@/components/surat-jalan/print-link';
+import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { formatKg } from '@/lib/surat-jalan';
 import type { WarehouseManifestView } from '@/types/views';
 
@@ -68,6 +69,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                       </td>
                       <td className="py-2 px-4">
                         {r.productName} <span className="font-mono text-[10px] text-slate-500">{r.sku}</span>
+                        <ScNote note={r.scNotes} />
                       </td>
                       <td className="py-2 px-4">{r.quantity}</td>
                       <td className="py-2 px-4 font-semibold">{r.storage ?? '-'}</td>

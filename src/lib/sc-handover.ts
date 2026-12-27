@@ -1,4 +1,4 @@
-/** Aturan tab Serahkan ke SC (Issue #94). Murni, aman di client. */
+/** Aturan tab Serahkan ke SC (Issue #94, #99). Murni, aman di client. */
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { isSameCode, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 
@@ -45,4 +45,52 @@ export function readWeightField(text: string, codes: string[]): { weight: string
     if (!scanned) return { weight: value, scanned: null };
     const before = value.slice(0, -scanned.length);
     return { weight: weightProblem(before) ? '' : before, scanned };
+}
+
+/**
+ * Isian tab Serahkan ke SC. Centang dan berat sengaja terpisah: melepas centang berarti "tidak ikut diserahkan",
+ * bukan "hapus beratnya".
+ */
+export interface HandoverDraft {
+    picked: string[];
+    /** Isi kolom berat per orderId, termasuk yang tidak dicentang. */
+    weights: Record<string, string>;
+    notes: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Baca draft dari browser. RMA yang sudah tidak siap diserahkan dibuang. */
+export function parseHandoverDraft(raw: string | null, readyIds: string[]): HandoverDraft {
+    let draft: unknown = null;
+    try {
+        draft = JSON.parse(raw ?? 'null');
+    } catch {
+        // Draft rusak: mulai dari kosong.
+    }
+    if (!isRecord(draft)) return { picked: [], weights: {}, notes: '' };
+
+    const ready = new Set(readyIds);
+    // Draft sebelum Issue #99 menyimpan centang dan berat sebagai satu data `picks`.
+    const legacy = isRecord(draft.picks) ? draft.picks : null;
+    const picked = legacy ? Object.keys(legacy) : Array.isArray(draft.picked) ? draft.picked : [];
+    const weights = legacy ?? (isRecord(draft.weights) ? draft.weights : {});
+    return {
+        picked: picked.filter((id): id is string => typeof id === 'string' && ready.has(id)),
+        weights: Object.fromEntries(
+            Object.entries(weights).filter((e): e is [string, string] => ready.has(e[0]) && typeof e[1] === 'string')
+        ),
+        notes: typeof draft.notes === 'string' ? draft.notes : '',
+    };
+}
+
+export const HANDOVER_FILTERS = ['ALL', 'UNPICKED', 'UNWEIGHED'] as const;
+export type HandoverFilter = (typeof HANDOVER_FILTERS)[number];
+
+/** Belum ditimbang hanya berlaku untuk yang dicentang, karena hanya itu yang akan diserahkan. */
+export function matchesHandoverFilter(filter: HandoverFilter, isPicked: boolean, weight: string): boolean {
+    if (filter === 'UNPICKED') return !isPicked;
+    if (filter === 'UNWEIGHED') return isPicked && !weight.trim();
+    return true;
 }

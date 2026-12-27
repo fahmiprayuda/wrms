@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
+import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { suggestBins, type BinSpace } from '@/lib/putaway';
 import type { PutawayItem } from '@/types/views';
 
@@ -140,7 +141,10 @@ function StorageGroup({
                                     <div className="font-mono text-[10px] text-slate-500">{item.sku}</div>
                                 </td>
                                 <td className="py-2.5 px-3 font-bold">{item.quantity}</td>
-                                <td className="py-2.5 px-3 max-w-56 break-words">{item.notes || '-'}</td>
+                                <td className="py-2.5 px-3 max-w-56 break-words">
+                                    {item.notes || (item.scNotes ? null : '-')}
+                                    <ScNote note={item.scNotes} />
+                                </td>
                                 <td className="py-2.5 px-3 min-w-56">
                                     {!item.graded ? (
                                         <span className="font-medium text-amber-800">Belum dinilai QC</span>

@@ -330,3 +330,9 @@
   - Form QC memakai dua kolom: pertanyaan di kiri, Ringkasan Paket (info produk, alasan retur, resi), kemajuan 11 isian wajib, dan tombol Simpan di kanan. Panelnya sticky; `<main>` di layout dashboard melepas `overflow` untuk halaman yang punya `data-sticky-panel`.
   - **ADR:** "Isi semua normal" hanya mengisi yang masih kosong, dan tidak mengisi Jenis barang serta Sesuai alasan customer. Barang yang diklaim mati tetapi ternyata normal berarti tidak sesuai alasan customer, jadi jawabannya tidak bisa ditebak sistem.
   - **Belum:** draft untuk scan Handover QC di Inbound, Serah ke Kurir di Outbound, dan tiket RL. Peringatan barang hampir expired dan pencarian lewat SN / IMEI juga belum ada.
+
+- **[2026-12-27] Milestone: Berat Tidak Hilang & Catatan SC (Issue #99)**:
+  - Tab Serahkan ke SC menampilkan jumlah yang dicentang dan ditimbang, dengan filter Belum dicentang dan Belum ditimbang. Melepas centang tidak lagi menghapus berat.
+  - **ADR:** centang dan berat disimpan sebagai dua data terpisah di draft (`parseHandoverDraft` di `src/lib/sc-handover.ts`). Draft format lama tetap terbaca.
+  - **ADR:** catatan SC disimpan di kolom `scNotes`, terpisah dari catatan QC dan catatan selisih, dan dikirim di luar `entries` checklist. RMA yang tidak dicentang jadi tetap bisa punya catatan tanpa dianggap sudah dicek. Riwayat di detail RMA dibaca dari audit log supaya catatan kedatangan sebelumnya tidak hilang.
+  - Daftar Checklist SC baru dirender di browser, karena draftnya tidak ada di server dan menyebabkan error hydration saat refresh.

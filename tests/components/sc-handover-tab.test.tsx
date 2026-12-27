@@ -1,0 +1,104 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ScHandoverTab } from '@/components/warehouse-handover/sc-handover-tab';
+import type { ReadyScOrder } from '@/types/views';
+
+const entry = (n: number): ReadyScOrder => ({
+  orderId: `o${n}`,
+  rmaNumber: `RMA100${n}`,
+  awbs: [`AWB${n}`],
+  weightKg: null,
+  quantity: 1,
+  items: [{ id: `i${n}`, sku: `SKU${n}`, productName: `Produk ${n}`, quantity: 1, storage: 'Notmatch', notes: '' }],
+  arrivalCount: 1,
+  inspectedAt: new Date('2026-12-27T03:00:00Z'),
+  inspectorName: 'QC',
+});
+const entries = [entry(1), entry(2), entry(3)];
+
+const open = () =>
+  render(<ScHandoverTab entries={entries} receivers={[{ id: 'u1', name: 'Budi' }]} onDone={() => {}} />);
+const weight = (n: number) => screen.getByLabelText(`Berat RMA100${n} (kg)`) as HTMLInputElement;
+const tick = (n: number) => screen.getByLabelText(`Serahkan RMA100${n}`) as HTMLInputElement;
+const all = () => screen.getByLabelText('Pilih semua yang tampil');
+const type = (n: number, value: string) => fireEvent.change(weight(n), { target: { value } });
+const filter = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+
+beforeEach(() => window.localStorage.clear());
+
+describe('ScHandoverTab (Issue #99)', () => {
+  it('uncheck semua tidak menghapus berat, juga setelah halaman dibuka ulang', () => {
+    const { unmount } = open();
+    type(1, '1,5');
+    type(2, '2');
+    fireEvent.click(all());
+    fireEvent.click(all());
+    expect([tick(1).checked, tick(2).checked, tick(3).checked]).toEqual([false, false, false]);
+    expect([weight(1).value, weight(2).value]).toEqual(['1,5', '2']);
+
+    unmount();
+    open();
+    expect(tick(1).checked).toBe(false);
+    expect(weight(1).value).toBe('1,5');
+    fireEvent.click(tick(1));
+    expect(weight(1).value).toBe('1,5');
+  });
+
+  it('checkbox kepala tabel tidak mengubah barang yang tidak tampil', () => {
+    open();
+    fireEvent.click(tick(1));
+    fireEvent.change(screen.getByLabelText('Cari di daftar'), { target: { value: 'RMA1002' } });
+    fireEvent.click(all());
+    fireEvent.click(all());
+    fireEvent.change(screen.getByLabelText('Cari di daftar'), { target: { value: '' } });
+    expect([tick(1).checked, tick(2).checked]).toEqual([true, false]);
+  });
+
+  it('indikator dan filter mengikuti centang dan berat, dan baris yang diketik tidak hilang', () => {
+    open();
+    type(1, '1');
+    fireEvent.click(tick(2));
+    expect(screen.getByText('2/3')).toBeDefined();
+    expect(screen.getByText('1/2')).toBeDefined();
+
+    filter(/Belum ditimbang \(1\)/);
+    expect(screen.queryByLabelText('Serahkan RMA1001')).toBeNull();
+    fireEvent.focus(weight(2));
+    type(2, '1');
+    type(2, '12');
+    expect(weight(2).value).toBe('12');
+    fireEvent.keyDown(weight(2), { key: 'Enter' });
+    expect(screen.getByText('Semua barang yang dicentang sudah ditimbang.')).toBeDefined();
+  });
+
+  it('scan menemukan barang yang tersembunyi oleh filter', () => {
+    open();
+    type(1, '1');
+    fireEvent.click(tick(2));
+    filter(/Belum ditimbang/);
+    const scan = screen.getByLabelText('Scan No RMA / AWB');
+    fireEvent.change(scan, { target: { value: 'awb1' } });
+    fireEvent.submit(scan.closest('form')!);
+    expect(document.activeElement).toBe(weight(1));
+    expect(weight(1).value).toBe('1');
+  });
+
+  it('hanya mengirim yang dicentang, dan berat yang tersisa tetap ada', async () => {
+    const fetchMock = vi.fn(async (...args: [string, RequestInit]) => {
+      void args;
+      return { ok: true, json: async () => ({ message: 'ok' }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    open();
+    type(1, '1,5');
+    type(2, '9999');
+    fireEvent.click(tick(2));
+    fireEvent.change(screen.getByLabelText('Penerima Stock Control'), { target: { value: 'u1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Serahkan \(1 RMA.*1[.,]5/ }));
+    await waitFor(() => expect(screen.queryByLabelText('Serahkan RMA1001')).toBeNull());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).items).toEqual([{ orderId: 'o1', weightKg: 1.5 }]);
+    expect(weight(2).value).toBe('9999');
+    vi.unstubAllGlobals();
+  });
+});

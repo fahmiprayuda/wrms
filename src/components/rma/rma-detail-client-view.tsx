@@ -322,6 +322,22 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
     });
   }
 
+  for (const log of auditLogs.filter((l) => l.action.startsWith('SC_VALIDATION_'))) {
+    // Dari audit log, supaya catatan kedatangan sebelumnya tetap ada di riwayat.
+    const { scNotes } = (log.newState ?? {}) as { scNotes?: string | null };
+    if (!scNotes) continue;
+    timelineSteps.push({
+      key: `sc-notes-${log.id}`,
+      title: 'Catatan Stock Control',
+      timestamp: log.performedAt,
+      actorLabel: 'Dicatat oleh',
+      actorName: log.performedBy?.name || 'Stock Control',
+      extra: scNotes,
+      icon: <PackageCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
+      dotColor: 'border-sky-300 bg-sky-50',
+    });
+  }
+
   for (const log of auditLogs.filter((l) => l.action.startsWith('INVESTIGATION_'))) {
     timelineSteps.push({
       key: `investigation-${log.id}`,
