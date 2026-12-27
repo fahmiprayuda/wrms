@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode } from 'lucide-react';
 import { matchScan } from '@/lib/sc-handover';
@@ -8,7 +8,9 @@ import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { formatKg } from '@/lib/surat-jalan';
+import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
+    MAX_NOTE_LENGTH,
     MISMATCH_REASON_LABELS,
     MISMATCH_REASONS,
     OWN_MANIFEST_MESSAGE,
@@ -19,6 +21,8 @@ import type { ScChecklistManifest } from '@/types/views';
 
 type Entry = ScChecklistManifest['entries'][number];
 type Marks = Record<string, ChecklistEntry>;
+/** Catatan SC per orderId. */
+type Notes = Record<string, string>;
 interface Message {
     type: 'success' | 'error';
     text: string;
@@ -28,16 +32,19 @@ const inputClass =
     'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
 const draftKey = (manifestId: string) => `wrms_sc_checklist_${manifestId}`;
 
-function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: string[] } {
+const noSubscription = () => () => {};
+
+function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: string[]; notes: Notes } {
     try {
         const draft = JSON.parse(window.localStorage.getItem(draftKey(manifest.id)) ?? 'null');
         const known = new Set(manifest.entries.map((e) => e.orderId));
         return {
             marks: Object.fromEntries(Object.entries((draft?.marks ?? {}) as Marks).filter(([id]) => known.has(id))),
             unlisted: Array.isArray(draft?.unlisted) ? draft.unlisted : [],
+            notes: Object.fromEntries(Object.entries((draft?.notes ?? {}) as Notes).filter(([id]) => known.has(id))),
         };
     } catch {
-        return { marks: {}, unlisted: [] };
+        return { marks: {}, unlisted: [], notes: {} };
     }
 }
 
@@ -84,6 +91,49 @@ function QtyForm({ entry, onSubmit, onCancel }: { entry: Entry; onSubmit: (qty: 
                 className={clsx(inputClass, 'w-24')}
             />
             <Button type="submit" size="sm">Simpan</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Batal</Button>
+        </form>
+    );
+}
+
+function NoteForm({
+    entry,
+    initialNote,
+    onSubmit,
+    onCancel,
+}: {
+    entry: Entry;
+    initialNote: string;
+    /** Catatan kosong berarti dihapus. */
+    onSubmit: (note: string) => void;
+    onCancel: () => void;
+}) {
+    const [note, setNote] = useState(initialNote);
+    return (
+        <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+                e.preventDefault();
+                onSubmit(note.trim());
+            }}
+        >
+            <label className="font-semibold text-slate-700" htmlFor={`note-${entry.orderId}`}>
+                Catatan SC {entry.rmaNumber}:
+            </label>
+            <input
+                id={`note-${entry.orderId}`}
+                autoFocus
+                autoComplete="off"
+                maxLength={MAX_NOTE_LENGTH}
+                placeholder="Misalnya dus penyok"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                className={clsx(inputClass, 'flex-1 min-w-48')}
+            />
+            <Button type="submit" size="sm" disabled={!note.trim() && !initialNote}>Simpan</Button>
+            {initialNote && (
+                <Button type="button" size="sm" variant="outline" onClick={() => onSubmit('')}>Hapus</Button>
+            )}
             <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Batal</Button>
         </form>
     );
@@ -187,11 +237,12 @@ function Checklist({
     readOnly: boolean;
     onFinished: (message: string) => void;
 }) {
-    // Tab ini baru dirender setelah diklik, jadi localStorage aman dibaca saat inisialisasi.
+    // Hanya dirender di browser (lihat `inBrowser`), jadi localStorage aman dibaca saat inisialisasi.
     const [draft] = useState(() => readDraft(manifest));
     const [marks, setMarks] = useState<Marks>(draft.marks);
     const [unlisted, setUnlisted] = useState<string[]>(draft.unlisted);
-    const [open, setOpen] = useState<{ orderId: string; form: 'QTY' | 'MISMATCH'; qty?: number } | null>(null);
+    const [notes, setNotes] = useState<Notes>(draft.notes);
+    const [open, setOpen] = useState<{ orderId: string; form: 'QTY' | 'MISMATCH' | 'NOTE'; qty?: number } | null>(null);
     const [scan, setScan] = useState('');
     const [message, setMessage] = useState<Message | null>(null);
     const [confirming, setConfirming] = useState(false);
@@ -200,11 +251,11 @@ function Checklist({
 
     useEffect(() => {
         try {
-            window.localStorage.setItem(draftKey(manifest.id), JSON.stringify({ marks, unlisted }));
+            window.localStorage.setItem(draftKey(manifest.id), JSON.stringify({ marks, unlisted, notes }));
         } catch {
             // Penyimpanan penuh atau diblokir: checklist tetap jalan tanpa draft.
         }
-    }, [manifest.id, marks, unlisted]);
+    }, [manifest.id, marks, unlisted, notes]);
 
     const matched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MATCH').length;
     const mismatched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MISMATCH').length;
@@ -222,6 +273,13 @@ function Checklist({
     const unmark = (orderId: string) => {
         setMarks((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== orderId)));
         setConfirming(false);
+    };
+    const saveNote = (orderId: string, note: string) => {
+        setNotes((prev) => {
+            const rest = Object.fromEntries(Object.entries(prev).filter(([id]) => id !== orderId));
+            return note ? { ...rest, [orderId]: note } : rest;
+        });
+        closeForm();
     };
     const check = (entry: Entry) => {
         if (entry.quantity > 1) setOpen({ orderId: entry.orderId, form: 'QTY' });
@@ -257,7 +315,12 @@ function Checklist({
             const res = await fetch('/api/warehouse-handover/checklist', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ manifestId: manifest.id, entries: Object.values(marks), unlistedCodes: unlisted }),
+                body: JSON.stringify({
+                    manifestId: manifest.id,
+                    entries: Object.values(marks),
+                    unlistedCodes: unlisted,
+                    scNotes: Object.entries(notes).map(([orderId, note]) => ({ orderId, note })),
+                }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal menyelesaikan checklist.');
@@ -365,9 +428,22 @@ function Checklist({
                                                 </td>
                                             )}
                                             <td className="py-2.5 px-3 font-semibold whitespace-nowrap">{item.storage ?? '-'}</td>
-                                            <td className="py-2.5 px-3 max-w-56 break-words">{item.notes || '-'}</td>
+                                            <td className="py-2.5 px-3 max-w-56 break-words">
+                                                {item.notes || (index === 0 && notes[entry.orderId] ? null : '-')}
+                                                {index === 0 && <ScNote note={notes[entry.orderId]} />}
+                                            </td>
                                             {index === 0 && (
                                                 <td rowSpan={entry.items.length} className="py-2.5 px-3 text-right whitespace-nowrap">
+                                                    {!readOnly && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="mr-2"
+                                                            onClick={() => setOpen({ orderId: entry.orderId, form: 'NOTE' })}
+                                                        >
+                                                            {notes[entry.orderId] ? 'Edit Notes' : 'Add Notes'}
+                                                        </Button>
+                                                    )}
                                                     {readOnly ? null : value?.result === 'MISMATCH' ? (
                                                         <Button size="sm" variant="ghost" onClick={() => unmark(entry.orderId)}>
                                                             Batalkan selisih
@@ -395,7 +471,14 @@ function Checklist({
                                     {isOpen && (
                                         <tr>
                                             <td colSpan={8} className="px-3 py-3 bg-slate-50 border-t border-slate-200">
-                                                {open.form === 'QTY' ? (
+                                                {open.form === 'NOTE' ? (
+                                                    <NoteForm
+                                                        entry={entry}
+                                                        initialNote={notes[entry.orderId] ?? ''}
+                                                        onSubmit={(note) => saveNote(entry.orderId, note)}
+                                                        onCancel={closeForm}
+                                                    />
+                                                ) : open.form === 'QTY' ? (
                                                     <QtyForm
                                                         entry={entry}
                                                         onCancel={closeForm}
@@ -476,6 +559,8 @@ export function ScChecklistTab({
     onDone: () => void;
 }) {
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    // Server tidak punya draft, jadi daftar baru dirender setelah hydration supaya isinya tidak berbeda.
+    const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
     const [finished, setFinished] = useState<{ id: string; text: string } | null>(null);
     // Manifest yang baru selesai disembunyikan sambil menunggu data server diperbarui.
     const pending = manifests.filter((m) => m.id !== finished?.id);
@@ -506,7 +591,7 @@ export function ScChecklistTab({
                     </select>
                 </label>
             )}
-            {selected ? (
+            {selected && !inBrowser ? null : selected ? (
                 <Checklist
                     key={selected.id}
                     manifest={selected}

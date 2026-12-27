@@ -362,6 +362,7 @@ model ReturnOrder {
   scActualWeightKg   Float?
   scActualQty        Int?
   scDiscrepancyNotes String?
+  scNotes            String? /// Catatan SC saat checklist, terpisah dari catatan selisih (Issue #99)
   scValidatedAt      DateTime?
   scValidatedById    String?
   scResolvedAt       DateTime?
@@ -428,6 +429,7 @@ model ReturnShipment {
   scActualWeightKg   Float?
   scActualQty        Int?
   scDiscrepancyNotes String?
+  scNotes            String? /// Catatan SC saat checklist, terpisah dari catatan selisih (Issue #99)
   scValidatedAt      DateTime?
   scValidatedById    String?
   scResolvedAt       DateTime?

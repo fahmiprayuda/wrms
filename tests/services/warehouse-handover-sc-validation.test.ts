@@ -41,6 +41,22 @@ describe('schema checklist SC (Issue #67)', () => {
     });
 });
 
+describe('catatan SC (Issue #99)', () => {
+    const parse = (scNotes: unknown) => completeChecklistSchema.safeParse({ manifestId: 'm1', entries: [], scNotes });
+
+    it('boleh tidak ada, dan boleh untuk RMA yang tidak dicentang', () => {
+        expect(completeChecklistSchema.parse({ manifestId: 'm1', entries: [] }).scNotes).toEqual([]);
+        expect(parse([{ orderId: 'o1', note: ' dus penyok ' }]).data?.scNotes).toEqual([{ orderId: 'o1', note: 'dus penyok' }]);
+    });
+
+    it('menolak catatan kosong, terlalu panjang, dan ganda', () => {
+        expect(parse([{ orderId: 'o1', note: ' ' }]).success).toBe(false);
+        expect(parse([{ orderId: 'o1', note: 'x'.repeat(500) }]).success).toBe(true);
+        expect(parse([{ orderId: 'o1', note: 'x'.repeat(501) }]).success).toBe(false);
+        expect(parse([{ orderId: 'o1', note: 'a' }, { orderId: 'o1', note: 'b' }]).success).toBe(false);
+    });
+});
+
 describe('judgeChecklistEntry', () => {
     const expected = { quantity: 2, weightKg: 7 };
 

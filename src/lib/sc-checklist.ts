@@ -27,7 +27,9 @@ const reweighedKg = z
     .number()
     .positive('Berat timbang ulang harus lebih dari 0.')
     .max(MAX_WEIGHT_KG, `Berat timbang ulang maksimal ${MAX_WEIGHT_KG} kg.`);
-const note = (message: string) => z.string().trim().min(1, message).max(500, 'Catatan maksimal 500 karakter.');
+export const MAX_NOTE_LENGTH = 500;
+const note = (message: string) =>
+    z.string().trim().min(1, message).max(MAX_NOTE_LENGTH, `Catatan maksimal ${MAX_NOTE_LENGTH} karakter.`);
 
 export const checklistEntrySchema = z.discriminatedUnion('result', [
     z.object({ result: z.literal('MATCH'), orderId, countedQty }),
@@ -57,6 +59,11 @@ export const completeChecklistSchema = z.object({
         .refine((list) => new Set(list.map((e) => e.orderId)).size === list.length, 'Ada RMA yang tercatat dua kali.'),
     /** Kode yang di-scan tetapi tidak ada di manifest. */
     unlistedCodes: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+    /** Catatan SC per RMA. Terpisah dari `entries` karena RMA yang tidak dicentang pun boleh punya catatan. */
+    scNotes: z
+        .array(z.object({ orderId, note: note('Catatan SC tidak boleh kosong.') }))
+        .refine((list) => new Set(list.map((n) => n.orderId)).size === list.length, 'Ada catatan SC ganda untuk satu RMA.')
+        .default([]),
 });
 
 export const resolveDiscrepancySchema = z.object({

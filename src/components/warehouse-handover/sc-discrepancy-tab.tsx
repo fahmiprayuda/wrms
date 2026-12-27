@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
+import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { formatKg } from '@/lib/surat-jalan';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { OWN_MANIFEST_MESSAGE } from '@/lib/sc-checklist';
@@ -57,6 +58,7 @@ function DiscrepancyCard({
             <div className="space-y-1">
                 <p className="font-mono font-bold text-slate-900">{order.rmaNumber}</p>
                 <p className="text-rose-800">{order.discrepancyNotes}</p>
+                <ScNote note={order.scNotes} />
                 <ul className="text-slate-700">
                     {order.items.map((i) => (
                         <li key={i.id}>

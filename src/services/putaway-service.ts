@@ -9,11 +9,11 @@ import { executeDispositionWithinTx } from '@/services/disposition-execution-ser
 
 const putawayInclude = {
     currentBin: { select: { binType: true } },
-    returnOrder: { select: { rmaNumber: true, trackingNumber: true, warehouseReceivedAt: true } },
+    returnOrder: { select: { rmaNumber: true, trackingNumber: true, warehouseReceivedAt: true, scNotes: true } },
     inspectionRecords: {
         orderBy: { inspectedAt: 'desc' },
         take: 1,
-        include: { shipment: { select: { warehouseReceivedAt: true, trackingNumber: true } } },
+        include: { shipment: { select: { warehouseReceivedAt: true, trackingNumber: true, scNotes: true } } },
     },
     dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true } },
     instructions: {
@@ -72,6 +72,7 @@ export class PutawayService {
                 storage: category?.label ?? qc?.qcCategoryLabel ?? null,
                 binType: category?.defaultBinType ?? null,
                 notes: qc?.notes || qc?.physicalCondition || '',
+                scNotes: (qc?.shipment ?? item.returnOrder).scNotes,
             };
         });
     }
