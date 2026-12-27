@@ -102,3 +102,32 @@ it('RMA yang belum dinilai hanya bisa selesai bila semua barangnya hilang (Issue
   expect(RmaStateMachine.canSettle('RECEIVED', true)).toBe(false);
   expect(RmaStateMachine.canSettle('SETTLED', true)).toBe(false);
 });
+
+describe('statusAfterInspection() — hasil QC baru (Issue #109)', () => {
+  const after = (status: RmaStatus, over = {}) =>
+    RmaStateMachine.statusAfterInspection(status, { isReQc: false, hasArrival: false, underInvestigation: false, ...over });
+
+  it('RMA yang belum selesai diproses menjadi GRADED', () => {
+    for (const status of ['RECEIVED', 'UNBOXED', 'UNDER_INSPECTION', 'GRADED'] as const) {
+      expect(after(status)).toBe('GRADED');
+    }
+  });
+
+  it('SETTLED terbuka lagi lewat kedatangan baru dan QC ulang', () => {
+    expect(after('SETTLED', { hasArrival: true })).toBe('GRADED');
+    expect(after('SETTLED', { isReQc: true })).toBe('GRADED');
+  });
+
+  it('SETTLED dan CANCELLED tetap final lewat jalur lain', () => {
+    expect(() => after('SETTLED')).toThrow('sudah final');
+    expect(() => after('SETTLED', { underInvestigation: true })).toThrow('sudah final');
+    expect(() => after('CANCELLED', { hasArrival: true, isReQc: true })).toThrow('sudah final');
+  });
+
+  it('DISPOSITION_PENDING hanya mundur untuk QC ulang', () => {
+    expect(after('DISPOSITION_PENDING', { isReQc: true })).toBe('GRADED');
+    expect(after('DISPOSITION_PENDING', { hasArrival: true })).toBe('DISPOSITION_PENDING');
+    expect(after('DISPOSITION_PENDING', { underInvestigation: true })).toBe('DISPOSITION_PENDING');
+    expect(() => after('DISPOSITION_PENDING')).toThrow('Transisi ilegal');
+  });
+});

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { BIN_TYPE_LABELS, isTransitBin } from '@/lib/storage';
+import type { RmaStatus } from '@/types/domain';
 
 export const MAX_PUTAWAY_ITEMS = 200;
 
@@ -45,6 +46,16 @@ export function isWaitingPutaway(item: PutawayState): boolean {
     // Barang di rak bisa kembali ke QC lewat kedatangan susulan, lalu diterima SC lagi.
     const lastAction = item.dispositionActions[0];
     return !onRack || (lastAction !== undefined && receivedAt > lastAction.executedAt);
+}
+
+/** Status RMA yang barangnya bisa disimpan. */
+export const PUTAWAY_STATUSES: RmaStatus[] = ['GRADED', 'DISPOSITION_PENDING'];
+
+/** Alasan barang yang sudah diterima SC tetap tidak bisa disimpan, atau null bila akan masuk antrean. */
+export function putawayBlock(item: { graded: boolean; rmaStatus: RmaStatus }): string | null {
+    if (!item.graded) return 'belum dinilai QC.';
+    if (PUTAWAY_STATUSES.includes(item.rmaStatus)) return null;
+    return `berstatus ${item.rmaStatus}, jadi tidak bisa disimpan. Minta tim RL membuat tiket QC Ulang.`;
 }
 
 /** Alasan bin tidak bisa menjadi tujuan putaway, atau null. */

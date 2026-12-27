@@ -3,6 +3,7 @@
  * sehingga aman dipakai di client component dan mudah dites.
  */
 import { z } from 'zod';
+import { todayInWib } from '@/lib/wib';
 
 export const INSTRUCTION_TYPES = [
     'SEND_TO_MERCHANT',
@@ -49,6 +50,15 @@ export const canManageInstruction = (role?: string | null) => role === 'REVERSE_
 export const canHandleInstruction = (role?: string | null) =>
     role === 'OPERATOR' || role === 'WAREHOUSE_LEAD' || role === 'SUPER_ADMIN';
 
+/**
+ * Alasan tanggal pickup (YYYY-MM-DD) ditolak, atau null. Hari ini (WIB) masih boleh. `current` adalah tanggal
+ * yang sudah tersimpan di tiket: boleh dipakai lagi walaupun sudah lewat, supaya AWB yang menyusul bisa diisi.
+ */
+export function pickupDateProblem(date: string, current: Date | null = null, now: Date = new Date()): string | null {
+    if (date >= todayInWib(now) || date === current?.toISOString().slice(0, 10)) return null;
+    return 'Tanggal pickup sudah lewat. Pilih hari ini atau setelahnya.';
+}
+
 const optionalText = z.string().trim().max(500).optional().default('');
 
 export const instructionInputSchema = z
@@ -69,6 +79,8 @@ export const instructionInputSchema = z
         if (isShippingType(v.type)) {
             require(v.destinationName, 'Tujuan wajib diisi.');
             require(v.scheduledDate, 'Tanggal pickup wajib diisi.');
+            const problem = v.scheduledDate && pickupDateProblem(v.scheduledDate);
+            if (problem) ctx.addIssue({ code: 'custom', message: problem });
         } else {
             require(v.reason, 'Alasan wajib diisi.');
             if (v.type === 'RELOCATION') require(v.destinationBinCode, 'Bin tujuan wajib diisi.');

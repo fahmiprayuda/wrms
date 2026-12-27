@@ -2,19 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { newQcPhotoName, qcPhotoType } from '@/lib/qc-photo';
 
 describe('newQcPhotoName', () => {
+  const bytes = (text: string) => Buffer.from(text, 'latin1');
+
   it.each([
-    ['image/jpeg', 'jpg'],
-    ['image/png', 'png'],
-    ['image/webp', 'webp'],
-    ['image/gif', 'gif'],
-  ])('%s disimpan sebagai .%s dan bisa dibuka lagi', (type, extension) => {
-    const name = newQcPhotoName(type)!;
+    ['image/jpeg', 'jpg', '\xff\xd8\xff\xe0\x00\x10JFIF'],
+    ['image/png', 'png', '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'],
+    ['image/webp', 'webp', 'RIFF\x24\x00\x00\x00WEBPVP8 '],
+    ['image/gif', 'gif', 'GIF89a\x01\x00'],
+  ])('isi %s disimpan sebagai .%s dan bisa dibuka lagi', (type, extension, content) => {
+    const name = newQcPhotoName(bytes(content))!;
     expect(name.endsWith(`.${extension}`)).toBe(true);
     expect(qcPhotoType(name)).toBe(type);
   });
 
-  it.each(['text/html', 'image/svg+xml', 'application/pdf', ''])('menolak jenis file "%s"', (type) => {
-    expect(newQcPhotoName(type)).toBeNull();
+  it.each([
+    ['file kosong', ''],
+    ['teks', 'ini bukan foto'],
+    ['HTML', '<html><script>'],
+    ['SVG', '<svg xmlns="http://www.w3.org/2000/svg">'],
+    ['PDF', '%PDF-1.7'],
+    ['audio WAV', 'RIFF\x24\x00\x00\x00WAVEfmt '],
+    ['PNG terpotong', '\x89PNG'],
+  ])('menolak %s', (_, content) => {
+    expect(newQcPhotoName(bytes(content))).toBeNull();
   });
 });
 

@@ -1,5 +1,6 @@
 /** Template dan parser file upload instruksi RL. */
 import type { Row } from 'write-excel-file/node';
+import { currentItems } from '@/lib/qc-result';
 import { INSTRUCTION_TYPES, INSTRUCTION_TYPE_LABELS, type InstructionType } from '@/lib/rl-instruction';
 
 export const IMPORT_HEADERS = [
@@ -18,7 +19,7 @@ export function buildTemplateSheets(): { sheet: string; data: Row[]; columns: { 
                 header(['Jenis Instruksi (salin persis)', 'Kolom wajib']),
                 ...INSTRUCTION_TYPES.map((t): Row => [
                     { value: INSTRUCTION_TYPE_LABELS[t] },
-                    { value: t === 'RELOCATION' ? 'Bin Tujuan, Alasan' : t === 'RE_QC' ? 'Alasan' : 'Tujuan, Tanggal Pickup (YYYY-MM-DD)' },
+                    { value: t === 'RELOCATION' ? 'Bin Tujuan, Alasan' : t === 'RE_QC' ? 'Alasan' : 'Tujuan, Tanggal Pickup (YYYY-MM-DD, paling awal hari ini)' },
                 ]),
                 [{ value: 'SKU kosong = semua barang dalam RMA tersebut.' }],
             ],
@@ -89,4 +90,12 @@ export function parseImportRows(data: unknown[][]): ImportRow[] {
                     : undefined,
         };
     });
+}
+
+type MatchableItem = { id: string; previousItemId: string | null; sku: string; returnOrder: { rmaNumber: string } };
+
+/** Barang yang dimaksud sebuah baris. SKU kosong berarti semua barang di RMA, kecuali yang sudah punya pengganti. */
+export function matchImportRow<T extends MatchableItem>(items: T[], row: { rmaNumber: string; sku: string }): T[] {
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    return currentItems(items).filter((i) => same(i.returnOrder.rmaNumber, row.rmaNumber) && (!row.sku || same(i.sku, row.sku)));
 }

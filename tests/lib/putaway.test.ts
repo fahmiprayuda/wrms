@@ -8,6 +8,7 @@ import {
     MAX_PUTAWAY_ITEMS,
     notWaitingReason,
     parsePutawayDraft,
+    putawayBlock,
     putawaySchema,
     type PutawayDraft,
     type PutawayState,
@@ -138,6 +139,15 @@ describe('binProblem dan notWaitingReason', () => {
         expect(at('WAITING_SC')).toContain('belum diterima');
         expect(at('QC', 'QC')).toContain('belum diterima');
         expect(at('STORED', 'NOM-01-01-01', { released: true })).toContain('keluar');
+    });
+});
+
+describe('putawayBlock (Issue #109)', () => {
+    it('kosong hanya untuk barang yang akan masuk antrean', () => {
+        expect(putawayBlock({ graded: true, rmaStatus: 'GRADED' })).toBeNull();
+        expect(putawayBlock({ graded: true, rmaStatus: 'DISPOSITION_PENDING' })).toBeNull();
+        expect(putawayBlock({ graded: true, rmaStatus: 'SETTLED' })).toContain('QC Ulang');
+        expect(putawayBlock({ graded: false, rmaStatus: 'GRADED' })).toContain('belum dinilai');
     });
 });
 

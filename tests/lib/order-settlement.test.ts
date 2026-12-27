@@ -44,6 +44,19 @@ describe('isItemFinished', () => {
         });
         expect(isItemFinished(revoked)).toBe(false);
     });
+
+    it('belum selesai bila dinilai lagi setelah disimpan, sampai disimpan ulang', () => {
+        const again = { ...stored, inspectionRecords: [{ inspectedAt: at(3) }] };
+        expect(isItemFinished(again)).toBe(false);
+        expect(isItemFinished({ ...again, dispositionActions: [{ actionType: 'STORED', executedAt: at(4) }] })).toBe(true);
+    });
+
+    it('QC ulang selesai lewat tiketnya, tanpa disposisi baru', () => {
+        const reQc = { ...stored, inspectionRecords: [{ inspectedAt: at(3) }] };
+        expect(isItemFinished({ ...reQc, instructions: [{ closedAt: at(4) }] })).toBe(true);
+        // Tiket lama tidak menutup hasil QC yang lebih baru.
+        expect(isItemFinished({ ...reQc, instructions: [{ closedAt: at(2) }] })).toBe(false);
+    });
 });
 
 describe('isAlreadyStored', () => {

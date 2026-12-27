@@ -47,6 +47,33 @@ export class RmaStateMachine {
   }
 
   /**
+   * Status RMA setelah hasil QC baru disimpan (Issue #109). Satu-satunya jalur keluar dari SETTLED: barangnya
+   * diproses lagi, jadi RMA terbuka sampai selesai. Tanpa QC ulang atau kedatangan paket, status final tetap ditolak.
+   */
+  static statusAfterInspection(
+    currentStatus: RmaStatus,
+    { isReQc, hasArrival, underInvestigation }: { isReQc: boolean; hasArrival: boolean; underInvestigation: boolean }
+  ): RmaStatus {
+    switch (currentStatus) {
+      case RmaStatus.RECEIVED:
+      case RmaStatus.UNBOXED:
+      case RmaStatus.UNDER_INSPECTION:
+      case RmaStatus.GRADED:
+        return RmaStatus.GRADED;
+      case RmaStatus.DISPOSITION_PENDING:
+        if (isReQc) return RmaStatus.GRADED;
+        // Barang lain di RMA ini sudah disimpan, jadi statusnya tetap.
+        if (hasArrival || underInvestigation) return currentStatus;
+        break;
+      case RmaStatus.SETTLED:
+        if (isReQc || hasArrival) return RmaStatus.GRADED;
+        break;
+    }
+    this.validateTransition(currentStatus, RmaStatus.GRADED);
+    return RmaStatus.GRADED;
+  }
+
+  /**
    * Boleh menjadi SETTLED. RMA yang belum dinilai hanya boleh bila semua barangnya dinyatakan hilang (Issue #85).
    */
   static canSettle(currentStatus: RmaStatus, allLost: boolean): boolean {

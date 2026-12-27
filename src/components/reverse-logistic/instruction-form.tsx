@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { INSTRUCTION_TYPES, INSTRUCTION_TYPE_LABELS, isShippingType, type InstructionType } from '@/lib/rl-instruction';
+import { todayInWib } from '@/lib/wib';
 import { fieldClass } from './ticket-table';
 
 export interface InstructionDetails {
@@ -65,7 +66,7 @@ export function InstructionForm({
       {shipping ? (
         <>
           {field('Tujuan', 'destinationName', { required: true })}
-          {field('Tanggal pickup', 'scheduledDate', { type: 'date', required: true })}
+          {field('Tanggal pickup', 'scheduledDate', { type: 'date', required: true, min: todayInWib() })}
           {field('Logistik (boleh menyusul)', 'logisticsPartner')}
           {field('AWB keluar (boleh menyusul)', 'outboundAwb')}
         </>

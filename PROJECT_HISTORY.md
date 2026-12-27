@@ -365,3 +365,12 @@
   - Error database, library, atau sistem dibalas dengan pesan umum milik route dan status 500. Pesan aturan bisnis dan validasi tetap tampil utuh. Detail teknisnya hanya ada di log server.
   - **ADR:** yang diteruskan ke user hanya pesan Zod dan `throw new Error('...')` biasa (`src/lib/error-message.ts`). Error turunan dan error yang membawa `code` dianggap tak terduga, jadi jenis error baru otomatis tersaring. Pesan untuk user harus ditulis dengan `throw new Error`, bukan class turunan.
   - **ADR:** route tidak membaca `error.message` sendiri, tetapi memakai `errorResponse` (`src/lib/api-session.ts`). Error yang dibungkus ulang menyertakan `cause`, supaya penyebab aslinya tercatat di log dan statusnya tetap benar.
+
+- **[2026-12-28] Milestone: Paket Susulan Setelah RMA Selesai (Issue #109)**:
+  - Hasil QC kedatangan baru pada RMA `SETTLED` membuka RMA kembali ke `GRADED`, untuk tujuan storage maupun kirim keluar. RMA kembali `SETTLED` setelah barangnya tersimpan, keluar, atau dinyatakan hilang. Perubahannya dicatat sebagai `STATUS_CHANGE` di audit log.
+  - **ADR:** status setelah penilaian QC ditentukan di satu tempat, `RmaStateMachine.statusAfterInspection`, untuk penilaian pertama, QC ulang, dan kedatangan baru. Itu satu-satunya jalur keluar dari `SETTLED`.
+  - **ADR:** barang yang dinilai lagi setelah disimpan dianggap belum selesai sampai disimpan ulang (`isItemFinished` di `src/lib/order-settlement.ts`), walaupun masih tercatat di rak lama. Tanpa ini, BAC untuk susulan berikutnya menutup RMA yang barangnya masih menunggu putaway.
+  - Pesan scan Putaway memakai aturan status yang sama dengan antreannya (`PUTAWAY_STATUSES` dan `putawayBlock` di `src/lib/putaway.ts`).
+  - Upload Excel RL melewati barang yang sudah punya pengganti. Tanggal pickup yang sudah lewat ditolak menurut WIB, kecuali tanggal lama tiket yang tidak diubah.
+  - **ADR:** jenis foto QC ditentukan dari byte pembuka file (`src/lib/qc-photo.ts`), karena jenis yang dikirim browser hanya mengikuti nama file.
+  - **Belum:** barang ber-BAC setelah ditolak Packer yang datang lagi, dan data lama yang terlanjur berhenti di putaway. Data lama bisa dibuka lewat tiket QC Ulang.

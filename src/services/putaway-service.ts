@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { errorMessage } from '@/lib/error-message';
-import { isWaitingPutaway, notWaitingReason, putawaySchema } from '@/lib/putaway';
+import { isWaitingPutaway, notWaitingReason, PUTAWAY_STATUSES, putawayBlock, putawaySchema } from '@/lib/putaway';
+import { currentItems } from '@/lib/qc-result';
 import { sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { startOfWibDay } from '@/lib/wib';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
@@ -43,7 +44,7 @@ export class PutawayService {
                     packingStatus: 'NOT_APPLICABLE',
                     outboundReleasedAt: null,
                     returnOrder: {
-                        status: { in: ['GRADED', 'DISPOSITION_PENDING'] },
+                        status: { in: PUTAWAY_STATUSES },
                         OR: [
                             { warehouseReceivedAt: { not: null } },
                             { shipments: { some: { warehouseReceivedAt: { not: null } } } },
@@ -120,14 +121,15 @@ export class PutawayService {
         const name = order.rmaNumber.toUpperCase() === code.toUpperCase() ? order.rmaNumber : `${code} (${order.rmaNumber})`;
         if (order.status === 'CANCELLED') return { waiting: false, message: `${name} sudah dibatalkan.` };
         // Barang yang sudah digantikan kedatangan berikutnya bukan barang yang sedang dipegang petugas.
-        const replaced = new Set(order.returnItems.map((i) => i.previousItemId));
-        const items = order.returnItems.filter((i) => !replaced.has(i.id));
+        const items = currentItems(order.returnItems);
         if (items.length === 0) return { waiting: false, message: `${name} belum diterima Stock Control, data barangnya belum dilengkapi.` };
 
         const positions = items.map((item) => ({ ...positionOf(item), released: item.outboundReleasedAt !== null }));
-        if (positions.some((p) => p.stage === 'WAITING_PUTAWAY' && !p.released)) {
-            return { waiting: true, message: `${name} baru masuk antrean. Scan sekali lagi.` };
-        }
+        const blocks = items
+            .filter((_, i) => positions[i].stage === 'WAITING_PUTAWAY' && !positions[i].released)
+            .map((item) => putawayBlock({ graded: item.currentGrade !== null, rmaStatus: order.status }));
+        if (blocks.includes(null)) return { waiting: true, message: `${name} baru masuk antrean. Scan sekali lagi.` };
+        if (blocks.length > 0) return { waiting: false, message: `${name} ${blocks[0]}` };
         const held = [order, ...order.shipments].some((o) => o.scValidationStatus === 'DISCREPANCY');
         return { waiting: false, message: `${name} ${notWaitingReason({ ...positions[0], held })}` };
     }
