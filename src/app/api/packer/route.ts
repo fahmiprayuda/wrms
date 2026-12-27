@@ -41,9 +41,8 @@ export async function GET(req: NextRequest) {
                 );
         }
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal mengambil antrean packer';
         console.error('Error in /api/packer GET:', error);
-        return NextResponse.json({ error: message }, { status: 500 });
+        return errorResponse(error, 'Gagal mengambil antrean packer', 500);
     }
 }
 

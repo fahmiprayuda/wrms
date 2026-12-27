@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { errorMessage } from '@/lib/error-message';
 import { investigationActionSchema } from '@/lib/investigation';
 import { InvestigationService } from '@/services/investigation-service';
 
@@ -20,10 +22,7 @@ export async function GET() {
         return NextResponse.json({ data });
     } catch (error: unknown) {
         console.error('Error in /api/investigations GET:', error);
-        return NextResponse.json(
-            { error: error instanceof Error ? error.message : 'Gagal memuat investigasi.' },
-            { status: 500 }
-        );
+        return errorResponse(error, 'Gagal memuat investigasi.', 500);
     }
 }
 
@@ -61,10 +60,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ message: messages[parsed.data.action], data: result });
     } catch (error: unknown) {
         console.error('Error in /api/investigations POST:', error);
-        const status = error instanceof Error && /tidak diizinkan|Hanya Warehouse Lead/.test(error.message) ? 403 : 400;
-        return NextResponse.json(
-            { error: error instanceof Error ? error.message : 'Gagal memproses investigasi.' },
-            { status }
-        );
+        const denied = /tidak diizinkan|Hanya Warehouse Lead/.test(errorMessage(error, ''));
+        return errorResponse(error, 'Gagal memproses investigasi.', denied ? 403 : 400);
     }
 }

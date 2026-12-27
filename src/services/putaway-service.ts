@@ -159,7 +159,7 @@ export class PutawayService {
                     { returnItemId, destinationBinId, actionType: 'STORED', notes: '' },
                     userId
                 ).catch((error: unknown) => {
-                    throw new Error(`${item.returnOrder.rmaNumber}: ${errorMessage(error, 'gagal disimpan.')}`);
+                    throw new Error(`${item.returnOrder.rmaNumber}: ${errorMessage(error, 'gagal disimpan.')}`, { cause: error });
                 });
                 stored.push({ rmaNumber: result.rmaNumber, binCode: result.destinationBinCode });
             }

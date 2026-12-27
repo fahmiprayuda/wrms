@@ -1,6 +1,5 @@
-import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAction } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { HandoverService } from '@/services/handover-service';
 import { prisma } from '@/lib/prisma';
@@ -62,9 +61,6 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error('Error completing handover manifest:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal menyimpan bukti serah terima.') },
-      { status: 400 }
-    );
+    return errorResponse(error, 'Gagal menyimpan bukti serah terima.');
   }
 }

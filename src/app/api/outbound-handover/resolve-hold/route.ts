@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAction } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { OutboundHandoverService } from '@/services/outbound-handover-service';
 
 export async function POST(req: NextRequest) {
@@ -19,8 +19,7 @@ export async function POST(req: NextRequest) {
             data: result,
         });
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Gagal menyelesaikan HOLD.';
         console.error('Error in /api/outbound-handover/resolve-hold POST:', error);
-        return NextResponse.json({ error: message }, { status: 400 });
+        return errorResponse(error, 'Gagal menyelesaikan HOLD.');
     }
 }

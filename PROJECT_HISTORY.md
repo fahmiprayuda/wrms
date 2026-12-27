@@ -360,3 +360,8 @@
   - **ADR:** checklist dan selisih SC tidak lagi bisa dikerjakan QC lain. Penerima di Packer dan Outbound hanya Operator atau Warehouse Lead.
   - `POST` dan `PATCH /api/inbound` dihapus bersama form registrasi lama, karena tidak dipakai dan bisa membatalkan RMA tanpa alasan.
   - **Belum:** peran terpisah untuk Stock Control, Packer, dan Outbound, serta fitur pembatalan RMA.
+
+- **[2026-12-27] Milestone: Pesan Error Database Tidak Tampil ke User (Issue #107)**:
+  - Error database, library, atau sistem dibalas dengan pesan umum milik route dan status 500. Pesan aturan bisnis dan validasi tetap tampil utuh. Detail teknisnya hanya ada di log server.
+  - **ADR:** yang diteruskan ke user hanya pesan Zod dan `throw new Error('...')` biasa (`src/lib/error-message.ts`). Error turunan dan error yang membawa `code` dianggap tak terduga, jadi jenis error baru otomatis tersaring. Pesan untuk user harus ditulis dengan `throw new Error`, bukan class turunan.
+  - **ADR:** route tidak membaca `error.message` sendiri, tetapi memakai `errorResponse` (`src/lib/api-session.ts`). Error yang dibungkus ulang menyertakan `cause`, supaya penyebab aslinya tercatat di log dan statusnya tetap benar.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import writeXlsxFile from 'write-excel-file/node';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { buildInboundRegisterSheet, INBOUND_REGISTER_COLUMNS } from '@/lib/inbound-register-xlsx';
 import {
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     filter = parseInboundRegisterFilter(req.nextUrl.searchParams);
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    return errorResponse(error, 'Filter tidak valid.');
   }
 
   try {

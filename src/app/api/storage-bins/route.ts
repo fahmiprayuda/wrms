@@ -1,5 +1,5 @@
-import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { StorageBinService } from '@/services/storage-bin-service';
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ data });
     } catch (error) {
         console.error('Error fetching storage bins:', error);
-        return NextResponse.json({ error: errorMessage(error, 'Gagal mengambil daftar bin.') }, { status: 500 });
+        return errorResponse(error, 'Gagal mengambil daftar bin.', 500);
     }
 }
 
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
         );
     } catch (error) {
         console.error('Error creating storage bin:', error);
-        return NextResponse.json({ error: errorMessage(error, 'Gagal membuat bin storage.') }, { status: 400 });
+        return errorResponse(error, 'Gagal membuat bin storage.');
     }
 }
 
@@ -67,6 +67,6 @@ export async function DELETE(req: NextRequest) {
         return NextResponse.json({ message: 'Bin berhasil dihapus.' });
     } catch (error) {
         console.error('Error deleting storage bin:', error);
-        return NextResponse.json({ error: errorMessage(error, 'Gagal menghapus bin.') }, { status: 400 });
+        return errorResponse(error, 'Gagal menghapus bin.');
     }
 }

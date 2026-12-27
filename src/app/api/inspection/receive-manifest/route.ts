@@ -1,6 +1,6 @@
-import { errorMessage } from '@/lib/error-message';
 import { qcReceiveSchema } from '@/lib/qc-receive';
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { InspectionService } from '@/services/inspection-service';
@@ -16,10 +16,7 @@ export async function GET() {
     return NextResponse.json({ data: manifests });
   } catch (error) {
     console.error('Error in /api/inspection/receive-manifest GET:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal mengambil daftar manifest serah terima QC.') },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Gagal mengambil daftar manifest serah terima QC.', 500);
   }
 }
 
@@ -54,9 +51,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: unknown) {
     console.error('Error in /api/inspection/receive-manifest POST:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Gagal memvalidasi penerimaan barang QC.' },
-      { status: 400 }
-    );
+    return errorResponse(error, 'Gagal memvalidasi penerimaan barang QC.');
   }
 }

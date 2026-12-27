@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { errorMessage } from '@/lib/error-message';
+import { errorMessage, isUnexpectedError } from '@/lib/error-message';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { canPerform, deniedMessage, type OperationalAction } from '@/lib/permissions';
 
@@ -26,6 +26,10 @@ export async function requireAction(action: OperationalAction) {
   return { response: NextResponse.json({ error: deniedMessage(action) }, { status: 403 }) } as const;
 }
 
-export function errorResponse(error: unknown, fallback: string) {
-  return NextResponse.json({ error: errorMessage(error, fallback) }, { status: 400 });
+/** Balasan error untuk semua route. `status` berlaku untuk aturan bisnis dan validasi; error tak terduga selalu 500. */
+export function errorResponse(error: unknown, fallback: string, status = 400) {
+  return NextResponse.json(
+    { error: errorMessage(error, fallback) },
+    { status: isUnexpectedError(error) ? 500 : status }
+  );
 }
