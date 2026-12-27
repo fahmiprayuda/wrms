@@ -4,6 +4,7 @@ import { canHandleInstruction } from '@/lib/rl-instruction';
 import { PackerService } from '@/services/packer-service';
 import { RlInstructionService } from '@/services/rl-instruction-service';
 import { TicketTable } from '@/components/reverse-logistic/ticket-table';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Antrean Tiket SC — WRMS',
@@ -12,7 +13,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function ScTicketsPage() {
+async function ScTicketsPage() {
   const [session, tickets, staff] = await Promise.all([
     auth(),
     RlInstructionService.getScQueue(),
@@ -29,3 +30,5 @@ export default async function ScTicketsPage() {
     </div>
   );
 }
+
+export default withPageAccess('/sc-tickets', ScTicketsPage);

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { canManageInstruction } from '@/lib/rl-instruction';
 import { RlInstructionService } from '@/services/rl-instruction-service';
 import { ReverseLogisticClientView } from '@/components/reverse-logistic/reverse-logistic-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Reverse Logistic — WRMS',
@@ -12,7 +13,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function ReverseLogisticPage() {
+async function ReverseLogisticPage() {
   const [session, waiting, tickets, bins] = await Promise.all([
     auth(),
     RlInstructionService.getWaitingItems(),
@@ -29,3 +30,5 @@ export default async function ReverseLogisticPage() {
     />
   );
 }
+
+export default withPageAccess('/reverse-logistic', ReverseLogisticPage);

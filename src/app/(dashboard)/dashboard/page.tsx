@@ -1,5 +1,4 @@
 import React from 'react';
-import Link from 'next/link';
 import { Geist, Space_Grotesk, Space_Mono } from 'next/font/google';
 import { clsx } from 'clsx';
 import {
@@ -15,6 +14,8 @@ import { AutoRefresh } from '@/components/dashboard/auto-refresh';
 import { StorageContents } from '@/components/dashboard/storage-contents';
 import { initialsOf } from '@/lib/dashboard';
 import { DashboardService } from '@/services/dashboard-service';
+import { PageLink } from '@/components/ui/action-gate';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,14 +32,9 @@ function StatCard({ title, value, unit, detail, href, icon: Icon, highlight = fa
   icon: LucideIcon;
   highlight?: boolean;
 }) {
+  const card = clsx('rounded-lg bg-white border p-5 block', highlight ? 'border-[#0A66C2]' : 'border-slate-300');
   return (
-    <Link
-      href={href}
-      className={clsx(
-        'rounded-lg bg-white border p-5 block hover:border-[#0A66C2] transition-colors',
-        highlight ? 'border-[#0A66C2]' : 'border-slate-300'
-      )}
-    >
+    <PageLink href={href} className={clsx(card, 'hover:border-[#0A66C2] transition-colors')} plainClassName={card}>
       <div className="flex items-center justify-between gap-2">
         <h2 className={clsx('text-sm font-semibold', highlight ? 'text-slate-900' : 'text-slate-600')}>{title}</h2>
         <Icon aria-hidden className={clsx('w-5 h-5 shrink-0', highlight ? 'text-[#0A66C2]' : 'text-slate-500')} />
@@ -50,11 +46,11 @@ function StatCard({ title, value, unit, detail, href, icon: Icon, highlight = fa
         </span>
       </p>
       <p className="mt-4 pt-3 border-t border-slate-300 text-xs text-slate-600">{detail}</p>
-    </Link>
+    </PageLink>
   );
 }
 
-export default async function DashboardPage() {
+async function DashboardPage() {
   const { today, arrivals, flow, qcProgress, storage } = await DashboardService.getDaily();
   const { merchant, customer, other } = flow.shipOut;
   const qcDone = qcProgress.reduce((n, p) => n + p.done, 0);
@@ -169,9 +165,10 @@ export default async function DashboardPage() {
           <ul className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
             {qcProgress.map((p) => (
               <li key={p.id}>
-                <Link
+                <PageLink
                   href={`/qc-results?${new URLSearchParams({ q: p.name, from: today, to: today })}`}
                   className="flex items-center gap-3 rounded-md border border-slate-300 bg-slate-50 px-3.5 py-2.5 hover:border-[#0A66C2] transition-colors"
+                  plainClassName="flex items-center gap-3 rounded-md border border-slate-300 bg-slate-50 px-3.5 py-2.5"
                 >
                   <span
                     aria-hidden
@@ -195,7 +192,7 @@ export default async function DashboardPage() {
                   >
                     {p.done} done
                   </span>
-                </Link>
+                </PageLink>
               </li>
             ))}
           </ul>
@@ -206,3 +203,5 @@ export default async function DashboardPage() {
     </div>
   );
 }
+
+export default withPageAccess('/dashboard', DashboardPage);

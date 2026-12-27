@@ -5,6 +5,7 @@ import { GradeBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { InventoryService } from '@/services/inventory-service';
 import { POSITION_STAGES } from '@/lib/item-position';
 import type { InspectionGrade, TradeType } from '@/types/domain';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Inventory Barang — WRMS',
@@ -16,7 +17,7 @@ export const dynamic = 'force-dynamic';
 const inputClass =
   'h-9 px-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]';
 
-export default async function InventoryPage({
+async function InventoryPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -135,3 +136,5 @@ export default async function InventoryPage({
     </div>
   );
 }
+
+export default withPageAccess('/inventory', InventoryPage);

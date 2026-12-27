@@ -25,44 +25,46 @@ import {
   Truck,
   ListChecks,
 } from 'lucide-react';
+import { canOpenPage, pageName, type PagePath } from '@/lib/permissions';
 import type { UserRole } from '@/types/domain';
 
 interface NavItem {
-  name: string;
-  href: string;
+  href: PagePath;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
-  roles?: UserRole[];
 }
 
 const navItems: NavItem[] = [
-  { name: 'Dashboard Overview', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Inbound & RMA Scan', href: '/inbound', icon: ScanBarcode, badge: 'Live' },
-  { name: 'Register Inbound', href: '/inbound-register', icon: Table2 },
-  { name: 'QC & Inspection', href: '/inspection', icon: ClipboardCheck },
-  { name: 'QC Result', href: '/qc-results', icon: FileCheck2 },
-  { name: 'QC Handover', href: '/qc-handover', icon: Scale },
-  { name: 'Putaway', href: '/putaway', icon: Split },
-  { name: 'Packer', href: '/packer', icon: PackageCheck },
-  { name: 'Outbound', href: '/outbound', icon: Truck },
-  { name: 'Register Outbound', href: '/outbound-register', icon: Table2 },
-  { name: 'Reverse Logistic', href: '/reverse-logistic', icon: CalendarClock },
-  { name: 'Antrean Tiket SC', href: '/sc-tickets', icon: ListChecks },
-  { name: 'Outbound Holds', href: '/outbound-holds', icon: AlertTriangle },
-  { name: 'Manifest History', href: '/manifests', icon: FileText },
-  { name: 'Storage', href: '/storage', icon: Archive },
-  { name: 'Inventory Barang', href: '/inventory', icon: Boxes },
-  { name: 'Master Data RMA', href: '/master-data', icon: Database, badge: 'Admin', roles: ['SUPER_ADMIN'] },
-  { name: 'QC Configuration', href: '/qc-settings', icon: SlidersHorizontal, badge: 'Admin', roles: ['SUPER_ADMIN'] },
-  { name: 'Storage Config', href: '/storage-config', icon: Warehouse, badge: 'Admin', roles: ['SUPER_ADMIN'] },
-  { name: 'Audit Trail Logs', href: '/reports', icon: ScrollText },
+  { href: '/dashboard', icon: LayoutDashboard },
+  { href: '/inbound', icon: ScanBarcode, badge: 'Live' },
+  { href: '/inbound-register', icon: Table2 },
+  { href: '/inspection', icon: ClipboardCheck },
+  { href: '/qc-results', icon: FileCheck2 },
+  { href: '/qc-handover', icon: Scale },
+  { href: '/putaway', icon: Split },
+  { href: '/packer', icon: PackageCheck },
+  { href: '/outbound', icon: Truck },
+  { href: '/outbound-register', icon: Table2 },
+  { href: '/reverse-logistic', icon: CalendarClock },
+  { href: '/sc-tickets', icon: ListChecks },
+  { href: '/outbound-holds', icon: AlertTriangle },
+  { href: '/manifests', icon: FileText },
+  { href: '/storage', icon: Archive },
+  { href: '/inventory', icon: Boxes },
+  { href: '/master-data', icon: Database, badge: 'Admin' },
+  { href: '/qc-settings', icon: SlidersHorizontal, badge: 'Admin' },
+  { href: '/storage-config', icon: Warehouse, badge: 'Admin' },
+  { href: '/reports', icon: ScrollText },
 ];
 
 export function Sidebar({ userRole }: { userRole?: UserRole }) {
   const pathname = usePathname();
   const [holdCount, setHoldCount] = useState<number | null>(null);
 
+  const seesHolds = canOpenPage(userRole, '/outbound-holds');
+
   useEffect(() => {
+    if (!seesHolds) return;
     let cancelled = false;
     fetch('/api/outbound-handover/holds')
       .then((res) => res.json())
@@ -75,10 +77,10 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, seesHolds]);
 
   const visibleNavItems = navItems
-    .filter((item) => !item.roles || (userRole && item.roles.includes(userRole)))
+    .filter((item) => canOpenPage(userRole, item.href))
     .map((item) =>
       item.href === '/outbound-holds' && holdCount && holdCount > 0
         ? { ...item, badge: String(holdCount) }
@@ -146,7 +148,7 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
                       isActive ? 'text-[#0A66C2]' : 'text-slate-400 group-hover:text-slate-600'
                     )}
                   />
-                  <span>{item.name}</span>
+                  <span>{pageName(item.href)}</span>
                 </div>
                 {item.badge && (
                   <span

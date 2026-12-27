@@ -2,6 +2,7 @@ import React from 'react';
 import { OutboundHandoverService } from '@/services/outbound-handover-service';
 import { CourierHandoverService } from '@/services/courier-handover-service';
 import { OutboundClientView } from '@/components/outbound/outbound-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Outbound — WRMS',
@@ -10,7 +11,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function OutboundPage() {
+async function OutboundPage() {
   const [manifests, kolis] = await Promise.all([
     OutboundHandoverService.getUnconfirmedManifests(),
     CourierHandoverService.getOutboundKolis(),
@@ -18,3 +19,5 @@ export default async function OutboundPage() {
 
   return <OutboundClientView manifests={manifests} kolis={kolis} />;
 }
+
+export default withPageAccess('/outbound', OutboundPage);

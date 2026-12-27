@@ -1,6 +1,7 @@
 import React from 'react';
 import { SuratJalanService } from '@/services/surat-jalan-service';
 import { ManifestsClientView } from '@/components/manifests/manifests-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'History Manifest Serah Terima — WRMS',
@@ -9,6 +10,8 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function ManifestsPage() {
+async function ManifestsPage() {
   return <ManifestsClientView entries={await SuratJalanService.history()} />;
 }
+
+export default withPageAccess('/manifests', ManifestsPage);

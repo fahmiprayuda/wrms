@@ -15,6 +15,7 @@ import {
     UserX,
     ShieldAlert,
 } from 'lucide-react';
+import { PageLink } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import {
@@ -331,12 +332,12 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                 {awaitingReQc && (
                                     <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded bg-blue-50 border border-blue-200 text-xs text-blue-800">
                                         <span>Menunggu revisi data QC. Edit hasil QC barang ini; investigasi tertutup otomatis setelah disimpan.</span>
-                                        <Link
+                                        <PageLink
                                             href={`/qc-results?q=${encodeURIComponent(inv.rmaNumber)}`}
                                             className="font-semibold underline"
                                         >
                                             Edit di QC Result
-                                        </Link>
+                                        </PageLink>
                                     </div>
                                 )}
 

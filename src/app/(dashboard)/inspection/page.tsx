@@ -4,6 +4,7 @@ import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { InspectionService } from '@/services/inspection-service';
 import { InvestigationService } from '@/services/investigation-service';
 import { InspectionClientView } from '@/components/inspection/inspection-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'QC Inspection & Grading — WRMS',
@@ -12,7 +13,7 @@ export const metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function InspectionPage() {
+async function InspectionPage() {
   const session = await auth();
   const [userId, orders, manifests, missingPackages] = await Promise.all([
     resolveAuthenticatedUserId(session),
@@ -29,3 +30,5 @@ export default async function InspectionPage() {
     />
   );
 }
+
+export default withPageAccess('/inspection', InspectionPage);

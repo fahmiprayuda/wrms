@@ -5,13 +5,14 @@ import { prisma } from '@/lib/prisma';
 import { canResolveRejection } from '@/lib/qc-rejection';
 import { QcRejectionService } from '@/services/qc-rejection-service';
 import { InboundClientView } from '@/components/inbound/inbound-client-view';
+import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Inbound & Serah Terima Kurir — WRMS',
   description: 'Proses serah terima fisik kurir ekspedisi, riwayat manifest, dan handover ke tim QC',
 };
 
-export default async function InboundPage() {
+async function InboundPage() {
   const [session, rejections, officers, shipments, legacyOrders] = await Promise.all([
     auth(),
     QcRejectionService.list(),
@@ -109,3 +110,5 @@ export default async function InboundPage() {
     />
   );
 }
+
+export default withPageAccess('/inbound', InboundPage);

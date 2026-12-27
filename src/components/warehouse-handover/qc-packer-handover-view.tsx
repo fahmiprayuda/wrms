@@ -1,6 +1,6 @@
 'use client';
 
-import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
+import { ActionNotice, useCanOpenPage, useCanPerform } from '@/components/ui/action-gate';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
@@ -83,6 +83,7 @@ export function QcPackerHandoverView({
 }: QcPackerHandoverViewProps) {
     const router = useRouter();
     const canAct = useCanPerform('HANDOVER_TO_PACKER');
+    const canOpenPacker = useCanOpenPage('/packer');
     const [subTab, setSubTab] = useUrlTab<SubTab>('packer', ['READY', 'WAITING', 'HISTORY'], 'READY');
 
     const [items, setItems] = useState(pendingItems);
@@ -331,9 +332,11 @@ export function QcPackerHandoverView({
                                     <span>
                                         Penerimaan fisik diproses oleh {m.receivedByPackerName || 'petugas Packer'} di halaman Packer.
                                     </span>
-                                    <Link href="/packer" className="inline-flex items-center gap-1 text-[#0A66C2] font-semibold hover:underline">
-                                        Buka halaman Packer <ArrowRight className="w-3 h-3" />
-                                    </Link>
+                                    {canOpenPacker && (
+                                        <Link href="/packer" className="inline-flex items-center gap-1 text-[#0A66C2] font-semibold hover:underline">
+                                            Buka halaman Packer <ArrowRight className="w-3 h-3" />
+                                        </Link>
+                                    )}
                                 </div>
                             </div>
                         ))

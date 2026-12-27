@@ -29,6 +29,7 @@ import {
   GradeBadge,
   DispositionBadge,
 } from '@/components/ui/badge';
+import { useCanOpenPage } from '@/components/ui/action-gate';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { destinationLabel } from '@/lib/qc-form';
 
@@ -59,6 +60,7 @@ function getShipmentLabel(shipmentType?: string, seq?: number) {
 
 export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: RmaDetailClientViewProps) {
   const router = useRouter();
+  const canOpenQc = useCanOpenPage('/inspection');
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
     shipmentLabel: string;
@@ -383,7 +385,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
           <button
             type="button"
             onClick={() =>
-              window.history.length > 1 ? router.back() : router.push('/inbound')
+              window.history.length > 1 ? router.back() : router.push('/dashboard')
             }
             className="p-2 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
             title="Kembali ke halaman sebelumnya"
@@ -472,13 +474,15 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
             <div className="px-4 py-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-slate-500 font-medium">QC Result Forms</dt>
-                <Link
-                  href={`/inspection/${encodeURIComponent(order.rmaNumber)}?newForm=1`}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0A66C2] text-white text-[11px] font-semibold hover:bg-[#084e96] transition-colors"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>QC Form</span>
-                </Link>
+                {canOpenQc && (
+                  <Link
+                    href={`/inspection/${encodeURIComponent(order.rmaNumber)}?newForm=1`}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0A66C2] text-white text-[11px] font-semibold hover:bg-[#084e96] transition-colors"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>QC Form</span>
+                  </Link>
+                )}
               </div>
               <dd className="space-y-1.5">
                 {(() => {
