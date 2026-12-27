@@ -38,10 +38,18 @@ export function qcEditLock(s: QcEditState): string | null {
     return null;
 }
 
-/** Barang yang sudah digantikan kedatangan baru ditaruh di akhir, supaya form QC membuka barang yang masih ada. */
-export function currentItemsFirst<T extends { id: string; previousItemId: string | null }>(items: T[]): T[] {
+type LinkedItem = { id: string; previousItemId: string | null };
+
+/** Tanpa barang yang sudah digantikan kedatangan baru (tukar guling, atau balik dari SC / MP). */
+export function currentItems<T extends LinkedItem>(items: T[]): T[] {
     const replaced = new Set(items.map((i) => i.previousItemId));
-    return [...items.filter((i) => !replaced.has(i.id)), ...items.filter((i) => replaced.has(i.id))];
+    return items.filter((i) => !replaced.has(i.id));
+}
+
+/** Barang yang sudah digantikan kedatangan baru ditaruh di akhir, supaya form QC membuka barang yang masih ada. */
+export function currentItemsFirst<T extends LinkedItem>(items: T[]): T[] {
+    const current = new Set(currentItems(items));
+    return [...current, ...items.filter((i) => !current.has(i))];
 }
 
 const isoDate = z.iso.date('Format tanggal harus YYYY-MM-DD.').optional();

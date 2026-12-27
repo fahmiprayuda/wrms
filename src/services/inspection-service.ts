@@ -99,34 +99,12 @@ export class InspectionService {
       const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
 
       // 2. Transisi status RMA via State Machine
-      // Dari RECEIVED -> UNBOXED -> UNDER_INSPECTION -> GRADED
-      // Khusus Re-QC (needsReQc === true), izinkan inspeksi ulang dari GRADED / DISPOSITION_PENDING
-      let currentStatus = order.status as RmaStatus;
-      const isReQc = Boolean(order.needsReQc);
-
-      if (currentStatus === RmaStatus.RECEIVED) {
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNBOXED);
-        currentStatus = RmaStatus.UNBOXED;
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNDER_INSPECTION);
-        currentStatus = RmaStatus.UNDER_INSPECTION;
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
-      } else if (currentStatus === RmaStatus.UNBOXED) {
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.UNDER_INSPECTION);
-        currentStatus = RmaStatus.UNDER_INSPECTION;
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
-      } else if (
-        currentStatus === RmaStatus.GRADED ||
-        // Barang dikembalikan Packer, sementara barang lain di RMA ini sudah disimpan.
-        (activeInvestigation && currentStatus === RmaStatus.DISPOSITION_PENDING) ||
-        ((isReQc || Boolean(validated.shipmentId)) &&
-          (currentStatus === RmaStatus.DISPOSITION_PENDING ||
-            currentStatus === RmaStatus.SETTLED))
-      ) {
-        // Izinkan input/edit QC ketika order sudah GRADED (misal edit hasil QC atau kedatangan susulan),
-        // atau ketika Re-QC / kedatangan susulan diinspeksi saat order sudah masuk tahap disposisi/settled.
-      } else {
-        RmaStateMachine.validateTransition(currentStatus, RmaStatus.GRADED);
-      }
+      const isReQc = order.needsReQc;
+      const nextOrderStatus = RmaStateMachine.statusAfterInspection(order.status as RmaStatus, {
+        isReQc,
+        hasArrival: Boolean(validated.shipmentId),
+        underInvestigation: activeInvestigation !== null,
+      });
 
       // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001).
       // Strategy hanya REKOMENDASI (grade + kepemilikan). Penentu jalurnya adalah tujuan
@@ -174,14 +152,7 @@ export class InspectionService {
         await releaseBinWithinTx(tx, item.currentBinId, -quantityChange);
       }
 
-      // 6. Update status order induk menjadi GRADED (kecuali sudah DISPOSITION_PENDING/SETTLED non-ReQC) & reset flag needsReQc
-      const nextOrderStatus =
-        isReQc ||
-          currentStatus === RmaStatus.UNDER_INSPECTION ||
-          currentStatus === RmaStatus.GRADED
-          ? RmaStatus.GRADED
-          : currentStatus;
-
+      // 6. Update status order induk & reset flag needsReQc
       await tx.returnOrder.update({
         where: { id: order.id },
         data: {
@@ -190,6 +161,19 @@ export class InspectionService {
           reQcReason: null,
         },
       });
+
+      if (order.status === RmaStatus.SETTLED) {
+        await tx.auditLog.create({
+          data: {
+            entityType: 'ReturnOrder',
+            entityId: order.id,
+            action: 'STATUS_CHANGE',
+            previousState: { rmaStatus: order.status },
+            newState: { rmaStatus: nextOrderStatus, reason: isReQc ? 'Hasil QC ulang' : 'Hasil QC kedatangan baru' },
+            performedById: inspectorId,
+          },
+        });
+      }
 
       // Tiket QC ulang dari RL: ship-out langsung selesai, selain itu menunggu SC menyimpan kembali.
       const reQcTicket = await tx.rlInstruction.findUnique({ where: { activeKey: item.id } });

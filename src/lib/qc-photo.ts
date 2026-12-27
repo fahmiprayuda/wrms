@@ -19,9 +19,19 @@ const TYPE_BY_EXTENSION = new Map([
   ['jfif', 'image/jpeg'],
 ]);
 
-/** Nama file baru, atau null bila jenis filenya tidak diizinkan. */
-export function newQcPhotoName(type: string): string | null {
-  const extension = EXTENSION_BY_TYPE.get(type);
+/** Jenis foto dari byte pembuka filenya, atau null. Jenis yang dikirim browser hanya menebak dari nama file. */
+function photoTypeOf(content: Buffer): string | null {
+  const text = (start: number, end: number) => content.toString('latin1', start, end);
+  if (text(0, 3) === '\xff\xd8\xff') return 'image/jpeg';
+  if (text(0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp';
+  if (['GIF87a', 'GIF89a'].includes(text(0, 6))) return 'image/gif';
+  return null;
+}
+
+/** Nama file baru sesuai isinya, atau null bila isinya bukan foto yang diizinkan. */
+export function newQcPhotoName(content: Buffer): string | null {
+  const extension = EXTENSION_BY_TYPE.get(photoTypeOf(content) ?? '');
   return extension ? `qc-${Date.now()}-${randomBytes(4).toString('hex')}.${extension}` : null;
 }
 

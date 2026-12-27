@@ -13,6 +13,8 @@ export interface SettlementItem {
   dispositionActions: { actionType: string; executedAt: Date }[];
   inspectionRecords?: { inspectedAt: Date }[];
   investigations?: { status: string }[];
+  /** Tiket QC ulang terakhir yang selesai: barangnya disimpan kembali lewat tiket, tanpa disposisi baru. */
+  instructions?: { closedAt: Date | null }[];
 }
 
 /** Barang selesai: sudah keluar gudang, tersimpan lewat Stock Control, atau dinyatakan hilang. */
@@ -21,7 +23,11 @@ export function isItemFinished(item: SettlementItem): boolean {
   if (item.investigations?.some((i) => i.status === 'CLOSED_LOST')) return true;
   if (item.packingStatus !== 'NOT_APPLICABLE' || !item.currentBinId) return false;
   const action = item.dispositionActions[0];
-  return !!action && !isShipOutDisposition(action.actionType);
+  if (!action || isShipOutDisposition(action.actionType)) return false;
+  // Dinilai lagi setelah disimpan (paket susulan): menunggu disimpan ulang walaupun masih tercatat di rak lama.
+  const inspectedAt = item.inspectionRecords?.[0]?.inspectedAt;
+  const reQcStoredAt = item.instructions?.[0]?.closedAt;
+  return !inspectedAt || inspectedAt <= action.executedAt || (!!reQcStoredAt && inspectedAt <= reQcStoredAt);
 }
 
 /** Sudah disimpan dan belum ada hasil QC yang lebih baru, jadi tidak boleh didisposisi ulang. */
@@ -60,7 +66,14 @@ export async function settleOrderIfComplete(
             take: 1,
             select: { actionType: true, executedAt: true },
           },
+          inspectionRecords: { orderBy: { inspectedAt: 'desc' }, take: 1, select: { inspectedAt: true } },
           investigations: { select: { status: true } },
+          instructions: {
+            where: { type: 'RE_QC', status: 'DONE' },
+            orderBy: { closedAt: 'desc' },
+            take: 1,
+            select: { closedAt: true },
+          },
         },
       },
     },

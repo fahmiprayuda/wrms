@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
     canHandleInstruction,
     canManageInstruction,
@@ -6,12 +6,42 @@ import {
     ineligibleReason,
     instructionInputSchema,
     nextExecutionStep,
+    pickupDateProblem,
 } from '@/lib/rl-instruction';
 import { detectRepeatShipmentContext } from '@/services/handover-service';
-import { IMPORT_HEADERS, parseImportRows } from '@/lib/rl-instruction-xlsx';
+import { IMPORT_HEADERS, matchImportRow, parseImportRows } from '@/lib/rl-instruction-xlsx';
 
 const base = { returnItemId: 'i1', destinationName: 'Toko A', scheduledDate: '2026-12-30' };
 const eligible = { handoverComplete: true, orderCancelled: false, released: false, underInvestigation: false, hasActiveTicket: false };
+
+beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-28T03:00:00Z') });
+});
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+describe('Tanggal pickup (Issue #109)', () => {
+    it('menolak kemarin dan menerima hari ini menurut WIB', () => {
+        // 28 Des 01:00 WIB, masih 27 Des di UTC.
+        const now = new Date('2026-12-27T18:00:00Z');
+        expect(pickupDateProblem('2026-12-27', null, now)).toContain('sudah lewat');
+        expect(pickupDateProblem('2026-12-28', null, now)).toBeNull();
+    });
+
+    it('tanggal lama tiket boleh dipakai lagi, tanggal lampau lain tidak', () => {
+        const current = new Date('2026-12-20');
+        expect(pickupDateProblem('2026-12-20', current)).toBeNull();
+        expect(pickupDateProblem('2026-12-21', current)).toContain('sudah lewat');
+    });
+
+    it('berlaku untuk pengiriman saja', () => {
+        const past = { ...base, scheduledDate: '2026-12-27' };
+        const sent = instructionInputSchema.safeParse({ ...past, type: 'SEND_TO_MERCHANT' });
+        expect(sent.error?.issues.map((i) => i.message)).toEqual([expect.stringContaining('sudah lewat')]);
+        expect(instructionInputSchema.safeParse({ ...past, type: 'RE_QC', reason: 'cek ulang' }).success).toBe(true);
+    });
+});
 
 describe('Tiket instruksi RL', () => {
     it('hanya RL dan Super Admin yang boleh membuat, SC yang menangani', () => {
@@ -66,6 +96,22 @@ describe('Parser upload instruksi', () => {
 
     it('menolak file yang bukan dari template', () => {
         expect(() => parseImportRows([['RMA', 'Tujuan']])).toThrow('template');
+    });
+});
+
+describe('matchImportRow (Issue #109)', () => {
+    const item = (id: string, sku: string, previousItemId: string | null = null, rmaNumber = 'RMA1') => ({ id, sku, previousItemId, returnOrder: { rmaNumber } });
+    const items = [item('lama', 'SKU1'), item('baru', 'SKU1', 'lama'), item('lain', 'SKU1', null, 'RMA2')];
+    const ids = (sku: string, rmaNumber = 'rma1') => matchImportRow(items, { rmaNumber, sku }).map((i) => i.id);
+
+    it('hanya memuat barang pengganti, dengan atau tanpa SKU', () => {
+        expect(ids('')).toEqual(['baru']);
+        expect(ids('sku1')).toEqual(['baru']);
+        expect(ids('SKU9')).toEqual([]);
+    });
+
+    it('barang yang belum digantikan tetap cocok, supaya alasannya bisa ditampilkan', () => {
+        expect(ids('', 'RMA2')).toEqual(['lain']);
     });
 });
 

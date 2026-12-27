@@ -18,14 +18,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'File foto wajib dilampirkan.' }, { status: 400 });
     }
 
-    const filename = newQcPhotoName(file.type);
-    if (!filename) {
-      return NextResponse.json(
-        { error: 'Format file tidak didukung. Gunakan JPG, PNG, atau WebP.' },
-        { status: 400 }
-      );
-    }
-
     if (file.size > MAX_FILE_SIZE) {
       return NextResponse.json(
         { error: 'Ukuran foto maksimal 5 MB per file.' },
@@ -33,9 +25,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const content = Buffer.from(await file.arrayBuffer());
+    const filename = newQcPhotoName(content);
+    if (!filename) {
+      return NextResponse.json(
+        { error: 'Format file tidak didukung. Gunakan JPG, PNG, atau WebP.' },
+        { status: 400 }
+      );
+    }
+
     await mkdir(QC_PHOTO_DIR, { recursive: true });
-    const bytes = await file.arrayBuffer();
-    await writeFile(path.join(QC_PHOTO_DIR, filename), Buffer.from(bytes));
+    await writeFile(path.join(QC_PHOTO_DIR, filename), content);
 
     return NextResponse.json({ url: `/uploads/qc/${filename}` }, { status: 201 });
   } catch (error) {

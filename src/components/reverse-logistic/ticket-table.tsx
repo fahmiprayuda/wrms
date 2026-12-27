@@ -12,6 +12,7 @@ import {
   type InstructionStatus,
   type InstructionType,
 } from '@/lib/rl-instruction';
+import { todayInWib } from '@/lib/wib';
 
 export interface TicketRow {
   id: string;
@@ -46,6 +47,9 @@ export const fieldClass =
   'h-9 px-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]';
 
 const date = (v: string | Date) => new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeZone: 'Asia/Jakarta' }).format(new Date(v));
+
+/** Tanggal pickup tiket dalam format input tanggal. */
+const pickupValue = (t: TicketRow) => (t.scheduledDate ? new Date(t.scheduledDate).toISOString().slice(0, 10) : '');
 
 const stepOf = (t: TicketRow) =>
   nextExecutionStep({
@@ -224,7 +228,7 @@ export function TicketTable({
                   {t.reQcReturnManifestId && <div><PrintLink type="qc-ulang" id={t.reQcReturnManifestId} label="Surat jalan dari QC" /></div>}
                   {edit?.id === t.id && (
                     <form onSubmit={saveShipping} className="mt-2 flex flex-col gap-1.5">
-                      <input type="date" required aria-label="Tanggal pickup" value={edit.scheduledDate} onChange={(e) => setEdit({ ...edit, scheduledDate: e.target.value })} className={fieldClass} />
+                      <input type="date" required aria-label="Tanggal pickup" min={edit.scheduledDate === pickupValue(t) ? undefined : todayInWib()} value={edit.scheduledDate} onChange={(e) => setEdit({ ...edit, scheduledDate: e.target.value })} className={fieldClass} />
                       <input aria-label="Logistik" placeholder="Logistik" value={edit.logisticsPartner} onChange={(e) => setEdit({ ...edit, logisticsPartner: e.target.value })} className={fieldClass} />
                       <input aria-label="AWB keluar" placeholder="AWB keluar" value={edit.outboundAwb} onChange={(e) => setEdit({ ...edit, outboundAwb: e.target.value })} className={fieldClass} />
                       <div className="flex gap-1.5">
@@ -277,7 +281,7 @@ export function TicketTable({
                       onClick={() =>
                         setEdit({
                           id: t.id,
-                          scheduledDate: t.scheduledDate ? new Date(t.scheduledDate).toISOString().slice(0, 10) : '',
+                          scheduledDate: pickupValue(t),
                           logisticsPartner: t.logisticsPartner ?? '',
                           outboundAwb: t.outboundAwb ?? '',
                         })

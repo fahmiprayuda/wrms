@@ -12,10 +12,11 @@ import {
     ineligibleReason,
     instructionActionSchema,
     isShippingType,
+    pickupDateProblem,
     type InstructionAction,
     instructionInputSchema,
 } from '@/lib/rl-instruction';
-import type { ImportRow } from '@/lib/rl-instruction-xlsx';
+import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 
@@ -216,11 +217,7 @@ export class RlInstructionService {
                 fail(r.error);
                 continue;
             }
-            const matches = items.filter(
-                (i) =>
-                    i.returnOrder.rmaNumber.toLowerCase() === r.rmaNumber.toLowerCase() &&
-                    (!r.sku || i.sku.toLowerCase() === r.sku.toLowerCase())
-            );
+            const matches = matchImportRow(items, r);
             if (matches.length === 0) {
                 fail(r.sku ? `SKU ${r.sku} tidak ada di RMA ini.` : 'RMA tidak ditemukan atau belum punya data barang.');
                 continue;
@@ -317,6 +314,8 @@ export class RlInstructionService {
         return await prisma.$transaction(async (tx) => {
             const before = await tx.rlInstruction.findUnique({ where: { id: ticketId } });
             if (!before || !isShippingType(before.type)) throw new Error('Tiket pengiriman tidak ditemukan.');
+            const problem = pickupDateProblem(input.scheduledDate, before.scheduledDate);
+            if (problem) throw new Error(problem);
 
             const data = {
                 scheduledDate: new Date(input.scheduledDate),
