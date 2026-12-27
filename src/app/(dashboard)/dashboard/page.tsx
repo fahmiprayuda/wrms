@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AutoRefresh } from '@/components/dashboard/auto-refresh';
-import { StorageCapacity } from '@/components/dashboard/storage-capacity';
+import { StorageContents } from '@/components/dashboard/storage-contents';
 import { initialsOf } from '@/lib/dashboard';
 import { DashboardService } from '@/services/dashboard-service';
 
@@ -72,7 +72,7 @@ export default async function DashboardPage() {
             Warehouse Control Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Pantauan arus masuk RMA, antrean inspeksi QC, dan kapasitas zona penyimpanan.
+            Pantauan arus masuk RMA, antrean inspeksi QC, dan isi gudang.
           </p>
         </div>
         <p
@@ -109,7 +109,7 @@ export default async function DashboardPage() {
           value={flow.waitingSc + flow.waitingPutaway}
           unit="barang"
           detail={`Menunggu SC ${flow.waitingSc} · Menunggu putaway ${flow.waitingPutaway}`}
-          href="/disposition"
+          href="/putaway"
           icon={PackageCheck}
         />
         <StatCard
@@ -202,7 +202,7 @@ export default async function DashboardPage() {
         )}
       </section>
 
-      <StorageCapacity storage={storage} headingClass={heading.className} monoClass={mono.className} />
+      <StorageContents storage={storage} headingClass={heading.className} monoClass={mono.className} />
     </div>
   );
 }

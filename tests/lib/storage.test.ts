@@ -3,14 +3,14 @@ import { summarizeByType, summarizeStorage } from '@/lib/storage';
 import { daysInWarehouse } from '@/services/inventory-service';
 
 describe('summarizeByType', () => {
-    it('menjumlah per tipe dan menghitung bin hampir penuh', () => {
+    it('menjumlah bin dan isinya per tipe', () => {
         const [restock, scrap] = summarizeByType([
-            { binType: 'SCRAP', capacity: 0, currentOccupancy: 0 },
-            { binType: 'RESTOCK', capacity: 100, currentOccupancy: 85 },
-            { binType: 'RESTOCK', capacity: 100, currentOccupancy: 15 },
+            { binType: 'SCRAP', currentOccupancy: 0 },
+            { binType: 'RESTOCK', currentOccupancy: 85 },
+            { binType: 'RESTOCK', currentOccupancy: 15 },
         ]);
-        expect(restock).toMatchObject({ binType: 'RESTOCK', binCount: 2, occupied: 100, capacity: 200, percent: 50, nearlyFull: 1 });
-        expect(scrap).toMatchObject({ binType: 'SCRAP', percent: 0, nearlyFull: 0 });
+        expect(restock).toMatchObject({ binType: 'RESTOCK', binCount: 2, occupied: 100 });
+        expect(scrap).toMatchObject({ binType: 'SCRAP', binCount: 1, occupied: 0 });
     });
 });
 
@@ -26,7 +26,7 @@ describe('summarizeStorage', () => {
     it('membuang area transit dan mendahulukan kategori hasil QC', () => {
         const bins = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING', 'RESTOCK', 'KEEP_WH', 'NOT_MATCH'].map((binType) => ({
             binType,
-            capacity: 10,
+           
             currentOccupancy: 1,
         }));
         expect(summarizeStorage(bins).map((s) => s.binType)).toEqual(['NOT_MATCH', 'KEEP_WH', 'RESTOCK']);

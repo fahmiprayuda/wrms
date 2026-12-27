@@ -14,7 +14,7 @@ import {
 } from '@/lib/rl-instruction';
 import { generateHandoverManifestNumber } from '@/constants/rma';
 import { startOfWibDay } from '@/lib/wib';
-import { releaseBinCapacityWithinTx } from '@/services/disposition-execution-service';
+import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
 import { SC_PACKER_NOTE } from '@/lib/surat-jalan';
 
@@ -45,19 +45,18 @@ function assertStep(ticket: Ticket, expected: NextStep) {
     if (step !== expected) throw new Error(`${ticket.ticketNumber}: aksi ini tidak berlaku untuk tiket saat ini. ${STALE}`);
 }
 
-/** Pindahkan barang ke bin, dengan cek kapasitas di klausa WHERE supaya aman dari konkurensi. */
+/** Pindahkan barang ke bin. */
 async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string) {
     const item = ticket.returnItem;
     const bin = await tx.inventoryBin.findFirst({ where: { code: { equals: binCode, mode: 'insensitive' } } });
     if (!bin) throw new Error(`Bin "${binCode}" tidak ditemukan.`);
     if (bin.id === item.currentBinId) return bin;
 
-    const reserved = await tx.inventoryBin.updateMany({
-        where: { id: bin.id, currentOccupancy: { lte: bin.capacity - item.quantity } },
+    await tx.inventoryBin.update({
+        where: { id: bin.id },
         data: { currentOccupancy: { increment: item.quantity } },
     });
-    if (reserved.count === 0) throw new Error(`Kapasitas bin "${bin.code}" tidak cukup untuk ${item.quantity} unit.`);
-    if (item.currentBinId) await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+    if (item.currentBinId) await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
 
     await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: bin.id } });
     await audit(tx, item.id, 'BIN_MOVED', { ticketNumber: ticket.ticketNumber, binCode: bin.code }, userId);
@@ -192,7 +191,7 @@ export class RlExecutionService {
 
                 if (toQc) {
                     if (item.currentBinId) {
-                        await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+                        await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
                         await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
                     }
                     await tx.returnOrder.update({

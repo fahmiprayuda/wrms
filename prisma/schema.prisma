@@ -873,10 +873,9 @@ model DispositionAction {
 /// InventoryBin - Warehouse bin/location tracking
 model InventoryBin {
   id               String   @id @default(cuid())
-  code             String   @unique /// Format: "BIN-IB-001"
+  code             String   @unique /// Sama dengan barcode di rak, misalnya "NOM-01-01-01"
   label            String
   binType          BinType
-  capacity         Int
   currentOccupancy Int      @default(0)
   zone             Int?
   rack             Int?

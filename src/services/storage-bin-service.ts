@@ -9,7 +9,6 @@ export const createStorageBinSchema = z.object({
     rack: z.number().int().positive('Rak harus angka positif.'),
     level: z.number().int().positive('Level harus angka positif.'),
     label: z.string().trim().min(2, 'Label minimal 2 karakter.').max(80),
-    capacity: z.number().int().positive('Kapasitas harus lebih dari 0.'),
 });
 export type CreateStorageBinInput = z.infer<typeof createStorageBinSchema>;
 
@@ -50,30 +49,10 @@ export class StorageBinService {
                 code,
                 label: validated.label,
                 binType: validated.binType as BinType,
-                capacity: validated.capacity,
                 zone: validated.zone,
                 rack: validated.rack,
                 level: validated.level,
             },
-        });
-    }
-
-    /**
-     * Update kapasitas bin. Tidak boleh lebih kecil dari isi saat ini.
-     */
-    static async updateBinCapacity(binId: string, newCapacity: number) {
-        const bin = await prisma.inventoryBin.findUnique({ where: { id: binId } });
-        if (!bin) {
-            throw new Error('Bin tidak ditemukan.');
-        }
-        if (newCapacity < bin.currentOccupancy) {
-            throw new Error(
-                `Kapasitas baru (${newCapacity}) tidak boleh lebih kecil dari isi saat ini (${bin.currentOccupancy}).`
-            );
-        }
-        return await prisma.inventoryBin.update({
-            where: { id: binId },
-            data: { capacity: newCapacity },
         });
     }
 

@@ -11,7 +11,6 @@ interface BinOption {
   id: string;
   code: string;
   label: string;
-  capacity: number;
   currentOccupancy: number;
 }
 
@@ -365,7 +364,7 @@ export function InboundRegistrationModal({
                 >
                   {bins.map((bin) => (
                     <option key={bin.id} value={bin.id}>
-                      {bin.code} — {bin.label} (Isi: {bin.currentOccupancy}/{bin.capacity})
+                      {bin.code} — {bin.label} (Isi: {bin.currentOccupancy})
                     </option>
                   ))}
                 </select>

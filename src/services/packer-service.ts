@@ -12,8 +12,8 @@ import { isShipOutDisposition } from '@/constants/rma';
 import { summarizePackerManifest } from '@/lib/packer-manifest';
 import { BLOCKING_INVESTIGATION_STATUSES, openInvestigationWithinTx } from '@/services/investigation-service';
 import {
-    reserveBinCapacityWithinTx,
-    releaseBinCapacityWithinTx,
+    occupyBinOfTypeWithinTx,
+    releaseBinWithinTx,
 } from '@/services/disposition-execution-service';
 
 export const createPackerHandoverSchema = z.object({
@@ -376,15 +376,14 @@ export class PackerService {
                 const alreadyInStaging = item.currentBin?.binType === 'OUTBOUND_STAGING';
 
                 if (!alreadyInStaging) {
-                    const bin = await reserveBinCapacityWithinTx(tx, 'OUTBOUND_STAGING', item.quantity);
+                    const bin = await occupyBinOfTypeWithinTx(tx, 'OUTBOUND_STAGING', item.quantity);
                     if (!bin) {
                         throw new Error(
-                            `Tidak ada bin OUTBOUND_STAGING dengan kapasitas cukup untuk "${item.sku}" ` +
-                            `(qty ${item.quantity}). Tambah bin/kapasitas staging outbound, lalu ulangi.`
+                            `Belum ada bin Outbound Staging untuk "${item.sku}". Tambahkan di Storage Config, lalu ulangi.`
                         );
                     }
                     if (item.currentBinId) {
-                        await releaseBinCapacityWithinTx(tx, item.currentBinId, item.quantity);
+                        await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
                     }
                     stagingBinId = bin.id;
                 }

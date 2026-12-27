@@ -1,5 +1,10 @@
-/** Aturan putaway barang yang sudah diterima Stock Control (Issue #67). Murni, aman di client. */
+/** Aturan putaway barang yang sudah diterima Stock Control (Issue #67, #101). Murni, aman di client. */
 import { z } from 'zod';
+import type { PositionStage } from '@/lib/item-position';
+import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
+import { BIN_TYPE_LABELS, isTransitBin } from '@/lib/storage';
+
+export const MAX_PUTAWAY_ITEMS = 200;
 
 export const putawaySchema = z.object({
     items: z
@@ -10,7 +15,7 @@ export const putawaySchema = z.object({
             })
         )
         .min(1, 'Pilih minimal satu barang.')
-        .max(200, 'Maksimal 200 barang sekali simpan.')
+        .max(MAX_PUTAWAY_ITEMS, `Maksimal ${MAX_PUTAWAY_ITEMS} barang sekali simpan.`)
         .refine((l) => new Set(l.map((i) => i.returnItemId)).size === l.length, 'Ada barang yang terpilih dua kali.'),
 });
 
@@ -42,24 +47,154 @@ export function isWaitingPutaway(item: PutawayState): boolean {
     return !onRack || (lastAction !== undefined && receivedAt > lastAction.executedAt);
 }
 
-export interface BinSpace {
+/** Alasan bin tidak bisa menjadi tujuan putaway, atau null. */
+export const binProblem = (bin: { code: string; binType: string }): string | null =>
+    isTransitBin(bin.binType) ? `${bin.code} adalah area ${BIN_TYPE_LABELS[bin.binType]}, bukan rak penyimpanan.` : null;
+
+export interface PutawayBin {
     id: string;
+    code: string;
+    label: string;
     binType: string;
-    capacity: number;
-    currentOccupancy: number;
 }
 
-/** Bin per barang sesuai tipe storage-nya, diisi berurutan sampai penuh. '' berarti dipilih manual. */
-export function suggestBins(
-    items: { id: string; quantity: number; binType: string | null }[],
-    bins: BinSpace[]
-): Record<string, string> {
-    const free = new Map(bins.map((b) => [b.id, b.capacity - b.currentOccupancy]));
-    const result: Record<string, string> = {};
-    for (const item of items) {
-        const bin = bins.find((b) => b.binType === item.binType && free.get(b.id)! >= item.quantity);
-        if (bin) free.set(bin.id, free.get(bin.id)! - item.quantity);
-        result[item.id] = bin?.id ?? '';
+interface ScannableItem {
+    id: string;
+    rmaNumber: string;
+    awbs: string[];
+    graded: boolean;
+    storage: string | null;
+    binType: string | null;
+}
+
+export interface PutawayRow {
+    itemId: string;
+    /** Disimpan juga supaya barang yang sudah hilang dari antrean tetap bisa disebutkan. */
+    rmaNumber: string;
+    binId: string | null;
+}
+
+/** Hasil scan yang belum disimpan. */
+export interface PutawayDraft {
+    rows: PutawayRow[];
+    /** RMA berikutnya langsung masuk ke bin ini. */
+    activeBinId: string | null;
+}
+
+export const EMPTY_PUTAWAY: PutawayDraft = { rows: [], activeBinId: null };
+
+export interface ScanOutcome {
+    draft: PutawayDraft;
+    tone: 'ok' | 'warn' | 'error';
+    text: string;
+}
+
+export const findBin = <B extends PutawayBin>(bins: B[], code: string) => bins.find((b) => isSameCode(b.code, code));
+
+/** Bentuk kode bin: `NOM-01-01-01` atau `BIN-IB-001`. No RMA hanya punya dua kelompok angka. */
+const looksLikeBin = (code: string) => /^([A-Z]{2,4}(-\d{1,3}){3}|BIN-[A-Z]{2}-\d+)$/i.test(code);
+
+/** Bin berbeda tipe dengan storage dari QC. Hanya peringatan, karena storage bebas diatur di lapangan. */
+export const isOtherStorage = (item: { binType: string | null }, bin: { binType: string }) =>
+    item.binType !== null && item.binType !== bin.binType;
+
+const rmaList = (items: { rmaNumber: string }[]) => [...new Set(items.map((i) => i.rmaNumber))].join(', ');
+
+function placed(draft: PutawayDraft, items: ScannableItem[], bin: PutawayBin, text: string): ScanOutcome {
+    const others = items.filter((i) => isOtherStorage(i, bin));
+    if (others.length === 0) return { draft, tone: 'ok', text };
+    return {
+        draft,
+        tone: 'warn',
+        text: `${text} Storage dari QC berbeda dengan rak ${BIN_TYPE_LABELS[bin.binType] ?? bin.binType}: ${rmaList(others)}. Tetap bisa disimpan.`,
+    };
+}
+
+/** Masukkan barang ke daftar, sama untuk scan maupun centang. Barang ikut bin aktif bila ada. */
+export function addItems(draft: PutawayDraft, items: ScannableItem[], bins: PutawayBin[]): ScanOutcome {
+    const listed = new Map(draft.rows.map((r) => [r.itemId, r]));
+    const codes = rmaList(items);
+    const fresh = items.filter((i) => i.graded && !listed.has(i.id));
+    if (fresh.length === 0) {
+        const row = items.map((i) => listed.get(i.id)).find((r) => r !== undefined);
+        if (!row) return { draft, tone: 'error', text: `${codes} belum dinilai QC.` };
+        const bin = bins.find((b) => b.id === row.binId);
+        return { draft, tone: 'warn', text: `${codes} sudah ada di daftar, ${bin ? `bin ${bin.code}` : 'belum punya bin'}.` };
     }
-    return result;
+    if (draft.rows.length + fresh.length > MAX_PUTAWAY_ITEMS) {
+        return { draft, tone: 'error', text: `${codes} belum masuk. Maksimal ${MAX_PUTAWAY_ITEMS} barang sekali simpan, simpan dulu daftarnya.` };
+    }
+    const active = bins.find((b) => b.id === draft.activeBinId);
+    const rows = fresh.map((i) => ({ itemId: i.id, rmaNumber: i.rmaNumber, binId: active?.id ?? null }));
+    const next = { ...draft, rows: [...draft.rows, ...rows] };
+    return active
+        ? placed(next, fresh, active, `${codes} masuk ke ${active.code}.`)
+        : { draft: next, tone: 'ok', text: `${codes} masuk daftar, menunggu bin.` };
+}
+
+function scanBin(draft: PutawayDraft, bin: PutawayBin, items: ScannableItem[]): ScanOutcome {
+    const problem = binProblem(bin);
+    if (problem) return { draft, tone: 'error', text: problem };
+
+    const waiting = new Set(draft.rows.filter((r) => !r.binId).map((r) => r.itemId));
+    if (waiting.size === 0) {
+        return { draft: { ...draft, activeBinId: bin.id }, tone: 'ok', text: `Bin aktif: ${bin.code}. Scan RMA yang ditaruh di sini.` };
+    }
+    // Bin yang mengisi barang menunggu tidak menjadi aktif, supaya RMA berikutnya tidak ikut masuk diam-diam.
+    const next = { rows: draft.rows.map((r) => (r.binId ? r : { ...r, binId: bin.id })), activeBinId: null };
+    return placed(next, items.filter((i) => waiting.has(i.id)), bin, `${waiting.size} barang masuk ke ${bin.code}.`);
+}
+
+/** Hasil satu scan, atau null bila kodenya tidak ada di antrean dan alasannya perlu ditanyakan ke server. */
+export function applyScan(
+    draft: PutawayDraft,
+    code: string,
+    { items, bins, awbPackages }: { items: ScannableItem[]; bins: PutawayBin[]; awbPackages: AwbPackage[] }
+): ScanOutcome | null {
+    const bin = findBin(bins, code);
+    if (bin) return scanBin(draft, bin, items);
+    if (looksLikeBin(code)) {
+        return { draft, tone: 'error', text: `Bin ${code} belum terdaftar. Daftarkan dulu di Storage Config.` };
+    }
+
+    // Semua RMA di AWB ikut dihitung, termasuk yang tidak menunggu putaway: paket yang dipegang bisa salah satunya.
+    const awbRmas = rmasOfAwb(awbPackages, code);
+    if (awbRmas.length > 1) return { draft, tone: 'error', text: sharedAwbMessage(code, awbRmas) };
+
+    const byRma = items.filter((i) => isSameCode(i.rmaNumber, code));
+    const found = byRma.length > 0 ? byRma : items.filter((i) => i.awbs.some((awb) => isSameCode(awb, code)));
+    return found.length > 0 ? addItems(draft, found, bins) : null;
+}
+
+/** Baca draft dari browser. Bentuk yang tidak dikenal dibuang. */
+export function parsePutawayDraft(saved: unknown): PutawayDraft | null {
+    const result = z
+        .object({
+            rows: z.array(z.object({ itemId: z.string(), rmaNumber: z.string(), binId: z.string().nullable() })),
+            activeBinId: z.string().nullable(),
+        })
+        .safeParse(saved);
+    return result.success ? result.data : null;
+}
+
+/** Alasan sebuah barang tidak bisa di-putaway sekarang. */
+export function notWaitingReason(item: { stage: PositionStage; label: string; released: boolean; held: boolean }): string {
+    if (item.released) return 'sudah keluar gudang.';
+    switch (item.stage) {
+        case 'STORED':
+            return `sudah tersimpan di ${item.label}.`;
+        case 'WAITING_SC':
+            return item.held
+                ? 'sedang ditahan karena selisih. Selesaikan di QC Handover, tab Selisih.'
+                : 'belum diterima Stock Control. Selesaikan Checklist SC dulu.';
+        case 'INVESTIGATION':
+            return 'sedang diinvestigasi.';
+        case 'LOST':
+            return 'sudah dinyatakan hilang.';
+        case 'PACKER':
+        case 'OUTBOUND':
+            return `sedang diproses untuk dikirim (${item.label}).`;
+        default:
+            return `belum diterima Stock Control (posisi: ${item.label}).`;
+    }
 }

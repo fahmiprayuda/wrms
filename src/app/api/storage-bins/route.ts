@@ -45,31 +45,6 @@ export async function POST(req: NextRequest) {
     }
 }
 
-export async function PATCH(req: NextRequest) {
-    const session = await auth();
-    if (!session?.user) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (session.user.role !== 'SUPER_ADMIN') {
-        return NextResponse.json(
-            { error: 'Akses ditolak. Hanya Super Admin yang dapat mengubah bin storage.' },
-            { status: 403 }
-        );
-    }
-
-    try {
-        const body = await req.json();
-        if (!body?.binId || typeof body?.capacity !== 'number') {
-            return NextResponse.json({ error: 'binId dan capacity wajib diisi.' }, { status: 400 });
-        }
-        const bin = await StorageBinService.updateBinCapacity(body.binId, body.capacity);
-        return NextResponse.json({ message: `Kapasitas bin "${bin.code}" berhasil diubah.`, data: bin });
-    } catch (error) {
-        console.error('Error updating storage bin capacity:', error);
-        return NextResponse.json({ error: errorMessage(error, 'Gagal mengubah kapasitas bin.') }, { status: 400 });
-    }
-}
-
 export async function DELETE(req: NextRequest) {
     const session = await auth();
     if (!session?.user) {

@@ -27,7 +27,7 @@ export const BIN_TYPE_PREFIXES: Record<string, string> = {
   NOT_MATCH: 'NOM',
   KEEP_LOG: 'LOG',
   KEEP_WH: 'WH',
-  KEEP_PO: 'PO',
+  KEEP_PO: 'KPO',
   BKP: 'BKP',
   MP_INTERNATIONAL: 'MPI',
 };

@@ -1,10 +1,14 @@
-/** Penempatan barang ke rak setelah diterima Stock Control (Issue #67). */
+/** Penempatan barang ke rak setelah diterima Stock Control (Issue #67, #101). */
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
-import { isWaitingPutaway, putawaySchema } from '@/lib/putaway';
+import { errorMessage } from '@/lib/error-message';
+import { isWaitingPutaway, notWaitingReason, putawaySchema } from '@/lib/putaway';
+import { sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
+import { startOfWibDay } from '@/lib/wib';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
+import { positionInclude, positionOf } from '@/services/inventory-service';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
 
 const putawayInclude = {
@@ -77,6 +81,57 @@ export class PutawayService {
         });
     }
 
+    /** Semua RMA di AWB yang sedang antre, supaya AWB bersama dikenali walaupun RMA lainnya tidak antre. */
+    static async getAwbPackages(awbs: string[]): Promise<AwbPackage[]> {
+        const trackingNumber = { in: [...new Set(awbs)] };
+        const [orders, shipments] = await Promise.all([
+            prisma.returnOrder.findMany({ where: { trackingNumber }, select: { rmaNumber: true, trackingNumber: true } }),
+            prisma.returnShipment.findMany({
+                where: { trackingNumber },
+                select: { trackingNumber: true, returnOrder: { select: { rmaNumber: true } } },
+            }),
+        ]);
+        return [...orders, ...shipments.map((s) => ({ rmaNumber: s.returnOrder.rmaNumber, trackingNumber: s.trackingNumber }))];
+    }
+
+    /** Jumlah barang yang di-putaway hari ini (WIB). */
+    static async countStoredToday() {
+        return await prisma.dispositionAction.count({ where: { actionType: 'STORED', executedAt: { gte: startOfWibDay() } } });
+    }
+
+    /** Alasan kode yang di-scan tidak ada di antrean. `waiting` berarti barangnya baru saja masuk antrean. */
+    static async explainScan(rawCode: string): Promise<{ waiting: boolean; message: string }> {
+        const code = rawCode.trim();
+        const same = { equals: code, mode: 'insensitive' as const };
+        const include = { returnItems: { include: positionInclude }, shipments: { select: { scValidationStatus: true } } };
+        const byRma = code ? await prisma.returnOrder.findMany({ where: { rmaNumber: same }, include }) : [];
+        const orders =
+            byRma.length > 0 || !code
+                ? byRma
+                : await prisma.returnOrder.findMany({
+                      where: { OR: [{ trackingNumber: same }, { shipments: { some: { trackingNumber: same } } }] },
+                      include,
+                      take: 20,
+                  });
+        if (orders.length === 0) return { waiting: false, message: `${code} tidak dikenal. Periksa lagi barcode-nya.` };
+        if (orders.length > 1) return { waiting: false, message: sharedAwbMessage(code, orders.map((o) => o.rmaNumber)) };
+
+        const [order] = orders;
+        const name = order.rmaNumber.toUpperCase() === code.toUpperCase() ? order.rmaNumber : `${code} (${order.rmaNumber})`;
+        if (order.status === 'CANCELLED') return { waiting: false, message: `${name} sudah dibatalkan.` };
+        // Barang yang sudah digantikan kedatangan berikutnya bukan barang yang sedang dipegang petugas.
+        const replaced = new Set(order.returnItems.map((i) => i.previousItemId));
+        const items = order.returnItems.filter((i) => !replaced.has(i.id));
+        if (items.length === 0) return { waiting: false, message: `${name} belum diterima Stock Control, data barangnya belum dilengkapi.` };
+
+        const positions = items.map((item) => ({ ...positionOf(item), released: item.outboundReleasedAt !== null }));
+        if (positions.some((p) => p.stage === 'WAITING_PUTAWAY' && !p.released)) {
+            return { waiting: true, message: `${name} baru masuk antrean. Scan sekali lagi.` };
+        }
+        const held = [order, ...order.shipments].some((o) => o.scValidationStatus === 'DISCREPANCY');
+        return { waiting: false, message: `${name} ${notWaitingReason({ ...positions[0], held })}` };
+    }
+
     /** Simpan banyak barang sekaligus; satu gagal berarti semuanya batal. */
     static async putaway(input: unknown, userId: string) {
         const { items: inputs } = putawaySchema.parse(input);
@@ -103,7 +158,9 @@ export class PutawayService {
                     tx,
                     { returnItemId, destinationBinId, actionType: 'STORED', notes: '' },
                     userId
-                );
+                ).catch((error: unknown) => {
+                    throw new Error(`${item.returnOrder.rmaNumber}: ${errorMessage(error, 'gagal disimpan.')}`);
+                });
                 stored.push({ rmaNumber: result.rmaNumber, binCode: result.destinationBinCode });
             }
             return stored;

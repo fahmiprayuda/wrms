@@ -97,7 +97,7 @@ export class InboundService {
         },
       });
 
-      // 4. Update kapasitas occupancy bin jika bin dipilih
+      // 4. Update isi bin jika bin dipilih
       if (validated.stagingBinId) {
         await tx.inventoryBin.update({
           where: { id: validated.stagingBinId },

@@ -133,34 +133,4 @@ describe('Inspection Module Unit Tests', () => {
       expect(shouldAutoExecute('RETURN_TO_CUSTOMER', 'NOT_APPLICABLE')).toBe(true);
     });
   });
-
-  describe('findAvailableBinByType — Bin Selection Logic (ADR-014)', () => {
-    /**
-     * Replikasi pure-logic dari findAvailableBinByType di disposition-execution-service.ts
-     * (fetch-then-filter-in-JS, karena Prisma tidak bisa compare 2 kolom langsung di where).
-     */
-    function pickAvailableBin(bins: Array<{ code: string; currentOccupancy: number; capacity: number }>) {
-      return bins.find((b) => b.currentOccupancy < b.capacity) || null;
-    }
-
-    it('harus memilih bin pertama yang masih punya slot kosong', () => {
-      const bins = [
-        { code: 'BIN-OS-001', currentOccupancy: 80, capacity: 80 },
-        { code: 'BIN-OS-002', currentOccupancy: 10, capacity: 80 },
-      ];
-      expect(pickAvailableBin(bins)?.code).toBe('BIN-OS-002');
-    });
-
-    it('harus return null kalau SEMUA bin penuh (recordInspection wajib throw Error di kasus ini)', () => {
-      const bins = [
-        { code: 'BIN-OS-001', currentOccupancy: 80, capacity: 80 },
-        { code: 'BIN-OS-002', currentOccupancy: 50, capacity: 50 },
-      ];
-      expect(pickAvailableBin(bins)).toBeNull();
-    });
-
-    it('harus return null kalau tidak ada bin sama sekali untuk binType tsb', () => {
-      expect(pickAvailableBin([])).toBeNull();
-    });
-  });
 });

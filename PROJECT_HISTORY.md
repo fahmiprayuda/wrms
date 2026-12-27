@@ -336,3 +336,11 @@
   - **ADR:** centang dan berat disimpan sebagai dua data terpisah di draft (`parseHandoverDraft` di `src/lib/sc-handover.ts`). Draft format lama tetap terbaca.
   - **ADR:** catatan SC disimpan di kolom `scNotes`, terpisah dari catatan QC dan catatan selisih, dan dikirim di luar `entries` checklist. RMA yang tidak dicentang jadi tetap bisa punya catatan tanpa dianggap sudah dicek. Riwayat di detail RMA dibaca dari audit log supaya catatan kedatangan sebelumnya tidak hilang.
   - Daftar Checklist SC baru dirender di browser, karena draftnya tidak ada di server dan menyebabkan error hydration saat refresh.
+
+- **[2026-12-27] Milestone: Putaway Berbasis Scan & Bin Tanpa Kapasitas (Issue #101)**:
+  - Halaman Stock Control & Storage menjadi Putaway (`/putaway`, alamat lama diarahkan). Scan RMA dan rak dalam urutan apa pun, dikumpulkan di daftar, lalu disimpan sekali. Tabel Daftar RMA di Stock Control dihapus. Label rak bisa dicetak dari Storage Config.
+  - **ADR:** aturan scan ada di `applyScan` (`src/lib/putaway.ts`), murni dan tanpa mode. Rak yang di-scan saat ada barang menunggu mengisi barang itu dan tidak menjadi bin aktif, supaya RMA berikutnya tidak ikut masuk diam-diam. Tampilan handheld nanti memakai aturan yang sama.
+  - **ADR:** bin tidak punya batas kapasitas, karena ukuran barang retur berbeda-beda. Kolom `capacity` dihapus dan yang ditampilkan hanya jumlah unit. Penempatan otomatis di Packer memakai bin Outbound Staging pertama.
+  - **ADR:** kode bin di sistem mengikuti label rak, jadi prefix Keep PO menjadi `KPO`. Audit log lama tetap memuat `PO-...`.
+  - AWB bersama diperiksa terhadap semua RMA, bukan hanya yang sedang antre, karena paket yang dipegang petugas bisa salah satu RMA yang belum diterima SC.
+  - **Belum:** kode rak Keep WH dan MP International perlu dikonfirmasi ke gudang, tampilan handheld, dan pendaftaran banyak bin sekaligus.
