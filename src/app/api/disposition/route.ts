@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { errorResponse, requireUser } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { DispositionExecutionService } from '@/services/disposition-execution-service';
 import { PutawayService } from '@/services/putaway-service';
 
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
 
 /** Putaway: simpan barang yang sudah diterima SC ke bin. */
 export async function POST(req: NextRequest) {
-  const user = await requireUser();
+  const user = await requireAction('PUTAWAY');
   if (user.response) return user.response;
 
   try {

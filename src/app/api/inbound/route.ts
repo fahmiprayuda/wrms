@@ -1,9 +1,6 @@
 import type { Prisma } from '@prisma/client';
-import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
-import { InboundService } from '@/services/inbound-service';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus } from '@/types/domain';
 
@@ -58,75 +55,5 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error('Error fetching inbound orders:', error);
     return NextResponse.json({ error: 'Gagal mengambil data inbound' }, { status: 500 });
-  }
-}
-
-export async function POST(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
-
-  try {
-    const body = await req.json();
-    const result = await InboundService.createInbound(body, userId);
-
-    return NextResponse.json(
-      {
-        message: 'Paket retur berhasil diregistrasi ke sistem.',
-        data: result,
-      },
-      { status: 201 }
-    );
-  } catch (error) {
-    console.error('Error creating inbound order:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal menyimpan data inbound.') },
-      { status: 400 }
-    );
-  }
-}
-
-export async function PATCH(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
-
-  try {
-    const body = await req.json();
-    const { orderId, targetStatus } = body;
-
-    if (!orderId || !targetStatus) {
-      return NextResponse.json(
-        { error: 'orderId dan targetStatus wajib diisi.' },
-        { status: 400 }
-      );
-    }
-
-    const updated = await InboundService.transitionStatus(
-      orderId,
-      targetStatus as RmaStatus,
-      userId
-    );
-
-    return NextResponse.json({
-      message: `Status RMA berhasil diubah ke ${targetStatus}.`,
-      data: updated,
-    });
-  } catch (error) {
-    console.error('Error transitioning order status:', error);
-    return NextResponse.json(
-      { error: errorMessage(error, 'Gagal memperbarui status order.') },
-      { status: 400 }
-    );
   }
 }

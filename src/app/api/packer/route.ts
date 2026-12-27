@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { errorResponse } from '@/lib/api-session';
+import { errorResponse, requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { PackerService } from '@/services/packer-service';
 
 export async function GET(req: NextRequest) {
@@ -49,20 +48,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-    const session = await auth();
-    const userId = await resolveAuthenticatedUserId(session);
-    if (!userId) {
-        return NextResponse.json(
-            { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-            { status: 401 }
-        );
-    }
+    const user = await requireAction('PACKER');
+    if (user.response) return user.response;
 
     try {
         const body = await req.json();
 
         if (body.action === 'weigh-koli') {
-            const data = await PackerService.weighKoli(body, userId);
+            const data = await PackerService.weighKoli(body, user.userId);
             return NextResponse.json({ message: `Berat koli ${data.packageCode} disimpan.`, data });
         }
 
@@ -73,7 +66,7 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const result = await PackerService.recordPacking(body, userId);
+        const result = await PackerService.recordPacking(body, user.userId);
 
         return NextResponse.json(
             {

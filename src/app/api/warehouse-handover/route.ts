@@ -1,7 +1,7 @@
 import { errorMessage } from '@/lib/error-message';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 
 export async function GET() {
@@ -30,18 +30,12 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  const userId = await resolveAuthenticatedUserId(session);
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-      { status: 401 }
-    );
-  }
+  const user = await requireAction('HANDOVER_TO_SC');
+  if (user.response) return user.response;
 
   try {
     const body = await req.json();
-    const manifest = await WarehouseHandoverService.createScHandoverManifest(body, userId);
+    const manifest = await WarehouseHandoverService.createScHandoverManifest(body, user.userId);
 
     return NextResponse.json(
       {

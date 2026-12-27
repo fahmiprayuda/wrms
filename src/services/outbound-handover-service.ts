@@ -1,6 +1,7 @@
 import { lockSequence } from '@/lib/sequence-lock';
 import { evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
+import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -64,11 +65,11 @@ export type CreateOutboundHandoverInput = z.infer<typeof createOutboundHandoverS
 
 export class OutboundHandoverService {
     /**
-     * Ambil daftar user aktif untuk dropdown Petugas Outbound penerima
+     * Operator dan Warehouse Lead aktif yang bisa dipilih sebagai penerima di Outbound
      */
     static async getOutboundStaff() {
         return await prisma.user.findMany({
-            where: { isActive: true },
+            where: { isActive: true, role: { in: WAREHOUSE_RECEIVER_ROLES } },
             orderBy: { name: 'asc' },
             select: {
                 id: true,
@@ -91,11 +92,14 @@ export class OutboundHandoverService {
         return await prisma.$transaction(async (tx) => {
             const outboundUser = await tx.user.findUnique({
                 where: { id: validated.receivedByOutboundId },
-                select: { id: true, name: true },
+                select: { id: true, name: true, role: true, isActive: true },
             });
 
-            if (!outboundUser) {
-                throw new Error('Petugas Outbound tidak ditemukan.');
+            if (!outboundUser?.isActive) {
+                throw new Error('Petugas Outbound tidak ditemukan atau tidak aktif.');
+            }
+            if (!canReceiveInWarehouse(outboundUser.role)) {
+                throw new Error('Penerima di Outbound harus Operator atau Warehouse Lead.');
             }
 
             const items = await tx.returnItem.findMany({

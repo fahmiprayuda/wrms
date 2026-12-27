@@ -1,6 +1,7 @@
 'use client';
 
 import { PrintLink } from '@/components/surat-jalan/print-link';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import React, { useState } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
@@ -46,6 +47,7 @@ const card = 'rounded-lg bg-white border border-slate-200 shadow-2xs';
 
 export function OutboundClientView({ manifests, kolis }: { manifests: PendingManifest[]; kolis: OutboundKoli[] }) {
   const router = useRouter();
+  const canAct = useCanPerform('OUTBOUND');
   const [tab, setTab] = useUrlTab('tab', ['receive', 'courier'], manifests.length ? 'receive' : 'courier');
   const [picked, setPicked] = useState<string[]>([]);
   const [scan, setScan] = useState('');
@@ -146,6 +148,8 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
         </div>
       </div>
 
+      <ActionNotice action="OUTBOUND" />
+
       {notice && (
         <p role="alert" className={clsx('text-xs font-medium', notice.ok ? 'text-emerald-700' : 'text-rose-700')}>
           {notice.text}{' '}
@@ -167,7 +171,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                 </span>
                 <span className="flex items-center gap-3">
                   <PrintLink type="packer-outbound" id={m.id} />
-                  <Button size="sm" disabled={busy} onClick={() => send('/api/outbound-handover', 'PATCH', { manifestId: m.id })}>
+                  <Button size="sm" disabled={busy || !canAct} onClick={() => send('/api/outbound-handover', 'PATCH', { manifestId: m.id })}>
                     Konfirmasi Diterima
                   </Button>
                 </span>
@@ -185,7 +189,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
       )}
 
       {tab === 'courier' && (
-        <>
+        <fieldset disabled={!canAct} className="min-w-0 space-y-4">
           <div className={clsx(card, 'p-4 space-y-3')}>
             <form onSubmit={submitScan} className="flex gap-2">
               <input
@@ -253,7 +257,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
               <Button size="sm" type="submit" disabled={busy}>Serahkan ke Kurir</Button>
             </form>
           )}
-        </>
+        </fieldset>
       )}
     </div>
   );

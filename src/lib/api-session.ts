@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { errorMessage } from '@/lib/error-message';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { canPerform, deniedMessage, type OperationalAction } from '@/lib/permissions';
 
 /** Ambil user id dan role untuk route handler; `response` terisi bila sesi tidak valid. */
 export async function requireUser() {
@@ -16,6 +17,13 @@ export async function requireUser() {
     } as const;
   }
   return { userId, role: session?.user?.role } as const;
+}
+
+/** Seperti `requireUser`, dan menolak peran yang tidak boleh melakukan aksi ini. */
+export async function requireAction(action: OperationalAction) {
+  const user = await requireUser();
+  if (user.response || canPerform(user.role, action)) return user;
+  return { response: NextResponse.json({ error: deniedMessage(action) }, { status: 403 }) } as const;
 }
 
 export function errorResponse(error: unknown, fallback: string) {

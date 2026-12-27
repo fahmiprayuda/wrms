@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAction } from '@/lib/api-session';
 import { mkdir, writeFile } from 'fs/promises';
 import path from 'path';
 import { QC_PHOTO_DIR, newQcPhotoName } from '@/lib/qc-photo';
@@ -7,10 +7,8 @@ import { QC_PHOTO_DIR, newQcPhotoName } from '@/lib/qc-photo';
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const user = await requireAction('QC_PHOTO');
+  if (user.response) return user.response;
 
   try {
     const formData = await req.formData();

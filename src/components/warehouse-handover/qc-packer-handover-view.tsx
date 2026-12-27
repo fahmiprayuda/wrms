@@ -1,5 +1,6 @@
 'use client';
 
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
@@ -81,6 +82,7 @@ export function QcPackerHandoverView({
     historyManifests,
 }: QcPackerHandoverViewProps) {
     const router = useRouter();
+    const canAct = useCanPerform('HANDOVER_TO_PACKER');
     const [subTab, setSubTab] = useUrlTab<SubTab>('packer', ['READY', 'WAITING', 'HISTORY'], 'READY');
 
     const [items, setItems] = useState(pendingItems);
@@ -245,6 +247,7 @@ export function QcPackerHandoverView({
 
             {subTab === 'READY' && (
                 <div className="space-y-3">
+                    <ActionNotice action="HANDOVER_TO_PACKER" />
                     <div className="relative max-w-sm">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <input
@@ -255,41 +258,43 @@ export function QcPackerHandoverView({
                         />
                     </div>
 
-                    <ItemTable
-                        items={filtered}
-                        selected={selected}
-                        onToggle={toggleSelect}
-                        onToggleAll={toggleSelectAll}
-                        emptyText="Tidak ada barang ship-out yang menunggu diserahkan ke Packer."
-                    />
-
-                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200">
-                        <select
-                            value={selectedPackerId}
-                            onChange={(e) => setSelectedPackerId(e.target.value)}
-                            className="px-3 py-2 rounded-md border border-slate-300 text-xs"
-                        >
-                            <option value="">Pilih Petugas Packer...</option>
-                            {packerStaff.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                    {s.name}
-                                </option>
-                            ))}
-                        </select>
-                        <input
-                            value={notes}
-                            onChange={(e) => setNotes(e.target.value)}
-                            placeholder="Catatan (opsional)"
-                            className="px-3 py-2 rounded-md border border-slate-300 text-xs w-64"
+                    <fieldset disabled={!canAct} className="min-w-0 space-y-3">
+                        <ItemTable
+                            items={filtered}
+                            selected={selected}
+                            onToggle={toggleSelect}
+                            onToggleAll={toggleSelectAll}
+                            emptyText="Tidak ada barang ship-out yang menunggu diserahkan ke Packer."
                         />
-                        <Button onClick={handleCreateHandover} disabled={isSubmitting || selected.size === 0} size="sm">
-                            {isSubmitting ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                                `Serahkan ke Packer (${selected.size})`
-                            )}
-                        </Button>
-                    </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200">
+                            <select
+                                value={selectedPackerId}
+                                onChange={(e) => setSelectedPackerId(e.target.value)}
+                                className="px-3 py-2 rounded-md border border-slate-300 text-xs"
+                            >
+                                <option value="">Pilih Petugas Packer...</option>
+                                {packerStaff.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <input
+                                value={notes}
+                                onChange={(e) => setNotes(e.target.value)}
+                                placeholder="Catatan (opsional)"
+                                className="px-3 py-2 rounded-md border border-slate-300 text-xs w-64"
+                            />
+                            <Button onClick={handleCreateHandover} disabled={isSubmitting || selected.size === 0} size="sm">
+                                {isSubmitting ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    `Serahkan ke Packer (${selected.size})`
+                                )}
+                            </Button>
+                        </div>
+                    </fieldset>
                 </div>
             )}
 

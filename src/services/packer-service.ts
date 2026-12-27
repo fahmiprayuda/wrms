@@ -4,6 +4,7 @@ import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { koliMixReason } from '@/lib/koli';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
+import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { z } from 'zod';
@@ -69,11 +70,14 @@ export async function createPackerHandoverWithinTx(
 ) {
             const packerUser = await tx.user.findUnique({
                 where: { id: validated.receivedByPackerId },
-                select: { id: true, name: true, isActive: true },
+                select: { id: true, name: true, role: true, isActive: true },
             });
 
             if (!packerUser || !packerUser.isActive) {
                 throw new Error('Petugas Packer tidak ditemukan atau tidak aktif.');
+            }
+            if (!canReceiveInWarehouse(packerUser.role)) {
+                throw new Error('Penerima di Packer harus Operator atau Warehouse Lead.');
             }
 
             await lockOrdersOfItems(tx, itemIds);
@@ -166,11 +170,11 @@ export async function createPackerHandoverWithinTx(
 
 export class PackerService {
     /**
-     * Ambil daftar user aktif untuk dropdown Petugas Packer penerima
+     * Operator dan Warehouse Lead aktif yang bisa dipilih sebagai penerima di Packer
      */
     static async getPackerStaff() {
         return await prisma.user.findMany({
-            where: { isActive: true },
+            where: { isActive: true, role: { in: WAREHOUSE_RECEIVER_ROLES } },
             orderBy: { name: 'asc' },
             select: {
                 id: true,

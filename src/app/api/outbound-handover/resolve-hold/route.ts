@@ -1,17 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
-import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { requireAction } from '@/lib/api-session';
 import { OutboundHandoverService } from '@/services/outbound-handover-service';
 
 export async function POST(req: NextRequest) {
-    const session = await auth();
-    const userId = await resolveAuthenticatedUserId(session);
-    if (!userId) {
-        return NextResponse.json(
-            { error: 'Sesi login tidak valid atau kedaluwarsa. Silakan logout dan login ulang.' },
-            { status: 401 }
-        );
-    }
+    const user = await requireAction('OUTBOUND');
+    if (user.response) return user.response;
 
     try {
         const body = await req.json();
@@ -19,7 +12,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: 'returnItemId wajib diisi.' }, { status: 400 });
         }
 
-        const result = await OutboundHandoverService.resolveOutboundHold(body.returnItemId, userId);
+        const result = await OutboundHandoverService.resolveOutboundHold(body.returnItemId, user.userId);
 
         return NextResponse.json({
             message: 'Barang sudah sesuai instruksi RL dan siap diserahkan ke kurir.',

@@ -3,6 +3,7 @@
 import type { RmaStatus } from '@/types/domain';
 import type { InboundManifestResult, LookupFeedback, QcRejectionCase } from '@/types/views';
 import React, { useState, useRef, useEffect } from 'react';
+import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -82,6 +83,8 @@ export function InboundClientView({
   canResolveRejections,
 }: InboundClientViewProps) {
   const router = useRouter();
+  const canReceive = useCanPerform('COURIER_RECEIPT');
+  const canHandToQc = useCanPerform('HANDOVER_TO_QC');
   const [activeTab, setActiveTab] = useUrlTab('tab', ['handover', 'received_packages', 'qc_rejections'], 'handover');
   const [receivedOrders, setReceivedOrders] = useState<ReceivedOrderRecord[]>(initialReceivedOrders);
   // Setelah router.refresh(), data server menggantikan perubahan sementara di layar.
@@ -774,7 +777,8 @@ export function InboundClientView({
       {/* TAB 1: Sesi Serah Terima Kurir                                  */}
       {/* ═══════════════════════════════════════════════════════════════ */}
       {activeTab === 'handover' && (
-        <div className="space-y-6">
+        <fieldset disabled={!canReceive} className="min-w-0 space-y-6">
+          <ActionNotice action="COURIER_RECEIPT" />
           {/* Data kurir dan scan paket */}
           <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1138,7 +1142,7 @@ export function InboundClientView({
               </div>
             )}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
@@ -1146,6 +1150,7 @@ export function InboundClientView({
       {/* ═══════════════════════════════════════════════════════════════ */}
       {activeTab === 'received_packages' && (
         <div className="space-y-4">
+          <ActionNotice action="HANDOVER_TO_QC" />
           {handoverQcNotice && (
             <div className="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1174,7 +1179,7 @@ export function InboundClientView({
                 variant="primary"
                 size="md"
                 onClick={() => setIsHandoverQcModalOpen(true)}
-                disabled={pendingQcCount === 0}
+                disabled={!canHandToQc || pendingQcCount === 0}
                 className="gap-1.5 shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
