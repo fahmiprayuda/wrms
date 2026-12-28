@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSuratJalanType, mergedRowSpans, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
+import { countAt, isSuratJalanType, mergedRowSpans, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
 
 const at = new Date('2026-12-24T05:00:00Z');
 const earlier = new Date('2026-12-24T04:00:00Z');
@@ -17,6 +17,17 @@ describe('surat jalan', () => {
         expect(wasOnScRoute({ ...item, outboundReleasedAt: earlier }, at)).toBe(false);
         expect(wasOnScRoute({ ...item, packerHandoverAt: earlier }, at)).toBe(false);
         expect(wasOnScRoute({ ...item, shipOutDecidedAt: [earlier] }, at)).toBe(false);
+    });
+
+    it('memakai qty dan isi saat diserahkan, bukan hasil QC yang diedit setelahnya', () => {
+        const before = { inspectedAt: earlier, physicalQuantity: 1, pcsPerQty: 12, physicalPcs: 6 };
+        const edited = { inspectedAt: later, physicalQuantity: 2, pcsPerQty: 12, physicalPcs: 24 };
+        expect(countAt({ quantity: 2, inspectionRecords: [edited, before] }, at)).toEqual({ quantity: 1, pcsPerQty: 12, physicalPcs: 6 });
+        // Hasil lama tidak mencatat qty, dan barang lama bisa belum punya hasil QC.
+        const old = { inspectedAt: earlier, physicalQuantity: null, pcsPerQty: null, physicalPcs: null };
+        for (const inspectionRecords of [[edited, old], [edited], []]) {
+            expect(countAt({ quantity: 3, inspectionRecords }, at)).toEqual({ quantity: 3, pcsPerQty: null, physicalPcs: null });
+        }
     });
 
     it('hanya menerima jenis surat jalan yang dikenal', () => {

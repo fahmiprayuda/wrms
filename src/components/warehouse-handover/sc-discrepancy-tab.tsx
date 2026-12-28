@@ -11,6 +11,7 @@ import { formatKg } from '@/lib/surat-jalan';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { OWN_MANIFEST_MESSAGE } from '@/lib/sc-checklist';
 import type { ScDiscrepancyOrder } from '@/types/views';
+import { qtyText } from '@/lib/units';
 
 const inputClass =
     'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
@@ -26,6 +27,7 @@ function DiscrepancyCard({
     onResolved: (message: string) => void;
 }) {
     const [qty, setQty] = useState('');
+    const [pcs, setPcs] = useState('');
     const [weight, setWeight] = useState('');
     const [note, setNote] = useState('');
     const [error, setError] = useState('');
@@ -42,6 +44,7 @@ function DiscrepancyCard({
                 body: JSON.stringify({
                     orderId: order.orderId,
                     countedQty: Number(qty),
+                    ...(order.physicalPcs !== null ? { countedPcs: Number(pcs) } : {}),
                     ...(weight ? { reweighedKg: Number(weight) } : {}),
                     note,
                 }),
@@ -65,7 +68,7 @@ function DiscrepancyCard({
                 <ul className="text-slate-700">
                     {order.items.map((i) => (
                         <li key={i.id}>
-                            {i.productName} · {i.quantity} unit · {i.storage ?? 'tanpa storage'}
+                            {i.productName} · {qtyText(i)} · {i.storage ?? 'tanpa storage'}
                         </li>
                     ))}
                 </ul>
@@ -89,6 +92,19 @@ function DiscrepancyCard({
                         onChange={(e) => setQty(e.target.value)}
                         className={clsx(inputClass, 'w-40')}
                     />
+                    {order.physicalPcs !== null && (
+                        <input
+                            required
+                            type="number"
+                            min={0}
+                            step={1}
+                            aria-label="Isi fisik (pcs)"
+                            placeholder={`Isi pcs (data ${order.physicalPcs})`}
+                            value={pcs}
+                            onChange={(e) => setPcs(e.target.value)}
+                            className={clsx(inputClass, 'w-44')}
+                        />
+                    )}
                     <input
                         type="number"
                         min={0.001}

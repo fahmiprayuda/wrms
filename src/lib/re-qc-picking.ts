@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
 import { INSTRUCTION_TYPE_LABELS, type InstructionStatus, type InstructionType, type PickEvidence } from '@/lib/rl-instruction';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
+import { pcsText, type QtyWithPcs } from '@/lib/units';
 
 export interface PickTicketState {
     type: InstructionType;
@@ -23,14 +24,13 @@ export function pickProblem(t: PickTicketState): string | null {
     return null;
 }
 
-export interface ReQcTicket extends PickTicketState {
+export interface ReQcTicket extends PickTicketState, QtyWithPcs {
     ticketId: string;
     ticketNumber: string;
     rmaNumber: string;
     awbs: string[];
     sku: string;
     productName: string;
-    quantity: number;
     binCode: string | null;
     reason: string | null;
     /** Kasus "tidak ada di rak" yang masih dicari. */
@@ -106,7 +106,7 @@ export function pickListHtml(tickets: ReQcTicket[], printedAt: string): string {
           <td class="code">${escapeHtml(t.binCode ?? '-')}</td>
           <td class="code">${escapeHtml(t.rmaNumber)}</td>
           <td>${escapeHtml(t.productName)}<div class="sku">${escapeHtml(t.sku)}</div></td>
-          <td class="qty">${escapeHtml(t.quantity)}</td>
+          <td class="qty">${escapeHtml(t.quantity)}<div class="sku">${escapeHtml(pcsText(t))}</div></td>
           <td>${escapeHtml(t.reason ?? '-')}</td>
         </tr>`
         )
@@ -128,7 +128,7 @@ export function pickListHtml(tickets: ReQcTicket[], printedAt: string): string {
         .check { width: 8mm; }
         .code { font-family: 'Courier New', monospace; font-weight: bold; white-space: nowrap; }
         .sku { font-size: 9pt; }
-        .qty { text-align: right; }
+        .qty { text-align: right; white-space: nowrap; }
       </style>
     </head>
     <body>

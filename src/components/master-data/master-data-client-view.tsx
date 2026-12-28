@@ -400,7 +400,7 @@ export function MasterDataClientView() {
                                   {it.productName}
                                 </div>
                                 <div className="font-mono text-[10px] text-slate-500">
-                                  {it.sku} • {it.quantity} pcs
+                                  {it.sku} • {it.quantity} qty
                                 </div>
                               </div>
                             ))}

@@ -18,6 +18,8 @@ import {
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DispositionBadge } from '@/components/ui/badge';
+import { PcsNote } from '@/components/ui/pcs-note';
+import type { QtyWithPcs } from '@/lib/units';
 
 interface StaffOption {
     id: string;
@@ -26,11 +28,10 @@ interface StaffOption {
     role: string;
 }
 
-interface ReturnItemRow {
+interface ReturnItemRow extends QtyWithPcs {
     id: string;
     sku: string;
     productName: string;
-    quantity: number;
     packageCode?: string | null;
     koli?: { weightKg: number | null } | null;
     packingStatus?: string;
@@ -628,7 +629,7 @@ function IncomingItemTable({
                                     <div className="font-medium text-slate-800">{item.productName}</div>
                                     <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
                                 </td>
-                                <td className="py-2 px-3">{item.quantity}</td>
+                                <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
                                 <td className="py-2 px-3">
                                     {item.dispositionActions?.[0] ? (
                                         <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />
@@ -698,7 +699,7 @@ function ItemTable({
                                 <div className="font-medium text-slate-800">{item.productName}</div>
                                 <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
                             </td>
-                            <td className="py-2 px-3">{item.quantity}</td>
+                            <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
                             <td className="py-2 px-3">
                                 {item.dispositionActions?.[0] ? (
                                     <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />

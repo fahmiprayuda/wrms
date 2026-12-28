@@ -17,6 +17,7 @@ import { GradeBadge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCanOpenPage } from '@/components/ui/action-gate';
 import { ActionMenu, actionMenuItemClass } from '@/components/ui/action-menu';
+import { PcsNote } from '@/components/ui/pcs-note';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { describeChecks, destinationLabel } from '@/lib/qc-form';
 import { arrivalLabel, qcFormName } from '@/lib/qc-form-name';
@@ -160,6 +161,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                       </td>
                       <td className="py-3 px-3 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
                         {rec.physicalQuantity ?? item.quantity}
+                        <PcsNote item={{ ...rec, quantity: rec.physicalQuantity ?? item.quantity }} />
                         {rec.physicalQuantity !== null && rec.physicalQuantity !== rec.systemQuantity && (
                           <div className="font-sans text-[10px] font-semibold text-amber-700">sistem {rec.systemQuantity}</div>
                         )}
@@ -263,7 +265,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Quantity</dt>
                   <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                    {selectedRecord.systemQuantity ?? selectedRecord.item.quantity}
+                    {selectedRecord.systemQuantity ?? selectedRecord.item.quantity} qty
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">

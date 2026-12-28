@@ -82,7 +82,7 @@ export function printQcResultSlip(record: QcSlip) {
       <div class="box">
         <div class="row"><div class="row-k">Nama Produk</div><div class="row-v">: ${escapeHtml(item.productName)}</div></div>
         <div class="row"><div class="row-k">SKU</div><div class="row-v">: ${escapeHtml(item.sku)}</div></div>
-        <div class="row"><div class="row-k">Qty</div><div class="row-v">: ${escapeHtml(record.systemQuantity ?? item.quantity)} pcs</div></div>
+        <div class="row"><div class="row-k">Qty</div><div class="row-v">: ${escapeHtml(record.systemQuantity ?? item.quantity)} qty</div></div>
         <div class="row"><div class="row-k">No. RMA</div><div class="row-v">: ${escapeHtml(order.rmaNumber)}</div></div>
         <div class="row"><div class="row-k">No. Order ID-Item</div><div class="row-v">: ${escapeHtml(order.orderItemId || '—')}</div></div>
         <div class="row"><div class="row-k">Alasan Return</div><div class="row-v">: ${escapeHtml(order.notes || '—')}</div></div>

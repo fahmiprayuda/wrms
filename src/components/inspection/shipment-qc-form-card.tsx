@@ -21,11 +21,13 @@ import {
   MAX_QC_PHOTOS,
   NORMAL_CHOICES,
   QC_CHECK_FIELDS,
+  QC_PCS_FIELDS,
   QC_REQUIRED_FIELDS,
   SHIP_OUT_ACTION_CODES,
   createInspectionSchema,
   destinationLabel,
   gradeFromChecks,
+  isPcsShort,
   qcChecksSchema,
   qcDraftSchema,
   systemQuantityOf,
@@ -33,6 +35,7 @@ import {
   type QcDraft,
   type StoredChecks,
 } from '@/lib/qc-form';
+import type { QtyWithPcs } from '@/lib/units';
 
 export interface QcOptionItem {
   id: string;
@@ -60,11 +63,10 @@ export interface InspectionRecordItem extends StoredChecks {
   inspector?: { name: string; email: string };
 }
 
-export interface ReturnItemWithInspection {
+export interface ReturnItemWithInspection extends QtyWithPcs {
   id: string;
   sku: string;
   productName: string;
-  quantity: number;
   tradeType: TradeType;
   ownershipType: ItemOwnership;
   merchantName: string | null;
@@ -145,14 +147,20 @@ function activeDestination(
   return actions.some((a) => a.code === destination?.actionCode) ? destination : null;
 }
 
-/** Isian awal: kosong, atau hasil QC yang sedang diubah. */
-function initialDraft(record: InspectionRecordItem | null): QcDraft {
+/** Isian awal: kosong, atau hasil QC yang sedang diubah. Isi per qty milik produknya, jadi diteruskan dari hasil sebelumnya. */
+function initialDraft(record: InspectionRecordItem | null, pcsPerQty: number | null): QcDraft {
   const actionCode = SHIP_OUT_ACTION_CODES.find((c) => c === record?.qcActionCode);
+  // "Kurang" yang otomatis karena isinya kurang bukan jawaban petugas, jadi ditanyakan lagi bila isinya dikoreksi.
+  const autoIncomplete = record && record.physicalQuantity !== null && isPcsShort(record.physicalQuantity, record);
   return {
     choices: Object.fromEntries(
-      QC_CHECK_FIELDS.flatMap(({ key }) => (record && record[key] !== null ? [[key, record[key]]] : []))
+      QC_CHECK_FIELDS.flatMap(({ key }) =>
+        record && record[key] !== null && !(key === 'isComplete' && autoIncomplete) ? [[key, record[key]]] : []
+      )
     ),
     quantity: record?.physicalQuantity?.toString() ?? '',
+    pcsPerQty: (record ? record.pcsPerQty : pcsPerQty)?.toString() ?? '',
+    physicalPcs: record?.physicalPcs?.toString() ?? '',
     expiryDate: record?.expiryDate ? new Date(record.expiryDate).toISOString().slice(0, 10) : '',
     serialNumbers: record?.serialNumbers ?? [],
     notes: record?.physicalCondition ?? '',
@@ -164,6 +172,8 @@ function initialDraft(record: InspectionRecordItem | null): QcDraft {
         : null,
   };
 }
+
+const toNumber = (text: string) => (text.trim() === '' ? null : Number(text));
 
 /** Pesan pertama per isian, dengan kunci nama isiannya. */
 function fieldErrors(input: unknown): Record<string, string> {
@@ -328,25 +338,33 @@ export function ShipmentQcFormCard({
     key: draftOwnerId && `wrms_qc_form_${draftOwnerId}_${item.id}_${shipment?.id ?? 'none'}`,
     // Draft dari sebelum hasil QC terakhir, atau dari mode Edit saat ini QC ulang, tidak dipakai.
     base: `${startBlank ? 'new' : 'edit'}:${latestRec?.id ?? ''}`,
-    initial: () => withActiveDestination(initialDraft(existingRec)),
+    initial: () => withActiveDestination(initialDraft(existingRec, item.inspectionRecords?.[0]?.pcsPerQty ?? null)),
     parse: (saved) => {
       const draft = qcDraftSchema.safeParse(saved);
       return draft.success ? withActiveDestination(draft.data) : null;
     },
   });
-  const { choices, quantity, expiryDate, serialNumbers, notes, photoUrls, destination } = values;
+  const { quantity, expiryDate, serialNumbers, notes, photoUrls, destination } = values;
   const update = (patch: Partial<QcDraft>) => setValues((prev) => ({ ...prev, ...patch }));
 
+  const [pcsOpened, setPcsOpened] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [photoError, setPhotoError] = useState('');
 
-  const checks = { ...choices, physicalQuantity: quantity.trim() === '' ? null : Number(quantity) };
+  const pcs = { pcsPerQty: toNumber(values.pcsPerQty), physicalPcs: toNumber(values.physicalPcs) };
+  const pcsRecorded = pcs.pcsPerQty !== null || pcs.physicalPcs !== null;
+  const showPcs = pcsOpened || pcsRecorded;
+  /** Isi yang kurang mengunci Kelengkapan ke "Kurang". Jawaban petugas tetap disimpan untuk dipakai lagi. */
+  const pcsShort = isPcsShort(Number(quantity), pcs);
+  const choices = pcsShort ? { ...values.choices, isComplete: false } : values.choices;
+  const checks = { ...choices, physicalQuantity: toNumber(quantity) };
   const payload = {
     returnItemId: item.id,
     shipmentId: shipment?.id,
     checks,
+    ...pcs,
     expiryDate: (choices.goodsType === 'CG' && expiryDate) || null,
     serialNumbers: choices.goodsType === 'NCG' ? serialNumbers : [],
     notes,
@@ -354,23 +372,36 @@ export function ShipmentQcFormCard({
     destination,
   };
   const errors = fieldErrors(payload);
-  const missing = QC_REQUIRED_FIELDS.filter(({ key }) => key in errors);
-  const requiredCount = QC_REQUIRED_FIELDS.length;
+  const requiredFields = [QC_REQUIRED_FIELDS[0], ...(pcsRecorded ? QC_PCS_FIELDS : []), ...QC_REQUIRED_FIELDS.slice(1)];
+  const missing = requiredFields.filter(({ key }) => key in errors);
+  const requiredCount = requiredFields.length;
   const doneCount = requiredCount - missing.length;
   const completeChecks = qcChecksSchema.safeParse(checks);
   const quantityGap = quantity.trim() && !errors.physicalQuantity ? Number(quantity) - systemQuantity : 0;
 
+  const expectedPcs =
+    pcs.pcsPerQty !== null && !errors.pcsPerQty && !errors.physicalQuantity ? Number(quantity) * pcs.pcsPerQty : null;
+  const pcsDifference = expectedPcs !== null && pcs.physicalPcs !== null ? pcs.physicalPcs - expectedPcs : 0;
+
   const stepQuantity = (step: number) =>
     setValues((prev) => ({ ...prev, quantity: String(Math.min(9999, Math.max(1, Math.trunc(Number(prev.quantity)) + step))) }));
 
-  const canFillNormal = !quantity.trim() || Object.keys(NORMAL_CHOICES).some((key) => !(key in choices));
+  const canFillNormal =
+    !quantity.trim() ||
+    Object.keys(NORMAL_CHOICES).some((key) => !(key in choices)) ||
+    (expectedPcs !== null && pcs.physicalPcs === null);
   /** Hanya mengisi yang masih kosong, supaya temuan yang sudah dicatat tidak tertimpa. */
   const fillNormal = () =>
-    setValues((prev) => ({
-      ...prev,
-      quantity: prev.quantity.trim() || String(systemQuantity),
-      choices: { ...NORMAL_CHOICES, ...prev.choices },
-    }));
+    setValues((prev) => {
+      const filledQuantity = prev.quantity.trim() || String(systemQuantity);
+      const fullPcs = pcs.pcsPerQty !== null && !errors.pcsPerQty ? String(Number(filledQuantity) * pcs.pcsPerQty) : '';
+      return {
+        ...prev,
+        quantity: filledQuantity,
+        physicalPcs: prev.physicalPcs.trim() || fullPcs,
+        choices: { ...NORMAL_CHOICES, ...prev.choices },
+      };
+    });
 
   const uploadPhotos = async (files: File[]) => {
     if (files.length === 0) return;
@@ -445,27 +476,35 @@ export function ShipmentQcFormCard({
     </label>
   );
 
-  const checkRow = ({ key, label, options }: (typeof QC_CHECK_FIELDS)[number]) => (
-    <Row key={key} label={<span id={`${formId}-${key}`}>{label}</span>} hint={CHECK_HINTS[key]}>
-      <div role="radiogroup" aria-labelledby={`${formId}-${key}`} className="flex flex-wrap gap-2">
-        {options.map((option) => {
-          const selected = choices[key] === option.value;
-          return (
-            <label key={option.label} className={clsx(optionClass(selected), 'h-10 px-4')}>
-              <input
-                type="radio"
-                name={`${formId}-${key}`}
-                checked={selected}
-                onChange={() => setValues((prev) => ({ ...prev, choices: { ...prev.choices, [key]: option.value } }))}
-                className="sr-only"
-              />
-              {option.label}
-            </label>
-          );
-        })}
-      </div>
-    </Row>
-  );
+  const checkRow = ({ key, label, options }: (typeof QC_CHECK_FIELDS)[number]) => {
+    const locked = key === 'isComplete' && pcsShort;
+    return (
+      <Row
+        key={key}
+        label={<span id={`${formId}-${key}`}>{label}</span>}
+        hint={locked ? 'Otomatis Kurang karena isinya kurang.' : CHECK_HINTS[key]}
+      >
+        <div role="radiogroup" aria-labelledby={`${formId}-${key}`} className="flex flex-wrap gap-2">
+          {options.map((option) => {
+            const selected = choices[key] === option.value;
+            return (
+              <label key={option.label} className={clsx(optionClass(selected), 'h-10 px-4', locked && 'opacity-60 pointer-events-none')}>
+                <input
+                  type="radio"
+                  name={`${formId}-${key}`}
+                  checked={selected}
+                  disabled={locked}
+                  onChange={() => setValues((prev) => ({ ...prev, choices: { ...prev.choices, [key]: option.value } }))}
+                  className="sr-only"
+                />
+                {option.label}
+              </label>
+            );
+          })}
+        </div>
+      </Row>
+    );
+  };
 
   const parcel = shipment ?? { ...order, handoverAt: order.handoverAt ?? order.receivedAt };
   const stepButtonClass =
@@ -546,12 +585,12 @@ export function ShipmentQcFormCard({
                 hint={
                   quantityGap !== 0 ? (
                     <span className="font-semibold text-amber-800">
-                      Qty {quantityGap > 0 ? 'lebih' : 'kurang'} {Math.abs(quantityGap)} pcs dari sistem.
+                      Qty {quantityGap > 0 ? 'lebih' : 'kurang'} {Math.abs(quantityGap)} qty dari sistem.
                     </span>
                   ) : shipment?.shipmentType === 'SUPPLEMENTARY' ? (
                     'Hitung juga barang dari kedatangan sebelumnya.'
                   ) : (
-                    `Target di sistem: ${systemQuantity} pcs`
+                    `Target di sistem: ${systemQuantity} qty`
                   )
                 }
               >
@@ -588,11 +627,72 @@ export function ShipmentQcFormCard({
                         <Plus className="w-4 h-4" />
                       </button>
                     </div>
-                    <span>dari {systemQuantity} pcs di sistem</span>
+                    <span>dari {systemQuantity} qty di sistem</span>
                   </div>
                   {quantity.trim() && <FieldError message={errors.physicalQuantity} />}
+                  {!showPcs && (
+                    <button
+                      type="button"
+                      onClick={() => setPcsOpened(true)}
+                      className="mt-2 inline-flex items-center gap-1 rounded text-[13px] font-medium text-[#0A66C2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A66C2]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Isi per qty lebih dari 1 pcs
+                    </button>
+                  )}
                 </div>
               </Row>
+
+              {showPcs && (
+                <Row
+                  label={<>Isi (pcs) <span className="font-normal text-slate-500">(opsional)</span></>}
+                  hint={
+                    pcsDifference !== 0 ? (
+                      <span className="font-semibold text-amber-800">
+                        {pcsDifference > 0 ? 'Lebih' : 'Kurang'} {Math.abs(pcsDifference)} pcs dari {expectedPcs}.
+                      </span>
+                    ) : expectedPcs !== null ? (
+                      `Seharusnya ${expectedPcs} pcs untuk ${Number(quantity)} qty.`
+                    ) : (
+                      'Contoh: 1 box berisi 12 pcs. Lihat nama produknya.'
+                    )
+                  }
+                >
+                  <div>
+                    <div className="flex flex-wrap items-end gap-3 text-[13px] text-slate-600">
+                      {QC_PCS_FIELDS.map(({ key, label }) => (
+                        <label key={key} className="space-y-1">
+                          <span className="block">{label}{key === 'pcsPerQty' && ' (seharusnya)'}</span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={key === 'pcsPerQty' ? 2 : 1}
+                            autoFocus={pcsOpened && key === 'pcsPerQty'}
+                            value={values[key]}
+                            onChange={(e) => update({ [key]: e.target.value })}
+                            className="block w-36 h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]"
+                          />
+                        </label>
+                      ))}
+                      <button
+                        type="button"
+                        aria-label="Hapus isian pcs"
+                        onClick={() => {
+                          setPcsOpened(false);
+                          update({ pcsPerQty: '', physicalPcs: '' });
+                        }}
+                        className="h-10 px-2 inline-flex items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A66C2]"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {shipment?.shipmentType === 'SUPPLEMENTARY' && (
+                      <p className="mt-2 text-[13px] text-slate-600">Hitung juga pcs dari kedatangan sebelumnya.</p>
+                    )}
+                    {QC_PCS_FIELDS.map(({ key }) => values[key].trim() && <FieldError key={key} message={errors[key]} />)}
+                  </div>
+                </Row>
+              )}
 
               {IDENTITY_FIELDS.map(checkRow)}
 
@@ -787,7 +887,7 @@ export function ShipmentQcFormCard({
             </div>
 
             <dl className="space-y-2">
-              <SummaryRow label="Qty di sistem">{systemQuantity} pcs</SummaryRow>
+              <SummaryRow label="Qty di sistem">{systemQuantity} qty</SummaryRow>
               <SummaryRow label="No. Order Id-item">
                 <span className="font-mono">{order.orderItemId || '—'}</span>
               </SummaryRow>
@@ -799,7 +899,7 @@ export function ShipmentQcFormCard({
               <SummaryRow label={isReQc ? 'Diserahkan SC' : 'Waktu Tiba'}>{arrivedAt.format(new Date(parcel.handoverAt))}</SummaryRow>
               {completeChecks.success && (
                 <SummaryRow label="Grade dari hasil cek">
-                  <GradeBadge grade={gradeFromChecks(completeChecks.data, systemQuantity)} />
+                  <GradeBadge grade={gradeFromChecks(completeChecks.data, systemQuantity, pcs)} />
                 </SummaryRow>
               )}
             </dl>

@@ -8,6 +8,7 @@ import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { formatKg } from '@/lib/surat-jalan';
 import type { WarehouseManifestView } from '@/types/views';
+import { PcsNote } from '@/components/ui/pcs-note';
 
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 
@@ -73,7 +74,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                         {r.productName} <span className="font-mono text-[10px] text-slate-500">{r.sku}</span>
                         <ScNote note={r.scNotes} />
                       </td>
-                      <td className="py-2 px-4">{r.quantity}</td>
+                      <td className="py-2 px-4">{r.quantity}<PcsNote item={r} /></td>
                       <td className="py-2 px-4 font-semibold">{r.storage ?? '-'}</td>
                       <td className="py-2 px-4 whitespace-nowrap">{r.isFirstOfRma ? formatKg(r.weightKg) : ''}</td>
                     </tr>

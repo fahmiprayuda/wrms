@@ -10,17 +10,19 @@ export const canReceiveForSc = (user: { id: string; role: string }, handedOverBy
 
 export const OWN_MANIFEST_MESSAGE = 'Barang ini Anda serahkan sendiri, jadi harus dicocokkan petugas lain.';
 
-export const MISMATCH_REASONS = ['QTY', 'ITEM', 'WEIGHT'] as const;
+export const MISMATCH_REASONS = ['QTY', 'PCS', 'ITEM', 'WEIGHT'] as const;
 export type MismatchReason = (typeof MISMATCH_REASONS)[number];
 
 export const MISMATCH_REASON_LABELS: Record<MismatchReason, string> = {
     QTY: 'Qty beda',
+    PCS: 'Isi beda',
     ITEM: 'Barang beda',
     WEIGHT: 'Berat beda',
 };
 
 const orderId = z.string().min(1, 'ID RMA wajib diisi.');
 const countedQty = z.number().int('Qty harus bilangan bulat.').nonnegative('Qty tidak boleh negatif.');
+const countedPcs = z.number().int('Isi harus bilangan bulat.').nonnegative('Isi tidak boleh negatif.');
 const reweighedKg = z
     .number()
     .positive('Berat timbang ulang harus lebih dari 0.')
@@ -30,18 +32,23 @@ const note = (message: string) =>
     z.string().trim().min(1, message).max(MAX_NOTE_LENGTH, `Catatan maksimal ${MAX_NOTE_LENGTH} karakter.`);
 
 export const checklistEntrySchema = z.discriminatedUnion('result', [
-    z.object({ result: z.literal('MATCH'), orderId, countedQty }),
+    /** `countedPcs` diisi bila QC mencatat isinya, supaya perubahan QC selama checklist ketahuan. */
+    z.object({ result: z.literal('MATCH'), orderId, countedQty, countedPcs: countedPcs.nullish() }),
     z
         .object({
             result: z.literal('MISMATCH'),
             orderId,
             reasons: z.array(z.enum(MISMATCH_REASONS)).min(1, 'Pilih minimal satu jenis selisih.'),
             countedQty: countedQty.optional(),
+            countedPcs: countedPcs.optional(),
             reweighedKg: reweighedKg.optional(),
             note: note('Catatan selisih wajib diisi.'),
         })
         .refine((e) => !e.reasons.includes('QTY') || e.countedQty !== undefined, {
             message: 'Isi qty fisik untuk selisih qty.',
+        })
+        .refine((e) => !e.reasons.includes('PCS') || e.countedPcs !== undefined, {
+            message: 'Isi jumlah pcs hasil hitungan untuk selisih isi.',
         })
         .refine((e) => !e.reasons.includes('WEIGHT') || e.reweighedKg !== undefined, {
             message: 'Isi hasil timbang ulang untuk selisih berat.',
@@ -67,6 +74,7 @@ export const completeChecklistSchema = z.object({
 export const resolveDiscrepancySchema = z.object({
     orderId,
     countedQty,
+    countedPcs: countedPcs.optional(),
     reweighedKg: reweighedKg.optional(),
     note: note('Catatan penyelesaian wajib diisi.'),
 });
@@ -78,10 +86,22 @@ export interface ChecklistOutcome {
     notes: string | null;
 }
 
+/** Data RMA yang dicocokkan SC. `physicalPcs` null berarti QC tidak mencatat isinya. */
+export interface ChecklistExpectation {
+    quantity: number;
+    physicalPcs: number | null;
+    weightKg: number | null;
+}
+
+/** Centang "cocok" yang tersimpan di browser tidak berlaku lagi setelah QC mengubah qty atau isinya. */
+export const isStaleMatch = (entry: ChecklistEntry, expected: ChecklistExpectation) =>
+    entry.result === 'MATCH' &&
+    (entry.countedQty !== expected.quantity || (entry.countedPcs ?? null) !== expected.physicalPcs);
+
 /** `entry` kosong berarti RMA tidak dicentang, yaitu fisiknya tidak ditemukan. */
 export function judgeChecklistEntry(
     rmaNumber: string,
-    expected: { quantity: number; weightKg: number | null },
+    expected: ChecklistExpectation,
     entry: ChecklistEntry | undefined
 ): ChecklistOutcome {
     if (!entry) {
@@ -98,13 +118,23 @@ export function judgeChecklistEntry(
                 `RMA ${rmaNumber}: qty fisik ${entry.countedQty} tidak sama dengan data ${expected.quantity}. Tandai sebagai selisih.`
             );
         }
+        if (isStaleMatch(entry, expected)) {
+            throw new Error(
+                `RMA ${rmaNumber}: data isi dari QC sekarang ${expected.physicalPcs === null ? 'kosong' : `${expected.physicalPcs} pcs`}. ` +
+                    'Muat ulang halaman, lalu cek lagi isinya.'
+            );
+        }
         return { status: 'MATCHED', actualQty: entry.countedQty, actualWeightKg: null, notes: null };
+    }
+    if (entry.reasons.includes('PCS') && expected.physicalPcs === null) {
+        throw new Error(`RMA ${rmaNumber} tidak punya data isi (pcs), jadi isinya tidak bisa dibandingkan.`);
     }
     if (entry.reasons.includes('WEIGHT') && expected.weightKg === null) {
         throw new Error(`RMA ${rmaNumber} tidak ditimbang saat diserahkan, jadi beratnya tidak bisa dibandingkan.`);
     }
     const details = entry.reasons.map((reason) => {
         if (reason === 'QTY') return `Qty: data ${expected.quantity}, fisik ${entry.countedQty}`;
+        if (reason === 'PCS') return `Isi: data ${expected.physicalPcs} pcs, fisik ${entry.countedPcs} pcs`;
         if (reason === 'WEIGHT') return `Berat: data ${expected.weightKg} kg, timbang ulang ${entry.reweighedKg} kg`;
         return MISMATCH_REASON_LABELS[reason];
     });

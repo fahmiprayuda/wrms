@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2, ScanBarcode, X } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
+import { PcsNote } from '@/components/ui/pcs-note';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
     addItems,
@@ -386,7 +387,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                         <tr key={row.itemId} className={clsx('align-top', !bin && 'bg-amber-50/60')}>
                                             <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">{item.rmaNumber}</td>
                                             <ProductCell item={item} />
-                                            <td className="py-2.5 px-3 font-bold">{item.quantity}</td>
+                                            <td className="py-2.5 px-3 font-bold">{item.quantity}<PcsNote item={item} /></td>
                                             <td className="py-2.5 px-3 whitespace-nowrap">{item.storage ?? '-'}</td>
                                             <NotesCell item={item} />
                                             <td className="py-2.5 px-3 min-w-52">
@@ -508,7 +509,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                         {!item.graded && <div className="font-sans font-medium text-amber-800">Belum dinilai QC</div>}
                                     </td>
                                     <ProductCell item={item} />
-                                    <td className="py-2.5 px-3 font-bold">{item.quantity}</td>
+                                    <td className="py-2.5 px-3 font-bold">{item.quantity}<PcsNote item={item} /></td>
                                     <td className="py-2.5 px-3 whitespace-nowrap">{item.storage ?? '-'}</td>
                                     <NotesCell item={item} />
                                 </tr>

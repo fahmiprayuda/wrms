@@ -271,7 +271,7 @@ export function StorageConfigClientView({ initialBins }: { initialBins: Bin[] })
                             <th className="py-2 px-3">Label</th>
                             <th className="py-2 px-3">Kategori</th>
                             <th className="py-2 px-3">Zona/Rak/Level</th>
-                            <th className="py-2 px-3">Isi (unit)</th>
+                            <th className="py-2 px-3">Qty tersimpan</th>
                             <th className="py-2 px-3 text-right">Aksi</th>
                         </tr>
                     </thead>

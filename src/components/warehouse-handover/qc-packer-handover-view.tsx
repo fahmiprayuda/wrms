@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DispositionBadge } from '@/components/ui/badge';
+import { PcsNote } from '@/components/ui/pcs-note';
 import type { PackerManifestSummary } from '@/lib/packer-manifest';
+import type { QtyWithPcs } from '@/lib/units';
 
 interface StaffOption {
     id: string;
@@ -28,11 +30,10 @@ interface StaffOption {
     role: string;
 }
 
-interface PackerItemRow {
+interface PackerItemRow extends QtyWithPcs {
     id: string;
     sku: string;
     productName: string;
-    quantity: number;
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
     packerReceivedAt?: string | Date | null;
     dispositionActions?: Array<{ actionType: string }>;
@@ -443,7 +444,7 @@ function ItemTable({
                                 <div className="font-medium text-slate-800">{item.productName}</div>
                                 <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
                             </td>
-                            <td className="py-2 px-3">{item.quantity}</td>
+                            <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
                             <td className="py-2 px-3">
                                 {item.dispositionActions?.[0] ? (
                                     <DispositionBadge action={item.dispositionActions[0].actionType as never} />

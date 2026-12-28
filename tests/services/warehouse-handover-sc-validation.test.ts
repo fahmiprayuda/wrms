@@ -4,6 +4,7 @@ import {
     completeChecklistSchema,
     effectiveWeightKg,
     isScPending,
+    isStaleMatch,
     judgeChecklistEntry,
     resolveDiscrepancySchema,
 } from '@/lib/sc-checklist';
@@ -58,7 +59,7 @@ describe('catatan SC (Issue #99)', () => {
 });
 
 describe('judgeChecklistEntry', () => {
-    const expected = { quantity: 2, weightKg: 7 };
+    const expected = { quantity: 2, physicalPcs: null, weightKg: 7 };
 
     it('RMA cocok diterima', () => {
         expect(judgeChecklistEntry('RMA1', expected, match)).toMatchObject({ status: 'MATCHED', actualQty: 2, notes: null });
@@ -86,11 +87,42 @@ describe('judgeChecklistEntry', () => {
     });
 });
 
+describe('isi per qty (Issue #115)', () => {
+    const expected = { quantity: 2, physicalPcs: 18, weightKg: null };
+    const pcsMismatch = { ...mismatch, reasons: ['PCS' as const], countedPcs: 17, note: 'plastiknya sobek' };
+
+    it('selisih isi mencatat angka QC dan hasil hitung SC', () => {
+        const outcome = judgeChecklistEntry('RMA1', expected, pcsMismatch);
+        expect(outcome).toMatchObject({ status: 'DISCREPANCY', actualQty: null });
+        expect(outcome.notes).toBe('Isi: data 18 pcs, fisik 17 pcs. Catatan: plastiknya sobek');
+        expect(parses({ ...pcsMismatch, countedPcs: undefined })).toBe(false);
+        expect(parses(pcsMismatch)).toBe(true);
+    });
+
+    it('barang tanpa data isi tidak bisa ditandai isi beda', () => {
+        expect(() => judgeChecklistEntry('RMA1', { ...expected, physicalPcs: null }, pcsMismatch)).toThrow(/tidak punya data isi/);
+    });
+
+    it('centang cocok tidak berlaku lagi setelah QC mengubah qty atau isinya', () => {
+        const checked = { ...match, countedPcs: 18 };
+        expect(judgeChecklistEntry('RMA1', expected, checked).status).toBe('MATCHED');
+        expect(isStaleMatch(checked, expected)).toBe(false);
+        expect(isStaleMatch(pcsMismatch, { ...expected, physicalPcs: 20 })).toBe(false);
+        for (const changed of [{ physicalPcs: 20 }, { physicalPcs: null }, { quantity: 3 }]) {
+            expect(isStaleMatch(checked, { ...expected, ...changed })).toBe(true);
+        }
+        expect(() => judgeChecklistEntry('RMA1', { ...expected, physicalPcs: 20 }, checked)).toThrow(/sekarang 20 pcs/);
+        expect(() => judgeChecklistEntry('RMA1', { ...expected, physicalPcs: null }, checked)).toThrow(/sekarang kosong/);
+        // Centang dari halaman yang dibuka sebelum isinya dicatat.
+        expect(() => judgeChecklistEntry('RMA1', expected, match)).toThrow(/sekarang 18 pcs/);
+    });
+});
+
 describe('berat opsional (Issue #94)', () => {
     it('RMA yang tidak ditimbang tidak bisa ditandai berat beda', () => {
         const weight = { ...mismatch, reasons: ['WEIGHT' as const], reweighedKg: 1 };
-        expect(() => judgeChecklistEntry('RMA1', { quantity: 2, weightKg: null }, weight)).toThrow(/tidak ditimbang/);
-        expect(judgeChecklistEntry('RMA1', { quantity: 2, weightKg: null }, match).status).toBe('MATCHED');
+        expect(() => judgeChecklistEntry('RMA1', { quantity: 2, physicalPcs: null, weightKg: null }, weight)).toThrow(/tidak ditimbang/);
+        expect(judgeChecklistEntry('RMA1', { quantity: 2, physicalPcs: null, weightKg: null }, match).status).toBe('MATCHED');
     });
 
     it('serah terima menerima berat kosong dan menolak berat di luar batas', () => {

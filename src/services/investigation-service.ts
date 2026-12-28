@@ -1,5 +1,6 @@
 import type { Prisma, ShipmentType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { qtySelect } from '@/lib/units';
 import {
     CUSTODY_AUDIT_ACTIONS,
     CUSTODY_EVENT_LABELS,
@@ -277,7 +278,7 @@ const orderSelect = {
     qcHandoverManifestId: true,
     shipments: { select: { id: true, trackingNumber: true, qcHandoverManifestId: true } },
 } satisfies Prisma.ReturnOrderSelect;
-const itemSelect = { id: true, sku: true, productName: true, quantity: true, previousItemId: true } satisfies Prisma.ReturnItemSelect;
+const itemSelect = { id: true, sku: true, productName: true, ...qtySelect, previousItemId: true } satisfies Prisma.ReturnItemSelect;
 
 /** Barang atau paket yang diinvestigasi, beserta RMA-nya. */
 const subjectInclude = {
@@ -367,7 +368,13 @@ export class InvestigationService {
                 source,
                 rmaNumber: order.rmaNumber,
                 trackingNumber: shipment?.trackingNumber ?? order.trackingNumber,
-                item: item && { sku: item.sku, productName: item.productName, quantity: item.quantity },
+                item: item && {
+                    sku: item.sku,
+                    productName: item.productName,
+                    quantity: item.quantity,
+                    pcsPerQty: item.pcsPerQty,
+                    physicalPcs: item.physicalPcs,
+                },
                 shipment: shipment && { shipmentSeq: shipment.shipmentSeq, shipmentType: shipment.shipmentType },
                 timeline,
                 responsible,
