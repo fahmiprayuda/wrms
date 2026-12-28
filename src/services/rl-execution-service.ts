@@ -20,6 +20,8 @@ import { startOfWibDay } from '@/lib/wib';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { openInvestigationWithinTx } from '@/services/investigation-service';
 import { positionInclude, positionOf } from '@/services/inventory-service';
+import { boxWorkProblem } from '@/lib/sc-box';
+import { assertBoxTickets, assertWholeBoxes, boxMembersWithinTx, leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
 import { ensureFirstArrival } from '@/services/qc-rejection-service';
 import { leaveStockControlWithinTx, relocateStayWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
@@ -109,12 +111,24 @@ export class RlExecutionService {
         return await prisma.$transaction(async (tx) => {
             const ticket = await loadTicket(tx, ticketId);
             assertStep(ticket, 'RELOCATE');
+            const contents = (await loadBoxes([ticket.returnItem], tx)).get(ticket.returnItem.scBoxId ?? '');
+            const problem = contents && boxWorkProblem(contents.members);
+            if (problem) throw new Error(problem);
             if (command.binCode.toLowerCase() !== ticket.destinationBin?.code.toLowerCase()) {
                 throw new Error(`Bin tidak sesuai. Tiket ini meminta bin ${ticket.destinationBin?.code ?? '-'}.`);
             }
-            await moveToBin(tx, ticket, command.binCode, userId, await resolvePicWithinTx(tx, command.picId, userId));
-            await closeTicket(tx, ticket, userId);
-            return ticket.ticketNumber;
+            const picId = await resolvePicWithinTx(tx, command.picId, userId);
+            // Barang satu box pindah bersama, jadi tiket isi box yang lain ikut selesai.
+            const boxTicketIds = contents ? (await boxMembersWithinTx(tx, [ticket.returnItemId])).map((m) => m.instructions[0].id) : [ticket.id];
+            const done: string[] = [];
+            for (const id of boxTicketIds) {
+                const member = await loadTicket(tx, id);
+                assertStep(member, 'RELOCATE');
+                await moveToBin(tx, member, command.binCode, userId, picId);
+                await closeTicket(tx, member, userId);
+                done.push(member.ticketNumber);
+            }
+            return done.join(', ');
         });
     }
 
@@ -131,6 +145,8 @@ export class RlExecutionService {
                 tickets.push(ticket);
             }
             const itemIds = tickets.map((t) => t.returnItemId);
+            await assertWholeBoxes(tx, itemIds, 'Serahkan ke Packer');
+            await assertBoxTickets(tx, itemIds);
             const { count } = await tx.returnItem.updateMany({
                 where: { id: { in: itemIds }, packingStatus: 'NOT_APPLICABLE', outboundReleasedAt: null },
                 data: { packingStatus: 'PENDING_PACKING' },
@@ -180,17 +196,23 @@ export class RlExecutionService {
                 },
             });
 
-            for (const pick of picks) {
-                const { ticket, item, rmaNumber } = await loadPick(tx, pick.ticketId);
+            const loaded = [];
+            for (const pick of picks) loaded.push({ pick, ...(await loadPick(tx, pick.ticketId)) });
+            const itemIds = loaded.map((l) => l.item.id);
+            await assertWholeBoxes(tx, itemIds, 'Ambil dan serahkan');
+
+            for (const { pick, ticket, item, rmaNumber } of loaded) {
                 const { returnOrderId } = item;
                 await ensureFirstArrival(tx, returnOrderId);
                 const shipments = await tx.returnShipment.findMany({ where: { returnOrderId }, orderBy: { shipmentSeq: 'asc' } });
 
                 if (pick.method === 'SCAN') {
-                    if (![rmaNumber, ...awbsOf(item.returnOrder)].some((code) => isSameCode(code, pick.scannedCode!))) {
-                        throw new Error(`Kode scan "${pick.scannedCode}" tidak cocok dengan ${rmaNumber}.`);
-                    }
-                    await assertNotSharedAwb(tx, pick.scannedCode!, rmaNumber);
+                    // Satu scan berlaku untuk seluruh isi box (Issue #123).
+                    const owner = [{ item, rmaNumber }, ...loaded.filter((l) => l.item.scBoxId !== null && l.item.scBoxId === item.scBoxId)].find(
+                        (l) => [l.rmaNumber, ...awbsOf(l.item.returnOrder)].some((code) => isSameCode(code, pick.scannedCode!))
+                    );
+                    if (!owner) throw new Error(`Kode scan "${pick.scannedCode}" tidak cocok dengan ${rmaNumber}.`);
+                    await assertNotSharedAwb(tx, pick.scannedCode!, owner.rmaNumber);
                 }
 
                 // Syarat di klausa update supaya tiket yang baru dibatalkan RL tidak ikut terserahkan.
@@ -218,6 +240,7 @@ export class RlExecutionService {
                         rlInstructionId: ticket.id,
                         trackingNumber: lastArrival.trackingNumber,
                         courierName: lastArrival.courierName,
+                        boxId: item.scBoxId,
                         handoverAt: now,
                         qcHandoverAt: now,
                         receivedById: userId,
@@ -239,6 +262,7 @@ export class RlExecutionService {
                     userId
                 );
             }
+            await leaveBoxWithinTx(tx, itemIds);
             return { id: manifest.id, manifestNumber: manifest.manifestNumber, count: picks.length };
         }, { timeout: 60_000 });
     }
@@ -252,6 +276,8 @@ export class RlExecutionService {
             await lockTicketOrders(tx, [ticketId]);
             const { item, rmaNumber } = await loadPick(tx, ticketId);
             await openInvestigationWithinTx(tx, { returnItemId: item.id, source: 'PICKING', notes, openedById: userId });
+            // Isi box yang lain tetap bisa diambil.
+            await leaveBoxWithinTx(tx, [item.id]);
             return { rmaNumber };
         });
     }

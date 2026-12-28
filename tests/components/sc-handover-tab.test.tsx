@@ -5,7 +5,7 @@ import { RoleProvider } from '@/components/ui/action-gate';
 import { ScHandoverTab } from '@/components/warehouse-handover/sc-handover-tab';
 import type { ReadyScOrder } from '@/types/views';
 
-const entry = (n: number): ReadyScOrder => ({
+const entry = (n: number, over: Partial<ReadyScOrder> = {}): ReadyScOrder => ({
   orderId: `o${n}`,
   rmaNumber: `RMA100${n}`,
   awbs: [`AWB${n}`],
@@ -17,13 +17,16 @@ const entry = (n: number): ReadyScOrder => ({
   arrivalCount: 1,
   inspectedAt: new Date('2026-12-27T03:00:00Z'),
   inspectorName: 'QC',
+  boxId: null,
+  arrivalBoxId: null,
+  ...over,
 });
 const entries = [entry(1), entry(2), entry(3)];
 
-const open = (role = 'QC_INSPECTOR') =>
+const open = (role = 'QC_INSPECTOR', rows = entries) =>
   render(
     <RoleProvider role={role}>
-      <ScHandoverTab entries={entries} receivers={[{ id: 'u1', name: 'Budi' }]} onDone={() => {}} />
+      <ScHandoverTab entries={rows} receivers={[{ id: 'u1', name: 'Budi' }]} onDone={() => {}} />
     </RoleProvider>
   );
 const weight = (n: number) => screen.getByLabelText(`Berat RMA100${n} (kg)`) as HTMLInputElement;
@@ -122,5 +125,42 @@ describe('ScHandoverTab (Issue #99)', () => {
       expect(el).toBeDisabled();
     }
     expect(screen.getByLabelText('Cari di daftar')).toBeEnabled();
+  });
+});
+
+describe('ScHandoverTab: satu box (Issue #123)', () => {
+  const arrived = [entry(1, { arrivalBoxId: 'box' }), entry(2, { arrivalBoxId: 'box' }), entry(3)];
+  const setBox = (n: number, option: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Ubah box RMA100${n}` }));
+    const select = screen.getByLabelText(`Box RMA100${n}`) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: [...select.options].find((o) => o.text === option)!.value } });
+  };
+  async function submitted() {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: 'Manifest dibuat.' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    fireEvent.change(screen.getByLabelText('Penerima Stock Control'), { target: { value: 'u1' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Serahkan \(/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ya, Serahkan' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    vi.unstubAllGlobals();
+    return JSON.parse(fetchMock.mock.lastCall![1].body).boxes;
+  }
+
+  it('RMA yang datang satu box dan diserahkan bersama otomatis bertanda', async () => {
+    open('QC_INSPECTOR', arrived);
+    fireEvent.click(tick(1));
+    expect(screen.queryByText(/^Box /)).toBeNull();
+    fireEvent.click(tick(2));
+    expect(screen.getByText('Box 1/2')).toBeInTheDocument();
+    expect(await submitted()).toEqual([['o1', 'o2']]);
+  });
+
+  it('QC bisa memisahkan dan menggabungkan', async () => {
+    open('QC_INSPECTOR', arrived);
+    fireEvent.click(all());
+    setBox(1, 'Box sendiri');
+    expect(screen.queryByText(/^Box /)).toBeNull();
+    setBox(3, 'Satu box dengan RMA1002');
+    expect(await submitted()).toEqual([['o2', 'o3']]);
   });
 });

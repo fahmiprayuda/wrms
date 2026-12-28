@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { BoxTag } from '@/components/ui/box-cell';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { withBoxmates, type ScBox } from '@/lib/sc-box';
 import { boxName, groupBoxes, type Box, type BoxedItem } from '@/lib/koli';
 import { destinationText, originText, type ShipOutItem } from '@/lib/ship-out';
 import type { QtyWithPcs } from '@/lib/units';
@@ -37,6 +39,8 @@ interface ReturnItemRow extends QtyWithPcs, ShipOutItem {
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
 }
 type PackedItemRow = ReturnItemRow & BoxedItem;
+/** `box` adalah tanda satu box dari Stock Control (Issue #123). */
+type ReadyItemRow = ReturnItemRow & { box: ScBox | null };
 
 interface IncomingManifest {
     id: string;
@@ -52,7 +56,7 @@ interface PackerClientViewProps {
     initialIncomingManifests: IncomingManifest[];
     currentUserId: string | null;
     canConfirmAny: boolean;
-    initialReadyToPack: ReturnItemRow[];
+    initialReadyToPack: ReadyItemRow[];
     initialPacked: PackedItemRow[];
     outboundStaff: StaffOption[];
 }
@@ -125,11 +129,11 @@ export function PackerClientView({
         [packed, search]
     );
 
-    function toggleSelect(id: string) {
+    // RMA satu box dari Stock Control ikut tercentang. Packer tetap boleh melepasnya satu per satu.
+    function toggleSelect(item: ReadyItemRow) {
         setSelected((prev) => {
             const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
+            if (!next.delete(item.id)) withBoxmates([item], readyToPack).forEach((i) => next.add(i.id));
             return next;
         });
     }
@@ -485,7 +489,12 @@ export function PackerClientView({
             {tab === 'ready-to-pack' && (
                 <fieldset disabled={!canAct} className="min-w-0 space-y-3">
                     <div className="border border-slate-200 rounded-md overflow-hidden">
-                        <ItemTable items={filtered} isPicked={(i) => selected.has(i.id)} onToggle={(i) => toggleSelect(i.id)} />
+                        <ItemTable
+                            items={filtered}
+                            isPicked={(i) => selected.has(i.id)}
+                            onToggle={toggleSelect}
+                            rmaNote={(i) => <BoxTag box={i.box} rmaNumber={i.returnOrder.rmaNumber} />}
+                        />
                     </div>
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
                         <input
@@ -583,6 +592,7 @@ function ItemTable<T extends ReturnItemRow>({
     isPicked,
     onToggle,
     boxOrder,
+    rmaNote,
     receipt,
 }: {
     items: T[];
@@ -590,6 +600,8 @@ function ItemTable<T extends ReturnItemRow>({
     onToggle: (item: T) => void;
     /** Menampilkan kolom Isi Box, misalnya "2/3". */
     boxOrder?: (item: T) => string;
+    /** Keterangan di bawah No RMA. */
+    rmaNote?: (item: T) => React.ReactNode;
     /** Menampilkan kolom Status dan centang semua, untuk penerimaan manifest. */
     receipt?: { isPending: (item: T) => boolean; onToggleAll: () => void };
 }) {
@@ -650,7 +662,10 @@ function ItemTable<T extends ReturnItemRow>({
                                     />
                                 </td>
                                 {boxOrder && <td className="py-2 px-3 font-mono font-semibold text-slate-700">{boxOrder(item)}</td>}
-                                <td className="py-2 px-3 font-mono text-[11px] break-words">{item.returnOrder.rmaNumber}</td>
+                                <td className="py-2 px-3 font-mono text-[11px] break-words">
+                                    {item.returnOrder.rmaNumber}
+                                    {rmaNote?.(item)}
+                                </td>
                                 <td className="py-2 px-3 break-words">
                                     <div className="font-medium text-slate-800">{item.productName}</div>
                                     <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>

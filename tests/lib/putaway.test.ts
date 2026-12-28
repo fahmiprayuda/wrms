@@ -32,6 +32,7 @@ const item = (n: number, over = {}) => ({
     graded: true,
     storage: 'Notmatch',
     binType: 'NOT_MATCH',
+    box: null,
     ...over,
 });
 const context: Parameters<typeof applyScan>[2] = { items: [1, 2, 3].map((n) => item(n)), bins, awbPackages: [] };
@@ -211,5 +212,18 @@ describe('putawaySchema', () => {
         expect(putawaySchema.safeParse({ items: [row] }).success).toBe(true);
         expect(putawaySchema.safeParse({ items: [] }).success).toBe(false);
         expect(putawaySchema.safeParse({ items: [row, row] }).success).toBe(false);
+    });
+});
+
+describe('putaway satu box (Issue #123)', () => {
+    const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
+    const boxed = { ...context, items: [item(1, { box }), item(2, { box }), item(3)] };
+
+    it('scan satu RMA membawa seluruh isi box ke bin yang sama', () => {
+        expect(scan(['NOM-01-01-01', 'RMA2'], boxed).draft.rows).toEqual([
+            { itemId: 'i1', rmaNumber: 'RMA1', binId: 'NOM-01-01-01' },
+            { itemId: 'i2', rmaNumber: 'RMA2', binId: 'NOM-01-01-01' },
+        ]);
+        expect(scan(['RMA3'], boxed).draft.rows).toHaveLength(1);
     });
 });

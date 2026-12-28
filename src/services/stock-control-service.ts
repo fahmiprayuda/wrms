@@ -3,6 +3,8 @@ import type { BinType, Prisma } from '@prisma/client';
 import { picProblem, type PicOption } from '@/lib/pic';
 import { WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
+import type { ScBox } from '@/lib/sc-box';
+import { loadBoxes } from '@/services/sc-box-service';
 import { stayNote, stayStorage, STAY_VIEWS, type StayExit, type StayFilter, type StayView } from '@/lib/stock-control';
 import type { QtyWithPcs } from '@/lib/units';
 
@@ -92,12 +94,12 @@ export function stayWhere({ view, q, from, to }: StayFilter): Prisma.StockContro
 }
 
 const recapInclude = {
-    returnItem: { select: { sku: true, productName: true, returnOrder: { select: { rmaNumber: true, orderItemId: true } } } },
+    returnItem: { select: { sku: true, productName: true, scBoxId: true, returnOrder: { select: { rmaNumber: true, orderItemId: true } } } },
     picIn: { select: { name: true } },
     picOut: { select: { name: true } },
 } satisfies Prisma.StockControlStayInclude;
 
-const toRow = (stay: Prisma.StockControlStayGetPayload<{ include: typeof recapInclude }>) => ({
+const toRow = (stay: Prisma.StockControlStayGetPayload<{ include: typeof recapInclude }>, box: ScBox | null) => ({
     id: stay.id,
     rmaNumber: stay.returnItem.returnOrder.rmaNumber,
     orderItemId: stay.returnItem.returnOrder.orderItemId,
@@ -112,6 +114,8 @@ const toRow = (stay: Prisma.StockControlStayGetPayload<{ include: typeof recapIn
     exitedAt: stay.exitedAt,
     picOut: stay.picOut?.name ?? '',
     note: stayNote(stay),
+    /** Tanda satu box yang berlaku sekarang, jadi hanya untuk barang yang masih di SC (Issue #123). */
+    box: stay.exitedAt ? null : box,
 });
 export type RecapRow = ReturnType<typeof toRow>;
 
@@ -133,7 +137,8 @@ export class StockControlService {
             include: recapInclude,
             ...(page ? { skip: (page - 1) * RECAP_PAGE_SIZE, take: RECAP_PAGE_SIZE } : {}),
         });
-        return stays.map(toRow);
+        const boxes = await loadBoxes(stays.map((s) => s.returnItem));
+        return stays.map((stay) => toRow(stay, boxes.get(stay.returnItem.scBoxId ?? '')?.box ?? null));
     }
 
     static async getRecap(filter: StayFilter, requestedPage: number) {

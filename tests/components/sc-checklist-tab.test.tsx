@@ -5,6 +5,9 @@ import { RoleProvider } from '@/components/ui/action-gate';
 import { ScChecklistTab } from '@/components/warehouse-handover/sc-checklist-tab';
 import type { ScChecklistManifest } from '@/types/views';
 
+const router = { refresh: vi.fn() };
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
+
 const manifest = (physicalPcs: number | null): ScChecklistManifest => ({
     id: 'm1',
     manifestNumber: 'SC-MNF-1',
@@ -17,6 +20,7 @@ const manifest = (physicalPcs: number | null): ScChecklistManifest => ({
             rmaNumber: 'RMA1',
             awbs: ['AWB1'],
             isReQc: false,
+            box: null,
             weightKg: null,
             quantity: 1,
             physicalPcs,
@@ -112,5 +116,39 @@ describe('ScChecklistTab: PIC In (Issue #121)', () => {
         fireEvent.click(tick());
         await finish();
         expect(sentPic()).toBe('sc-2');
+    });
+});
+
+describe('ScChecklistTab: satu box (Issue #123)', () => {
+    it('SC membetulkan tanda box dari checklist', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: 'Box diubah.' }) });
+        vi.stubGlobal('fetch', fetchMock);
+        const m = manifest(12);
+        const [first] = m.entries;
+        const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
+        m.entries = [
+            { ...first, box },
+            { ...first, box, orderId: 'o2', rmaNumber: 'RMA2', items: [{ ...first.items[0], id: 'i2' }] },
+            { ...first, orderId: 'o3', rmaNumber: 'RMA3', items: [{ ...first.items[0], id: 'i3' }] },
+        ];
+        render(
+            <RoleProvider role="OPERATOR">
+                <ScChecklistTab manifests={[m]} pics={pics} currentUserId="sc-1" onDone={vi.fn()} />
+            </RoleProvider>
+        );
+        expect(screen.getByText('Box 1/2')).toBeInTheDocument();
+        const change = async (rma: string, option: string) => {
+            fireEvent.click(screen.getByRole('button', { name: `Ubah box ${rma}` }));
+            const select = screen.getByLabelText(`Box ${rma}`) as HTMLSelectElement;
+            fetchMock.mockClear();
+            fireEvent.change(select, { target: { value: [...select.options].find((o) => o.text === option)!.value } });
+            await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+            expect(fetchMock.mock.lastCall![0]).toBe('/api/sc-box');
+            return JSON.parse(fetchMock.mock.lastCall![1].body);
+        };
+        expect(await change('RMA2', 'Box sendiri')).toEqual({ action: 'LEAVE', returnItemId: 'i2' });
+        expect(await change('RMA3', 'Satu box dengan RMA1')).toEqual({ action: 'JOIN', returnItemId: 'i3', withItemId: 'i1' });
+        await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+        vi.unstubAllGlobals();
     });
 });

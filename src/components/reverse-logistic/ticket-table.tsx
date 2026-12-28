@@ -4,8 +4,10 @@ import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { BoxTag } from '@/components/ui/box-cell';
 import { PicSelect } from '@/components/ui/pic-select';
 import type { PicOption } from '@/lib/pic';
+import { withBoxmates, type ScBox } from '@/lib/sc-box';
 import {
   INSTRUCTION_STATUS_LABELS,
   INSTRUCTION_TYPE_LABELS,
@@ -32,6 +34,9 @@ export interface TicketRow {
   sentToQcAt: string | Date | null;
   /** Hanya diisi di antrean SC. */
   inStorage?: boolean;
+  box: ScBox | null;
+  /** Alasan tiket isi box yang sama belum bisa dijalankan bersama. */
+  boxProblem: string | null;
   reQcSentManifestId: string | null;
   reQcReturnManifestId: string | null;
   destinationBin: { code: string } | null;
@@ -54,6 +59,7 @@ const date = (v: string | Date) => new Intl.DateTimeFormat('id-ID', { dateStyle:
 const pickupValue = (t: TicketRow) => (t.scheduledDate ? new Date(t.scheduledDate).toISOString().slice(0, 10) : '');
 
 const stepOf = (t: TicketRow) => nextExecutionStep({ ...t, inStorage: t.inStorage ?? false });
+const canHandToPacker = (t: TicketRow) => stepOf(t) === 'HAND_TO_PACKER' && !t.boxProblem;
 
 export function TicketTable({
   tickets,
@@ -86,9 +92,13 @@ export function TicketTable({
   const rows = tickets.filter((t) => (type === 'ALL' || t.type === type) && (status === 'ALL' || t.status === status));
 
   // Hanya tiket yang masih bisa diserahkan yang dihitung, supaya pilihan lama tidak ikut terkirim.
-  const readyForPacker = picked.filter((id) => tickets.some((t) => t.id === id && stepOf(t) === 'HAND_TO_PACKER'));
+  const readyForPacker = picked.filter((id) => tickets.some((t) => t.id === id && canHandToPacker(t)));
 
-  const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  // Isi satu box diserahkan utuh.
+  const togglePick = (ticket: TicketRow) => {
+    const ids = withBoxmates([ticket], tickets.filter(canHandToPacker)).map((t) => t.id);
+    setPicked((p) => (p.includes(ticket.id) ? p.filter((id) => !ids.includes(id)) : [...new Set([...p, ...ids])]));
+  };
 
   async function send(busyKey: string, url: string, method: string, body: object, hasSlip = false): Promise<boolean> {
     setBusyId(busyKey);
@@ -186,7 +196,10 @@ export function TicketTable({
                   <div className="text-slate-500">{date(t.createdAt)} · {t.createdBy.name}</div>
                 </td>
                 <td className="py-2.5 px-3">
-                  <div className="font-mono">{t.returnItem.returnOrder.rmaNumber}</div>
+                  <div className="font-mono">
+                    {t.returnItem.returnOrder.rmaNumber}
+                    <BoxTag box={t.box} rmaNumber={t.returnItem.returnOrder.rmaNumber} inline />
+                  </div>
                   <div>{t.returnItem.productName}</div>
                   <div className="text-slate-500">
                     {t.returnItem.sku} · {qtyText(t.returnItem)}
@@ -201,6 +214,7 @@ export function TicketTable({
                   {(t.logisticsPartner || t.outboundAwb) && <div>{t.logisticsPartner} {t.outboundAwb}</div>}
                   {t.reason && <div className="text-slate-500">{t.reason}</div>}
                   {t.rejectReason && <div className="text-rose-700">{INSTRUCTION_STATUS_LABELS[t.status]}: {t.rejectReason}</div>}
+                  {t.boxProblem && <div className="max-w-xs text-amber-800">{t.boxProblem}</div>}
                   {t.reQcSentManifestId && <div><PrintLink type="qc-ulang" id={t.reQcSentManifestId} label="Surat jalan ke QC" /></div>}
                   {t.reQcReturnManifestId && <div><PrintLink type="qc-ulang" id={t.reQcReturnManifestId} label="Surat jalan dari QC" /></div>}
                   {edit?.id === t.id && (
@@ -226,18 +240,21 @@ export function TicketTable({
                       <Button size="sm" variant="outline" disabled={busyId === t.id} onClick={() => reject(t.id)}>Tolak</Button>
                     </div>
                   )}
-                  {canAct && mode === 'sc' && stepOf(t) === 'HAND_TO_PACKER' && (
+                  {canAct && mode === 'sc' && canHandToPacker(t) && (
                     <label className="flex items-center gap-1.5">
                       <input
                         type="checkbox"
                         checked={picked.includes(t.id)}
-                        onChange={() => togglePick(t.id)}
+                        onChange={() => togglePick(t)}
                       />
                       Serahkan ke Packer
                     </label>
                   )}
-                  {canAct && mode === 'sc' && stepOf(t) === 'RELOCATE' && (
-                    <Button size="sm" disabled={busyId === t.id} onClick={() => relocate(t.id)}>Pindahkan</Button>
+                  {canAct && mode === 'sc' && stepOf(t) === 'RELOCATE' && !t.boxProblem && (
+                    <Button size="sm" disabled={busyId === t.id} onClick={() => relocate(t.id)}>{t.box ? 'Pindahkan box' : 'Pindahkan'}</Button>
+                  )}
+                  {mode === 'sc' && t.boxProblem && ['HAND_TO_PACKER', 'RELOCATE'].includes(stepOf(t) ?? '') && (
+                    <span className="text-slate-500">Menunggu isi box lain</span>
                   )}
                   {mode === 'sc' && stepOf(t) === 'PICK_FOR_QC' && (
                     <span className="text-slate-500">Lihat daftar QC Ulang di atas</span>

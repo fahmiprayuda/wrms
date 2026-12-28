@@ -6,7 +6,9 @@ import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BoxTag } from '@/components/ui/box-cell';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { withBoxmates } from '@/lib/sc-box';
 import type { InstructionItemRow } from '@/services/rl-instruction-service';
 import { InstructionForm, type InstructionDetails } from './instruction-form';
 import { TicketTable, fieldClass, type TicketRow } from './ticket-table';
@@ -74,6 +76,7 @@ function ItemTable({
               )}
               <td className="py-2 px-3 font-mono">
                 {item.rmaNumber}
+                <BoxTag box={item.box} rmaNumber={item.rmaNumber} inline />
                 <div className="text-slate-500">{item.trackingNumber}</div>
               </td>
               <td className="py-2 px-3">
@@ -154,10 +157,12 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
     });
   };
 
-  const toggle = (item: InstructionItemRow) =>
+  /** Mencentang satu RMA ikut mencentang isi box-nya. Melepas centang hanya untuk RMA itu, lalu form menjelaskan akibatnya. */
+  const toggleIn = (rows: InstructionItemRow[]) => (item: InstructionItemRow) =>
     setSelected((prev) => {
       const next = new Map(prev);
-      if (!next.delete(item.returnItemId)) next.set(item.returnItemId, item);
+      if (next.delete(item.returnItemId)) return next;
+      withBoxmates([item], rows).filter((i) => !i.ineligibleReason).forEach((i) => next.set(i.returnItemId, i));
       return next;
     });
 
@@ -235,7 +240,7 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
           {shown.total > shown.items.length && (
             <p className="text-xs text-slate-500">Menampilkan {shown.items.length} barang terlama dari {shown.total}.</p>
           )}
-          <ItemTable items={shown.items} selected={selected} onToggle={canManage ? toggle : undefined} showAge />
+          <ItemTable items={shown.items} selected={selected} onToggle={canManage ? toggleIn(shown.items) : undefined} showAge />
           {shown.items.length === 0 && (
             <p className="text-xs text-slate-500">
               {waitingFilter === 'GRADED' ? 'Tidak ada barang yang sudah dinilai dan menunggu instruksi.' : 'Semua barang sudah punya instruksi.'}
@@ -258,7 +263,7 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
               <Button type="submit" variant="outline" disabled={busy || query.trim().length < 3}>Cari</Button>
             </form>
             {results && results.length === 0 && <p className="text-xs text-slate-500">Tidak ditemukan.</p>}
-            {results && results.length > 0 && <ItemTable items={results} selected={selected} onToggle={toggle} />}
+            {results && results.length > 0 && <ItemTable items={results} selected={selected} onToggle={toggleIn(results)} />}
           </div>
 
           <div className={card}>

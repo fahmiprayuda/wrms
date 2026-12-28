@@ -2,6 +2,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
+import { loadBoxes } from '@/services/sc-box-service';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { qtySelect } from '@/lib/units';
 
@@ -11,7 +12,7 @@ export class StorageService {
     }
 
     static async getBinContents(binId: string) {
-        return await prisma.returnItem.findMany({
+        const items = await prisma.returnItem.findMany({
             where: { currentBinId: binId, outboundReleasedAt: null },
             orderBy: { createdAt: 'asc' },
             select: {
@@ -21,10 +22,14 @@ export class StorageService {
                 ...qtySelect,
                 tradeType: true,
                 currentGrade: true,
+                packingStatus: true,
+                scBoxId: true,
                 returnOrder: { select: { rmaNumber: true } },
                 instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { ticketNumber: true } },
             },
         });
+        const boxes = await loadBoxes(items);
+        return items.map((item) => ({ ...item, box: boxes.get(item.scBoxId ?? '')?.box ?? null }));
     }
 }
 

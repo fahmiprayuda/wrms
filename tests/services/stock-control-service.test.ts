@@ -34,7 +34,7 @@ describe('stayWhere (Issue #121)', () => {
 describe('export rekap SC', () => {
     const row: RecapRow = {
         id: 's1', rmaNumber: 'RMA1', orderItemId: null, sku: 'SKU1', productName: 'Kaos', quantity: 2, pcsPerQty: null, physicalPcs: null,
-        storage: 'Notmatch · NOM-01-01-01', enteredAt: new Date('2026-12-29T03:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available',
+        storage: 'Notmatch · NOM-01-01-01', enteredAt: new Date('2026-12-29T03:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available', box: null,
     };
     const values = (r: RecapRow) => buildRecapSheet([r])[1].map((cell) => (cell as { value?: unknown } | null)?.value ?? null);
 

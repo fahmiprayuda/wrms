@@ -23,6 +23,7 @@ const item = (rmaNumber: string, over: object = {}) => ({
   physicalPcs: null,
   packingStatus: 'PACKED',
   packerReceivedAt: null,
+  box: null as { id: string; rmaNumbers: string[] } | null,
   returnOrder: { id: `o-${rmaNumber}`, rmaNumber, trackingNumber: `AWB-${rmaNumber}`, tradeType: 'TD' },
   dispositionActions: [{ actionType: 'RETURN_TO_MERCHANT' }],
   instructions: [],
@@ -144,5 +145,19 @@ describe('Tabel Packer (Issue #119)', () => {
     fireEvent.change(screen.getByLabelText('Berat koli (kg)'), { target: { value: '1,5' } });
     fireEvent.click(screen.getByRole('button', { name: /Selesai Dikemas/ }));
     expect(await screen.findByText('Box RMA7 berhasil dikemas.')).toBeInTheDocument();
+  });
+});
+
+describe('PackerClientView: satu box dari SC (Issue #123)', () => {
+  it('centang satu RMA memilih isi box-nya, dan tetap bisa dilepas satu per satu', () => {
+    const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
+    const ready = (rma: string, over: object = {}) => item(rma, { packingStatus: 'READY_TO_PACK', ...over });
+    view({ initialReadyToPack: [ready('RMA1', { box }), ready('RMA2', { box }), ready('RMA3')] });
+    openTab(/Meja Kerja Packing/);
+    const checks = () => ['RMA1', 'RMA2', 'RMA3'].map((r) => (screen.getByLabelText(`Pilih ${r}`) as HTMLInputElement).checked);
+    fireEvent.click(screen.getByLabelText('Pilih RMA2'));
+    expect(checks()).toEqual([true, true, false]);
+    fireEvent.click(screen.getByLabelText('Pilih RMA1'));
+    expect(checks()).toEqual([false, true, false]);
   });
 });

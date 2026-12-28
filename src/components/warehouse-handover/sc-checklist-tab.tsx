@@ -8,6 +8,7 @@ import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { PicSelect } from '@/components/ui/pic-select';
+import { ScBoxEditor } from '@/components/ui/sc-box-editor';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { deniedMessage } from '@/lib/permissions';
@@ -418,7 +419,7 @@ function Checklist({
                     <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50/60 text-slate-600">
                             <tr>
-                                {['Cocok', 'No RMA', 'Produk', 'Qty', 'Berat', 'Storage', 'Notes', ''].map((h) => (
+                                {['Cocok', 'No RMA', 'Produk', 'Qty', 'Berat', 'Storage', 'Box', 'Notes', ''].map((h) => (
                                     <th key={h} className="py-2.5 px-3 font-semibold">{h}</th>
                                 ))}
                             </tr>
@@ -468,6 +469,19 @@ function Checklist({
                                                 </td>
                                             )}
                                             <td className="py-2.5 px-3 font-semibold whitespace-nowrap">{item.storage ?? '-'}</td>
+                                            {index === 0 && (
+                                                <td rowSpan={entry.items.length} className="py-2.5 px-3">
+                                                    <ScBoxEditor
+                                                        itemId={item.id}
+                                                        rmaNumber={entry.rmaNumber}
+                                                        box={entry.box}
+                                                        disabled={readOnly || submitting}
+                                                        options={manifest.entries
+                                                            .filter((e) => e !== entry)
+                                                            .map((e) => ({ id: e.items[0].id, rmaNumber: e.rmaNumber }))}
+                                                    />
+                                                </td>
+                                            )}
                                             <td className="py-2.5 px-3 max-w-56 break-words">
                                                 {item.notes || (index === 0 && notes[entry.orderId] ? null : '-')}
                                                 {index === 0 && <ScNote note={notes[entry.orderId]} />}
@@ -503,14 +517,14 @@ function Checklist({
                                     ))}
                                     {value?.result === 'MISMATCH' && (
                                         <tr>
-                                            <td colSpan={8} className="px-3 pb-2.5 text-rose-800">
+                                            <td colSpan={9} className="px-3 pb-2.5 text-rose-800">
                                                 {value.reasons.map((r) => MISMATCH_REASON_LABELS[r]).join(', ')}: {value.note}
                                             </td>
                                         </tr>
                                     )}
                                     {isOpen && (
                                         <tr>
-                                            <td colSpan={8} className="px-3 py-3 bg-slate-50 border-t border-slate-200">
+                                            <td colSpan={9} className="px-3 py-3 bg-slate-50 border-t border-slate-200">
                                                 {open.form === 'NOTE' ? (
                                                     <NoteForm
                                                         entry={entry}

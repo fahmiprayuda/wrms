@@ -431,3 +431,16 @@
   - **ADR:** tabel ini hanya ditulis lewat `src/services/stock-control-service.ts`, di transaksi yang sama dengan kejadiannya.
   - Migrasi membuat satu baris per barang lama berisi periode terakhirnya di SC. Qty-nya memakai qty sekarang.
   - **Belum:** penanda RMA yang masih satu box di storage, PIC tanpa akun WRMS, serta Order ID dan Order Item sebagai dua kolom.
+
+- **[2026-12-29] Milestone: Penanda RMA yang Masih Satu Box di Stock Control (Issue #123)**:
+  - RMA yang masih satu box fisik di Stock Control bertanda `Box 1/3`, `2/3`, `3/3` di Serahkan ke SC, Checklist SC, Putaway, Storage, Reverse Logistic, Antrean Tiket SC, dan Packer. RMA yang datang satu box dari kurir dan diserahkan bersama otomatis bertanda, dan QC bisa mengubahnya.
+  - Satu box selalu diproses utuh: satu scan atau centang memilih seluruh isinya, dan server menolak putaway, relokasi, serah ke Packer, dan ambil QC Ulang yang tidak lengkap. Relokasi satu box menutup semua tiketnya.
+  - Instruksi RL harus mencakup seluruh isi box dengan jenis, tujuan, logistik, dan bin yang sama. Kalau hanya sebagian yang dikirim, seluruh box dibuatkan QC Ulang, lalu yang dikirim lanjut ke Packer dan sisanya kembali ke SC.
+  - Operator dan Warehouse Lead bisa membetulkan tanda di Checklist SC dan Storage. Perubahannya tercatat di audit log.
+  - **ADR:** tanda box disimpan sebagai kunci bersama `ReturnItem.scBoxId`, tanpa tabel dan tanpa nomor. Terpisah dari `ReturnShipment.boxId` (box dari kurir) dan `Koli` (box kiriman), karena isi box di SC bisa berbeda dari keduanya.
+  - **ADR:** semua isi satu box selalu berada di tahap dan tempat yang sama. RMA yang keluar dari jalur itu (Selisih, tidak ditemukan, dialihkan ke ship-out, dikembalikan Packer, dibawa ke QC, sudah dikemas) dilepas dari box di transaksi yang sama, supaya tidak menahan RMA lain. Box yang tinggal satu RMA tidak bertanda.
+  - **ADR:** kolom ini hanya ditulis lewat `src/services/sc-box-service.ts`, dan aturannya ada di `src/lib/sc-box.ts`. Service itu tidak boleh mengimpor `inventory-service` atau `investigation-service`, karena keduanya bergantung balik kepadanya.
+  - **ADR:** putaran QC Ulang menyimpan box asalnya di `ReturnShipment.boxId`, supaya isian awal saat kembali ke SC memakai jalur yang sama dengan box dari kurir.
+  - Paket susulan tidak mengubah tanda box barang utamanya, yang masih di rak. Putaway ulangnya harus ke bin box itu.
+  - Barang yang sudah tersimpan sebelum migrasi ini tidak bertanda. SC bisa menandainya di Storage.
+  - **Belum:** tanda box di surat jalan QC → SC dan di export Rekap, serta QC Ulang untuk sebagian isi box.

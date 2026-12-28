@@ -10,6 +10,7 @@ import { sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { startOfWibDay } from '@/lib/wib';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { positionInclude, positionOf } from '@/services/inventory-service';
+import { boxMembersWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
 
 const putawayInclude = {
@@ -61,8 +62,10 @@ export class PutawayService {
             }),
         ]);
         const categoryByCode = new Map(categories.map((c) => [c.code, c]));
+        const waiting = items.filter(isWaiting);
+        const boxes = await loadBoxes(waiting);
 
-        return items.filter(isWaiting).map((item) => {
+        return waiting.map((item) => {
             const qc = item.inspectionRecords[0];
             const category = qc?.qcCategoryCode ? categoryByCode.get(qc.qcCategoryCode) : undefined;
             return {
@@ -81,6 +84,7 @@ export class PutawayService {
                 notes: qc?.notes || qc?.physicalCondition || '',
                 scNotes: (qc?.shipment ?? item.returnOrder).scNotes,
                 receivedAt: scReceivedAt(item),
+                box: boxes.get(item.scBoxId ?? '')?.box ?? null,
             };
         });
     }
@@ -148,6 +152,20 @@ export class PutawayService {
 
             const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: putawayInclude });
             const byId = new Map(items.map((i) => [i.id, i]));
+
+            // Isi satu box harus tetap di bin yang sama (Issue #123).
+            const binOf = new Map(inputs.map((i) => [i.returnItemId, i.destinationBinId]));
+            const boxed = await boxMembersWithinTx(tx, ids);
+            for (const mate of boxed) {
+                const first = boxed.find((m) => m.scBoxId === mate.scBoxId && binOf.has(m.id))!;
+                if ((binOf.get(mate.id) ?? mate.currentBinId) === binOf.get(first.id)) continue;
+                const pair = `${first.returnOrder.rmaNumber} satu box dengan ${mate.returnOrder.rmaNumber}`;
+                throw new Error(
+                    mate.currentBin && !binOf.has(mate.id)
+                        ? `${pair} yang ada di ${mate.currentBin.code}. Simpan di bin itu, atau betulkan tanda box-nya di Storage.`
+                        : `${pair}. Simpan bersama di bin yang sama.`
+                );
+            }
 
             // Bin diproses berurutan supaya dua transaksi tidak saling mengunci.
             const ordered = [...inputs].sort((a, b) => (a.destinationBinId < b.destinationBinId ? -1 : 1));

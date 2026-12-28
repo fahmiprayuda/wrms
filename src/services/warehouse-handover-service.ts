@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { isReQcRound, qcFormName } from '@/lib/qc-form-name';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { lockOrders } from '@/lib/row-lock';
+import { createBoxWithinTx, leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { enterStockControlWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
@@ -33,11 +34,25 @@ export const scHandoverItemSchema = z.object({
     .transform((kg) => kg ?? null),
 });
 
-export const createScHandoverSchema = z.object({
-  receivedByScId: z.string().min(1, 'Petugas Stock Control wajib dipilih.'),
-  notes: z.string().optional().default(''),
-  items: z.array(scHandoverItemSchema).min(1, 'Minimal 1 barang yang diserahkan ke Stock Control.'),
-});
+export const createScHandoverSchema = z
+  .object({
+    receivedByScId: z.string().min(1, 'Petugas Stock Control wajib dipilih.'),
+    notes: z.string().optional().default(''),
+    items: z.array(scHandoverItemSchema).min(1, 'Minimal 1 barang yang diserahkan ke Stock Control.'),
+    /** RMA yang masih satu box, berisi ID Order (Issue #123). */
+    boxes: z.array(z.array(z.string().min(1)).min(2, 'Satu box bersama minimal berisi 2 RMA.')).optional().default([]),
+  })
+  .superRefine(({ items, boxes }, ctx) => {
+    const handed = new Set(items.map((i) => i.orderId));
+    const boxed = boxes.flat();
+    const message =
+      new Set(boxed).size !== boxed.length
+        ? 'Satu RMA hanya boleh berada di satu box.'
+        : boxed.some((id) => !handed.has(id))
+          ? 'Isi box harus ikut diserahkan semuanya.'
+          : null;
+    if (message) ctx.addIssue({ code: 'custom', message, path: ['boxes'] });
+  });
 
 export type CreateScHandoverInput = z.input<typeof createScHandoverSchema>;
 
@@ -49,6 +64,7 @@ const scItemSelect = {
   ...qtySelect,
   packingStatus: true,
   currentBinId: true,
+  scBoxId: true,
   outboundReleasedAt: true,
   dispositionActions: {
     orderBy: { executedAt: 'desc' },
@@ -94,6 +110,7 @@ const scArrivalSelect = {
   shipmentType: true,
   shipmentSeq: true,
   reQcSeq: true,
+  boxId: true,
   warehouseHandoverAt: true,
   rlInstruction: ticketItem,
   inspectionRecords: { select: { returnItemId: true } },
@@ -128,7 +145,8 @@ function unhandedArrivals<
 const awaitingScCheck = { scValidationStatus: 'PENDING', warehouseReceivedAt: null } as const;
 
 function toScEntry(order: ScOrder, weightKg: number | null, arrivals: ScArrival[]) {
-  const items = itemsOf(pendingItems(order), arrivals).map((item) => {
+  const pending = itemsOf(pendingItems(order), arrivals);
+  const items = pending.map((item) => {
     const qc = item.inspectionRecords[0];
     return {
       id: item.id,
@@ -146,6 +164,8 @@ function toScEntry(order: ScOrder, weightKg: number | null, arrivals: ScArrival[
     rmaNumber: order.rmaNumber,
     awbs: [...new Set([order.trackingNumber, ...arrivals.map((a) => a.trackingNumber)])],
     isReQc: isReQcOnly(arrivals),
+    /** Tanda satu box dari QC, atau hasil koreksi SC (Issue #123). */
+    boxId: pending.find((i) => i.scBoxId)?.scBoxId ?? null,
     weightKg,
     quantity: totalUnits(items),
     /** Total pcs menurut QC, atau null bila isinya tidak dicatat (Issue #115). */
@@ -193,7 +213,7 @@ async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: 
     },
   });
 
-  return manifests.map(({ returnShipments, returnOrders, ...manifest }) => {
+  const checklists = manifests.map(({ returnShipments, returnOrders, ...manifest }) => {
     const byOrder = new Map<string, typeof returnShipments>();
     for (const s of returnShipments) byOrder.set(s.returnOrder.id, [...(byOrder.get(s.returnOrder.id) ?? []), s]);
     const entries = [
@@ -205,6 +225,13 @@ async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: 
     // Barang bisa dialihkan ke ship-out setelah manifest dibuat, jadi RMA-nya tidak dicek SC lagi.
     return { ...manifest, entries: entries.filter((e) => e.items.length > 0).sort(byRmaNumber) };
   });
+
+  // Isi box yang lain bisa sudah di rak bila yang dicek adalah paket susulan.
+  const boxes = await loadBoxes(checklists.flatMap((m) => m.entries.map((e) => ({ scBoxId: e.boxId }))), tx);
+  return checklists.map((m) => ({
+    ...m,
+    entries: m.entries.map(({ boxId, ...e }) => ({ ...e, box: boxes.get(boxId ?? '')?.box ?? null })),
+  }));
 }
 
 const person = { select: { name: true } } as const;
@@ -448,6 +475,8 @@ export class WarehouseHandoverService {
             ...entry,
             /** Kedatangan yang ikut diserahkan sekaligus. */
             arrivalCount: arrivals.length,
+            /** Isian awal tanda satu box: box dari kurir, atau box di rak sebelum QC ulang. */
+            arrivalBoxId: arrivals.findLast((a) => a.boxId)?.boxId ?? null,
             inspectedAt: qc.inspectedAt,
             inspectorName: qc.inspector.name,
           },
@@ -527,6 +556,8 @@ export class WarehouseHandoverService {
         },
       });
 
+      const itemIdsByOrder = new Map<string, string[]>();
+      const rmaByOrder = new Map<string, string>();
       for (const item of validated.items) {
         const ord = await tx.returnOrder.findUnique({
           where: { id: item.orderId },
@@ -540,7 +571,10 @@ export class WarehouseHandoverService {
         if (hasArrivals ? arrivals.length === 0 : ord.warehouseHandoverAt) {
           throw new Error(`RMA ${ord.rmaNumber} sudah diserahkan ke Stock Control atau belum punya hasil QC baru.`);
         }
-        if (toScEntry(ord, null, arrivals).items.length === 0) {
+        const { items } = toScEntry(ord, null, arrivals);
+        itemIdsByOrder.set(ord.id, items.map((i) => i.id));
+        rmaByOrder.set(ord.id, ord.rmaNumber);
+        if (items.length === 0) {
           throw new Error(
             `RMA ${ord.rmaNumber} tidak punya barang untuk Stock Control. Barang ship-out diserahkan lewat QC → Packer.`
           );
@@ -568,6 +602,22 @@ export class WarehouseHandoverService {
             },
             performedById: handedOverById,
           },
+        });
+      }
+
+      // Paket susulan tidak mengubah tanda barang utamanya, yang masih satu box di rak.
+      for (const box of validated.boxes) {
+        const itemIds = box.flatMap((orderId) => itemIdsByOrder.get(orderId) ?? []);
+        await createBoxWithinTx(tx, itemIds);
+        const boxWith = box.map((orderId) => rmaByOrder.get(orderId)!).sort();
+        await tx.auditLog.createMany({
+          data: itemIds.map((entityId) => ({
+            entityType: 'ReturnItem',
+            entityId,
+            action: 'SC_BOX_MARKED',
+            newState: { manifestNumber, rmaNumbers: boxWith },
+            performedById: handedOverById,
+          })),
         });
       }
 
@@ -648,6 +698,9 @@ export class WarehouseHandoverService {
         if (matched) {
           await enterStockControlWithinTx(tx, row.items, { picId: picIn, at: now });
           matchedCount += 1;
+        } else {
+          // RMA selisih ditahan sendiri, supaya isi box yang lain tetap bisa disimpan.
+          await leaveBoxWithinTx(tx, row.items.map((i) => i.id));
         }
       }
 

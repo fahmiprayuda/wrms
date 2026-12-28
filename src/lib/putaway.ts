@@ -1,6 +1,7 @@
 /** Aturan putaway barang yang sudah diterima Stock Control (Issue #67, #101). Murni, aman di client. */
 import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
+import { withBoxmates, type ScBox } from '@/lib/sc-box';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { BIN_TYPE_LABELS, isTransitBin } from '@/lib/storage';
 import type { RmaStatus } from '@/types/domain';
@@ -81,6 +82,7 @@ interface ScannableItem {
     graded: boolean;
     storage: string | null;
     binType: string | null;
+    box: ScBox | null;
 }
 
 export interface PutawayRow {
@@ -179,7 +181,7 @@ export function applyScan(
 
     const byRma = items.filter((i) => isSameCode(i.rmaNumber, code));
     const found = byRma.length > 0 ? byRma : items.filter((i) => i.awbs.some((awb) => isSameCode(awb, code)));
-    return found.length > 0 ? addItems(draft, found, bins) : null;
+    return found.length > 0 ? addItems(draft, withBoxmates(found, items), bins) : null;
 }
 
 /** Baca draft dari browser. Bentuk yang tidak dikenal dibuang. */

@@ -17,6 +17,7 @@ import {
     pickupDateProblem,
     reQcIneligibleReason,
     type InstructionAction,
+    type ParsedInstruction,
     instructionInputSchema,
 } from '@/lib/rl-instruction';
 import type { ReQcTicket } from '@/lib/re-qc-picking';
@@ -26,6 +27,8 @@ import { packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 import { releaseHoldWithinTx } from '@/services/outbound-handover-service';
 import { lockOrdersOfItems } from '@/lib/row-lock';
+import { boxTicketProblem, boxWorkProblem, type BoxMember } from '@/lib/sc-box';
+import { assertBoxTickets, loadBoxes, type BoxContents } from '@/services/sc-box-service';
 
 const itemInclude = positionInclude;
 const CLOSED_TICKET_DAYS = 7;
@@ -45,7 +48,8 @@ function reasonFor(item: ItemWithContext) {
 const reQcReasonFor = (item: ItemWithContext) =>
     reQcIneligibleReason({ graded: item.currentGrade !== null, bin: item.currentBin, position: positionOf(item) });
 
-function toItemRow(item: ItemWithContext) {
+function toItemRow(item: ItemWithContext, boxes: Map<string, BoxContents>) {
+    const contents = boxes.get(item.scBoxId ?? '');
     return {
         returnItemId: item.id,
         rmaNumber: item.returnOrder.rmaNumber,
@@ -61,6 +65,9 @@ function toItemRow(item: ItemWithContext) {
         ineligibleReason: reasonFor(item),
         /** Alasan tambahan yang hanya berlaku untuk QC Ulang. */
         reQcIneligibleReason: reQcReasonFor(item),
+        box: contents?.box ?? null,
+        /** RMA di box yang sama yang belum punya tiket, jadi harus ikut diberi instruksi. */
+        boxWaiting: [...new Set(contents?.members.filter((m) => !m.ticket).map((m) => m.rmaNumber))],
     };
 }
 export type InstructionItemRow = ReturnType<typeof toItemRow>;
@@ -82,6 +89,7 @@ const ticketInclude = {
         select: {
             sku: true,
             productName: true,
+            scBoxId: true,
             ...qtySelect,
             currentBin: { select: { code: true } },
             returnOrder: { select: { rmaNumber: true } },
@@ -91,6 +99,24 @@ const ticketInclude = {
     createdBy: { select: { name: true } },
     handledBy: { select: { name: true } },
 } satisfies Prisma.RlInstructionInclude;
+
+/** Isi box dengan tiket yang akan dibuat dari file upload. */
+const withProposed = (members: BoxMember[], proposed: Map<string, ParsedInstruction>): BoxMember[] =>
+    members.map((m) => {
+        const next = proposed.get(m.itemId);
+        if (!next) return m;
+        return {
+            ...m,
+            ticket: {
+                type: next.type,
+                status: 'OPEN',
+                destinationName: next.destinationName,
+                logisticsPartner: next.logisticsPartner,
+                outboundAwb: next.outboundAwb,
+                binCode: next.destinationBinCode.toUpperCase(),
+            },
+        };
+    });
 
 export class RlInstructionService {
     /** Cari barang berdasarkan No RMA atau AWB. */
@@ -111,7 +137,14 @@ export class RlInstructionService {
             orderBy: { createdAt: 'asc' },
             include: itemInclude,
         });
-        return items.map(toItemRow);
+        const boxes = await loadBoxes(items);
+        // Isi box yang lain ikut ditampilkan, karena instruksinya harus sama.
+        const boxmates = await prisma.returnItem.findMany({
+            where: { scBoxId: { in: [...boxes.keys()] }, id: { notIn: items.map((i) => i.id) } },
+            orderBy: { createdAt: 'asc' },
+            include: itemInclude,
+        });
+        return [...items, ...boxmates].map((item) => toItemRow(item, boxes));
     }
 
     /** Barang di gudang yang belum punya instruksi, paling lama mengendap di atas. */
@@ -126,7 +159,8 @@ export class RlInstructionService {
             }),
             prisma.returnItem.count({ where }),
         ]);
-        return { items: items.map(toItemRow), total };
+        const boxes = await loadBoxes(items);
+        return { items: items.map((item) => toItemRow(item, boxes)), total };
     }
 
     /** Barang yang sudah dinilai QC dan menunggu instruksi, untuk Task (Issue #117). */
@@ -161,7 +195,11 @@ export class RlInstructionService {
                 include: ticketInclude,
             }),
         ]);
-        return [...new Map([...recent, ...active].map((t) => [t.id, t])).values()];
+        const boxes = await loadBoxes(active.map((t) => t.returnItem));
+        return [...new Map([...recent, ...active].map((t) => [t.id, t])).values()].map((t) => {
+            const contents = ACTIVE_INSTRUCTION_STATUSES.includes(t.status) ? boxes.get(t.returnItem.scBoxId ?? '') : undefined;
+            return { ...t, box: contents?.box ?? null, boxProblem: contents ? boxTicketProblem(contents.members) : null };
+        });
     }
 
     /**
@@ -181,10 +219,14 @@ export class RlInstructionService {
             include: itemInclude,
         });
         const byId = new Map(items.map((i) => [i.id, i]));
+        const boxes = await loadBoxes(items);
         return tickets.map((t) => {
             const item = byId.get(t.returnItemId);
+            const contents = boxes.get(item?.scBoxId ?? '');
             return {
                 ...t,
+                box: contents?.box ?? null,
+                boxProblem: contents ? boxWorkProblem(contents.members) : null,
                 inStorage: item !== undefined && positionOf(item).stage === 'STORED',
                 /** Sejak kapan bisa dikerjakan, bila barangnya ada di rak. */
                 readySince: latestOf(t.handledAt, item?.dispositionActions[0]?.executedAt),
@@ -207,6 +249,7 @@ export class RlInstructionService {
             orderBy: { createdAt: 'desc' },
             include: { returnItem: { include: itemInclude } },
         });
+        const boxes = await loadBoxes(tickets.map((t) => t.returnItem));
         return tickets.map(({ returnItem: item, ...t }) => ({
             ticketId: t.id,
             ticketNumber: t.ticketNumber,
@@ -223,6 +266,7 @@ export class RlInstructionService {
             physicalPcs: item.physicalPcs,
             binCode: item.currentBin?.code ?? null,
             reason: t.reason,
+            box: boxes.get(item.scBoxId ?? '')?.box ?? null,
             investigationId: item.investigations.find((i) => i.source === 'PICKING' && i.status !== 'CLOSED_LOST')?.id ?? null,
         }));
     }
@@ -289,6 +333,7 @@ export class RlInstructionService {
                     if (await releaseHoldWithinTx(tx, item, ticket, userId)) releasedCount += 1;
                     created.push(ticket.ticketNumber);
                 }
+                await assertBoxTickets(tx, ids);
                 return { tickets: created, releasedCount };
             }, { timeout: 60_000 });
         } catch (error) {
@@ -310,7 +355,7 @@ export class RlInstructionService {
             prisma.inventoryBin.findMany({ select: { id: true, code: true } }),
         ]);
 
-        const valid: { row: number; label: string; instruction: unknown }[] = [];
+        const valid: { row: number; label: string; instruction: ParsedInstruction }[] = [];
         const errors: { row: number; rmaNumber: string; message: string }[] = [];
         const taken = new Set<string>();
 
@@ -357,7 +402,18 @@ export class RlInstructionService {
                 valid.push({ row: r.row, label, instruction: parsed.data });
             }
         }
-        return { valid, errors };
+
+        // Satu box diperiksa setelah semua baris terbaca, karena isinya bisa tersebar di beberapa baris (Issue #123).
+        const boxes = await loadBoxes(items);
+        const proposed = new Map(valid.map((v) => [v.instruction.returnItemId, v.instruction]));
+        const boxOf = new Map(items.map((i) => [i.id, i.scBoxId]));
+        const problems = new Map([...boxes].map(([id, { members }]) => [id, boxTicketProblem(withProposed(members, proposed))]));
+        const problemOf = (v: (typeof valid)[number]) => problems.get(boxOf.get(v.instruction.returnItemId) ?? '') ?? null;
+        for (const v of valid) {
+            const message = problemOf(v);
+            if (message) errors.push({ row: v.row, rmaNumber: v.label.split(' / ')[0], message });
+        }
+        return { valid: valid.filter((v) => !problemOf(v)), errors: errors.sort((a, b) => a.row - b.row) };
     }
 
     /** RL membatalkan tiket, atau SC menerima/menolaknya. */

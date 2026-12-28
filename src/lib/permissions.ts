@@ -13,6 +13,7 @@ const RULES = {
     HANDOVER_TO_SC: { roles: QC, label: 'menyerahkan barang ke Stock Control' },
     HANDOVER_TO_PACKER: { roles: QC, label: 'menyerahkan barang ke Packer' },
     SC_CHECKLIST: { roles: INBOUND_AND_WAREHOUSE, label: 'mengerjakan checklist dan selisih SC' },
+    SC_BOX: { roles: INBOUND_AND_WAREHOUSE, label: 'membetulkan tanda satu box' },
     PUTAWAY: { roles: INBOUND_AND_WAREHOUSE, label: 'melakukan putaway' },
     PACKER: { roles: INBOUND_AND_WAREHOUSE, label: 'mengerjakan proses Packer' },
     OUTBOUND: { roles: INBOUND_AND_WAREHOUSE, label: 'mengerjakan proses Outbound' },

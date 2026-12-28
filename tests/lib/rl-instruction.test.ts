@@ -144,6 +144,8 @@ describe('Eksekusi tiket oleh SC', () => {
             expect(isTicketReady({ ...t, type, inStorage: false })).toBe(false);
         }
         expect(isTicketReady({ ...t, sentToQcAt: new Date() })).toBe(false);
+        // Isi box yang lain belum siap (Issue #123).
+        expect(isTicketReady({ ...t, boxProblem: 'RMA2 belum punya instruksi.' })).toBe(false);
     });
 
     it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {
