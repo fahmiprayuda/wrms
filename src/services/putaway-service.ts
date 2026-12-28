@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { errorMessage } from '@/lib/error-message';
-import { isWaitingPutaway, notWaitingReason, PUTAWAY_STATUSES, putawayBlock, putawaySchema } from '@/lib/putaway';
+import { isWaitingPutaway, notWaitingReason, PUTAWAY_STATUSES, putawayBlock, putawaySchema, scReceivedAt } from '@/lib/putaway';
 import { currentItems } from '@/lib/qc-result';
 import { sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { startOfWibDay } from '@/lib/wib';
@@ -80,6 +80,7 @@ export class PutawayService {
                 binType: category?.defaultBinType ?? null,
                 notes: qc?.notes || qc?.physicalCondition || '',
                 scNotes: (qc?.shipment ?? item.returnOrder).scNotes,
+                receivedAt: scReceivedAt(item),
             };
         });
     }

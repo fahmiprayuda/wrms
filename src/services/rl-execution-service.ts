@@ -33,7 +33,7 @@ const STALE = 'Status tiket atau barang sudah berubah. Muat ulang halaman.';
 async function loadTicket(tx: Tx, ticketId: string) {
     const ticket = await tx.rlInstruction.findUnique({
         where: { id: ticketId },
-        include: { returnItem: true, destinationBin: true },
+        include: { returnItem: { include: positionInclude }, destinationBin: true },
     });
     if (!ticket) throw new Error('Tiket tidak ditemukan.');
     return ticket;
@@ -45,7 +45,7 @@ function assertStep(ticket: Ticket, expected: NextStep) {
         type: ticket.type,
         status: ticket.status,
         sentToQcAt: ticket.sentToQcAt,
-        inStorage: Boolean(ticket.returnItem.currentBinId) && ticket.returnItem.packingStatus === 'NOT_APPLICABLE',
+        inStorage: positionOf(ticket.returnItem).stage === 'STORED',
     });
     if (step !== expected) throw new Error(`${ticket.ticketNumber}: aksi ini tidak berlaku untuk tiket saat ini. ${STALE}`);
 }

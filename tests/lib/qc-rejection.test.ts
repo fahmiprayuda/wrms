@@ -3,6 +3,7 @@ import {
     canCompleteHandover,
     canReceiveForQc,
     canResolveRejection,
+    isAwaitingDecision,
     rejectionActionSchema,
     rejectionAlertKind,
     type RejectionState,
@@ -86,4 +87,13 @@ it('barang yang ditolak QC berposisi Investigasi sampai diserahkan lagi', () => 
     };
     expect(getItemPosition({ ...item, sentToQc: false }).stage).toBe('INVESTIGATION');
     expect(getItemPosition({ ...item, sentToQc: true }).stage).toBe('QC');
+});
+
+describe('kasus yang bisa diputuskan Lead (Issue #117)', () => {
+    it('masih terbuka dan paketnya belum diserahkan lagi ke QC', () => {
+        expect(isAwaitingDecision({ status: 'OPEN', shipment: { qcHandoverAt: null } })).toBe(true);
+        expect(isAwaitingDecision({ status: 'OPEN', shipment: null })).toBe(true);
+        expect(isAwaitingDecision({ status: 'OPEN', shipment: { qcHandoverAt: at(27) } })).toBe(false);
+        expect(isAwaitingDecision({ status: 'SOLVED', shipment: { qcHandoverAt: null } })).toBe(false);
+    });
 });

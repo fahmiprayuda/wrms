@@ -24,8 +24,10 @@ import {
   Table2,
   Truck,
   ListChecks,
+  ListTodo,
 } from 'lucide-react';
 import { canOpenPage, pageName, type PagePath } from '@/lib/permissions';
+import { TASK_POLL_MS } from '@/lib/tasks';
 import type { UserRole } from '@/types/domain';
 
 interface NavItem {
@@ -36,6 +38,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { href: '/dashboard', icon: LayoutDashboard },
+  { href: '/tasks', icon: ListTodo },
   { href: '/inbound', icon: ScanBarcode, badge: 'Live' },
   { href: '/inbound-register', icon: Table2 },
   { href: '/inspection', icon: ClipboardCheck },
@@ -57,9 +60,42 @@ const navItems: NavItem[] = [
   { href: '/reports', icon: ScrollText },
 ];
 
+/** Banyaknya baris Task yang menunggu, diperbarui berkala dan setiap pindah halaman. */
+function useTaskCount(pathname: string) {
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    let latest = 0;
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const request = ++latest;
+      try {
+        const res = await fetch('/api/tasks', { cache: 'no-store' });
+        if (!res.ok) return;
+        const { data } = await res.json();
+        // Jawaban yang datang terlambat tidak menimpa yang lebih baru.
+        if (request === latest) setCount(data.count);
+      } catch {
+        // Jaringan putus: angka terakhir tetap tampil sampai percobaan berikutnya.
+      }
+    };
+    refresh();
+    const timer = setInterval(refresh, TASK_POLL_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      latest = -1;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [pathname]);
+
+  return count;
+}
+
 export function Sidebar({ userRole }: { userRole?: UserRole }) {
   const pathname = usePathname();
   const [holdCount, setHoldCount] = useState<number | null>(null);
+  const taskCount = useTaskCount(pathname);
 
   const seesHolds = canOpenPage(userRole, '/outbound-holds');
 
@@ -79,13 +115,13 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
     };
   }, [pathname, seesHolds]);
 
+  const counts: Partial<Record<PagePath, number | null>> = { '/tasks': taskCount, '/outbound-holds': holdCount };
   const visibleNavItems = navItems
     .filter((item) => canOpenPage(userRole, item.href))
-    .map((item) =>
-      item.href === '/outbound-holds' && holdCount && holdCount > 0
-        ? { ...item, badge: String(holdCount) }
-        : item
-    );
+    .map((item) => {
+      const count = counts[item.href];
+      return count ? { ...item, badge: String(count) } : item;
+    });
 
   return (
     <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 select-none shadow-xs">

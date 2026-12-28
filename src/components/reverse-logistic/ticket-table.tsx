@@ -28,6 +28,8 @@ export interface TicketRow {
   outboundAwb: string | null;
   createdAt: string | Date;
   sentToQcAt: string | Date | null;
+  /** Hanya diisi di antrean SC. */
+  inStorage?: boolean;
   reQcSentManifestId: string | null;
   reQcReturnManifestId: string | null;
   destinationBin: { code: string } | null;
@@ -36,7 +38,6 @@ export interface TicketRow {
   returnItem: QtyWithPcs & {
     sku: string;
     productName: string;
-    packingStatus: string;
     currentBin: { code: string } | null;
     returnOrder: { rmaNumber: string };
   };
@@ -50,11 +51,7 @@ const date = (v: string | Date) => new Intl.DateTimeFormat('id-ID', { dateStyle:
 /** Tanggal pickup tiket dalam format input tanggal. */
 const pickupValue = (t: TicketRow) => (t.scheduledDate ? new Date(t.scheduledDate).toISOString().slice(0, 10) : '');
 
-const stepOf = (t: TicketRow) =>
-  nextExecutionStep({
-    ...t,
-    inStorage: Boolean(t.returnItem.currentBin) && t.returnItem.packingStatus === 'NOT_APPLICABLE',
-  });
+const stepOf = (t: TicketRow) => nextExecutionStep({ ...t, inStorage: t.inStorage ?? false });
 
 export function TicketTable({
   tickets,
@@ -233,6 +230,9 @@ export function TicketTable({
                   )}
                   {mode === 'sc' && stepOf(t) === 'PICK_FOR_QC' && (
                     <span className="text-slate-500">Lihat daftar QC Ulang di atas</span>
+                  )}
+                  {mode === 'sc' && t.status === 'IN_PROGRESS' && stepOf(t) === null && (
+                    <span className="text-slate-500">Barangnya belum ada di rak</span>
                   )}
                   {mode === 'sc' && stepOf(t) === 'WAITING_QC' && <span className="text-slate-500">Menunggu hasil QC</span>}
                   {canAct && mode === 'rl' && isShippingType(t.type) && (t.status === 'OPEN' || t.status === 'IN_PROGRESS') && edit?.id !== t.id && (

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { qcReceiveSchema, scannedCodeMatches } from '@/lib/qc-receive';
+import { awaitingScanRows, isReadyToComplete, qcReceiveSchema, scannedCodeMatches } from '@/lib/qc-receive';
 
 describe('qcReceiveSchema (penerimaan QC wajib scan)', () => {
     it('SCAN valid: ada target + kode scan', () => {
@@ -46,5 +46,28 @@ describe('scannedCodeMatches', () => {
 
     it('resi null/undefined tidak membuat kode kosong dianggap cocok', () => {
         expect(scannedCodeMatches('', { rmaNumber: 'X', trackingNumber: null })).toBe(false);
+    });
+});
+
+describe('sisa pekerjaan satu manifest (Issue #117)', () => {
+    const at = new Date('2026-12-28T03:00:00Z');
+    const manifest = (rows: { qcReceivedAt: Date | null; missing?: boolean }[], extra = {}) => ({
+        completedAt: null, returnShipments: rows, returnOrders: [], ...extra,
+    });
+
+    it('menghitung paket yang belum di-scan, termasuk data lama, tanpa yang sedang dicari', () => {
+        const rows = [{ qcReceivedAt: null }, { qcReceivedAt: at }, { qcReceivedAt: null, missing: true }];
+        expect(awaitingScanRows(manifest(rows))).toHaveLength(1);
+        expect(awaitingScanRows(manifest(rows, { returnOrders: [{ qcReceivedAt: null }] }))).toHaveLength(2);
+    });
+
+    it('siap ditutup setelah semua paketnya di-scan dan belum ditutup', () => {
+        expect(isReadyToComplete(manifest([{ qcReceivedAt: at }]))).toBe(true);
+        expect(isReadyToComplete(manifest([{ qcReceivedAt: at }, { qcReceivedAt: null }]))).toBe(false);
+        expect(isReadyToComplete(manifest([{ qcReceivedAt: at }], { completedAt: at }))).toBe(false);
+    });
+
+    it('surat jalan QC ulang tidak punya langkah Selesai Terima', () => {
+        expect(isReadyToComplete(manifest([{ qcReceivedAt: at }], { reQc: true }))).toBe(false);
     });
 });

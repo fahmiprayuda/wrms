@@ -1,5 +1,5 @@
 import { lockSequence } from '@/lib/sequence-lock';
-import { evaluateOutboundRelease } from '@/lib/rl-instruction';
+import { ACTIVE_INSTRUCTION_STATUSES, evaluateOutboundRelease } from '@/lib/rl-instruction';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
@@ -282,6 +282,7 @@ export class OutboundHandoverService {
             orderBy: { outboundHoldAt: 'asc' },
             include: {
                 returnOrder: { select: { id: true, rmaNumber: true, trackingNumber: true } },
+                instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { type: true, createdAt: true } },
             },
         });
     }

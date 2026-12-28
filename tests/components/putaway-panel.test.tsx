@@ -29,6 +29,7 @@ const item = (n: number): PutawayItem => ({
     binType: 'NOT_MATCH',
     notes: `Catatan QC ${n}`,
     scNotes: n === 1 ? 'dus penyok' : null,
+    receivedAt: null,
 });
 const items = [item(1), item(2), item(3)];
 const bins = [

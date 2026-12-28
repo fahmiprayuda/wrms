@@ -38,6 +38,7 @@ const ADMIN: UserRole[] = ['SUPER_ADMIN'];
 /** Halaman dashboard menurut bagian pertama alamatnya. Halaman turunan mengikuti induknya. */
 const PAGES = {
     '/dashboard': { name: 'Dashboard Overview', roles: EVERYONE },
+    '/tasks': { name: 'Task', roles: EVERYONE },
     '/inbound': { name: 'Inbound & RMA Scan', roles: ['OPERATOR', ...LEAD] },
     '/inbound-register': { name: 'Register Inbound', roles: ['OPERATOR', 'REVERSE_LOGISTIC', ...LEAD] },
     '/inspection': { name: 'QC & Inspection', roles: ['QC_INSPECTOR', ...LEAD] },
@@ -71,7 +72,7 @@ export function canOpenPage(role: Role, href: string): boolean {
     return Boolean(role && (roles as string[]).includes(role));
 }
 
-const ROLE_NAMES: Record<UserRole, string> = {
+export const ROLE_NAMES: Record<UserRole, string> = {
     OPERATOR: 'Operator',
     QC_INSPECTOR: 'QC',
     REVERSE_LOGISTIC: 'Reverse Logistic',

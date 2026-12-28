@@ -54,3 +54,24 @@ export function scannedCodeMatches(
     if (!code) return false;
     return code === normalize(target.rmaNumber) || code === normalize(target.trackingNumber);
 }
+
+interface ScanRow {
+    qcReceivedAt?: Date | string | null;
+    /** Hanya untuk QC ulang: sedang dicari di Investigasi. */
+    missing?: boolean;
+}
+
+/** Paket di manifest ini masih menunggu di-scan QC. */
+export const isAwaitingScan = (row: ScanRow) => !row.qcReceivedAt && !row.missing;
+
+/** Paket satu manifest yang belum di-scan, termasuk data lama tanpa ReturnShipment. */
+export const awaitingScanRows = (m: { returnShipments: ScanRow[]; returnOrders: ScanRow[] }) =>
+    [...m.returnShipments, ...m.returnOrders].filter(isAwaitingScan);
+
+/** Tinggal ditekan Selesai Terima: semua paketnya sudah di-scan. Surat jalan QC ulang tidak punya langkah ini. */
+export const isReadyToComplete = (m: {
+    reQc?: boolean;
+    completedAt: Date | string | null;
+    returnShipments: ScanRow[];
+    returnOrders: ScanRow[];
+}) => !m.reQc && !m.completedAt && awaitingScanRows(m).length === 0;

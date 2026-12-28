@@ -1,15 +1,25 @@
 /** Surat jalan Inbound → QC yang belum dicetak dan pencatatan cetak pertamanya (Issue #103). */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { canSeePrintNotifications, recordPrintSchema, rejectedCount, type PendingPrint } from '@/lib/print-notification';
 
 const person = { select: { name: true } } as const;
 
+/** Sudah ditutup QC dan belum dicetak. Manifest dari sebelum Issue #103 tidak perlu dicetak. */
+export const AWAITING_PRINT = { needsPrint: true, printedAt: null, completedAt: { not: null } } satisfies Prisma.QcHandoverManifestWhereInput;
+
 export class SuratJalanPrintService {
+    /** Sejak kapan setiap surat jalan menunggu dicetak. */
+    static async getAwaitingSince() {
+        const manifests = await prisma.qcHandoverManifest.findMany({ where: AWAITING_PRINT, select: { completedAt: true } });
+        return manifests.map((m) => m.completedAt);
+    }
+
     /** Yang belum dicetak, dari yang paling lama menunggu. */
     static async getPending(role: string | null | undefined): Promise<PendingPrint[]> {
         if (!canSeePrintNotifications(role)) throw new Error('Notifikasi surat jalan hanya untuk Operator.');
         const manifests = await prisma.qcHandoverManifest.findMany({
-            where: { needsPrint: true, printedAt: null, completedAt: { not: null } },
+            where: AWAITING_PRINT,
             orderBy: { completedAt: 'asc' },
             select: {
                 id: true,
@@ -53,7 +63,7 @@ export class SuratJalanPrintService {
             const printedAt = new Date();
             // Syarat printedAt kosong membuat hanya satu dari cetak yang bersamaan yang tercatat.
             const { count } = await tx.qcHandoverManifest.updateMany({
-                where: { id: manifestId, needsPrint: true, printedAt: null, completedAt: { not: null } },
+                where: { id: manifestId, ...AWAITING_PRINT },
                 data: { printedAt, printedById: userId },
             });
             const manifest = await tx.qcHandoverManifest.findUnique({

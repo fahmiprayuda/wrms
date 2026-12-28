@@ -3,6 +3,7 @@ import { settleOrderIfComplete } from '@/lib/order-settlement';
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { latestOf } from '@/lib/age';
 import { prisma } from '@/lib/prisma';
 import { generateHandoverManifestNumber } from '@/constants/rma';
 import { startOfWibDay } from '@/lib/wib';
@@ -24,6 +25,7 @@ const koliInclude = {
         include: {
             returnOrder: { select: { rmaNumber: true } },
             instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+            outboundHandoverManifest: { select: { outboundConfirmedAt: true } },
         },
     },
 } satisfies Prisma.KoliInclude;
@@ -73,6 +75,8 @@ export class CourierHandoverService {
             code: koli.code,
             weightKg: koli.weightKg,
             blockReason: koliBlockReason(koli),
+            /** Kapan Outbound menerima koli ini dari Packer. */
+            receivedAt: latestOf(...koli.items.map((i) => i.outboundHandoverManifest?.outboundConfirmedAt)),
             items: koli.items.map((i) => ({
                 id: i.id,
                 rmaNumber: i.returnOrder.rmaNumber,

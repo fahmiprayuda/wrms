@@ -10,7 +10,7 @@ import {
   UserRoundCog,
   type LucideIcon,
 } from 'lucide-react';
-import { AutoRefresh } from '@/components/dashboard/auto-refresh';
+import { AutoRefresh } from '@/components/ui/auto-refresh';
 import { StorageContents } from '@/components/dashboard/storage-contents';
 import { initialsOf } from '@/lib/dashboard';
 import { DashboardService } from '@/services/dashboard-service';

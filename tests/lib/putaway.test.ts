@@ -10,6 +10,7 @@ import {
     parsePutawayDraft,
     putawayBlock,
     putawaySchema,
+    scReceivedAt,
     type PutawayDraft,
     type PutawayState,
 } from '@/lib/putaway';
@@ -183,7 +184,11 @@ describe('isWaitingPutaway', () => {
     });
 
     it('memakai waktu terima RMA untuk data lama tanpa kedatangan', () => {
-        expect(isWaitingPutaway({ ...item, inspectionRecords: [{ shipment: null }] })).toBe(true);
+        const legacy = { ...item, inspectionRecords: [{ shipment: null }] };
+        expect(isWaitingPutaway(legacy)).toBe(true);
+        expect(scReceivedAt(legacy)).toEqual(at(2));
+        // Kedatangan yang dinilai terakhir yang berlaku, bukan RMA-nya.
+        expect(scReceivedAt({ ...item, inspectionRecords: [{ shipment: { warehouseReceivedAt: at(5) } }] })).toEqual(at(5));
     });
 
     it('barang di rak hanya antre lagi bila diterima ulang setelah disimpan', () => {

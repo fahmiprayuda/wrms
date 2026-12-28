@@ -3,12 +3,37 @@ import { lockSequence } from '@/lib/sequence-lock';
 import { lockOrders } from '@/lib/row-lock';
 import { releaseInboundStagingWithinTx } from '@/services/storage-service';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
+import { isAwaitingQcHandover, isLegacyAwaitingQcHandover } from '@/lib/inbound-status';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus } from '@/types/domain';
 import { RmaStateMachine } from '@/services/rma-service';
 import { z } from 'zod';
 
 export class InboundService {
+  /** Paket yang masih di Inbound dan bisa diserahkan ke QC, termasuk yang ditolak QC dan perlu dicari. */
+  static async getAwaitingQcHandover(): Promise<{ handoverAt: Date | null; rejectedAt: Date | null }[]> {
+    const [shipments, legacyOrders] = await Promise.all([
+      prisma.returnShipment.findMany({
+        where: { shipmentType: { not: 'RE_QC' }, qcHandoverAt: null },
+        select: {
+          handoverAt: true,
+          qcHandoverAt: true,
+          qcRejections: { where: { status: 'OPEN' }, select: { arrivedShipmentId: true, rejectedAt: true } },
+        },
+      }),
+      prisma.returnOrder.findMany({
+        where: { isHandoverComplete: true, shipments: { none: {} }, qcHandoverAt: null },
+        select: { handoverAt: true, qcHandoverAt: true, status: true },
+      }),
+    ]);
+    return [
+      ...shipments
+        .filter(isAwaitingQcHandover)
+        .map((s) => ({ handoverAt: s.handoverAt, rejectedAt: s.qcRejections[0]?.rejectedAt ?? null })),
+      ...legacyOrders.filter(isLegacyAwaitingQcHandover).map((o) => ({ handoverAt: o.handoverAt, rejectedAt: null })),
+    ];
+  }
+
   /**
    * Handover paket yang sudah diterima fisik dari Inbound ke Tim QC
    * Mendukung handover berdasarkan shipmentIds (termasuk paket susulan) maupun orderIds (legacy).

@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { isVoided, LEAD_RESOLUTIONS, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
+import { isAwaitingDecision, isVoided, LEAD_RESOLUTIONS, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import type { QcRejectionCase } from '@/types/views';
 
 type Status = 'OPEN' | 'SOLVED';
@@ -229,7 +229,7 @@ export function QcRejectionsTab({ cases, canResolve }: { cases: QcRejectionCase[
                       {c.status === 'OPEN' ? (
                         <>
                           <p>{nextStep(c)}</p>
-                          {canResolve && resolvingId !== c.id && !c.shipment?.qcHandoverAt && (
+                          {canResolve && resolvingId !== c.id && isAwaitingDecision(c) && (
                             <Button type="button" size="sm" variant="outline" onClick={() => setResolvingId(c.id)}>Selesaikan</Button>
                           )}
                         </>

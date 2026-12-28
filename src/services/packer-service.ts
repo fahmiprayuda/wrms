@@ -209,6 +209,8 @@ export class PackerService {
                     orderBy: { executedAt: 'desc' },
                     take: 1,
                 },
+                // Barang yang pernah dikembalikan Packer menunggu lagi sejak investigasinya selesai.
+                investigations: { orderBy: { openedAt: 'desc' }, take: 1, select: { resolvedAt: true } },
             },
         });
     }
@@ -221,7 +223,6 @@ export class PackerService {
         return await prisma.packerHandoverManifest.findMany({
             where: { packerConfirmedAt: null },
             orderBy: { createdAt: 'asc' },
-            take: 50,
             include: {
                 handedOverBy: { select: { id: true, name: true } },
                 returnItems: {

@@ -6,6 +6,7 @@ import {
     investigationActionSchema,
     deriveResponsibleParty,
     foundEvidenceProblem,
+    investigationDesk,
     isActiveInvestigation,
     isArrivalInspected,
     matchMissingScan,
@@ -316,5 +317,27 @@ describe('barang hilang selama QC ulang (Issue #113)', () => {
         expect(deriveResponsibleParty([oldReceipt, picked])).toMatchObject({ userId: 'sc', stage: 'SC_PICKING', lacksScanEvidence: true });
         const received: CustodyEvent = { ...oldReceipt, performedById: 'qc', performedAt: at(4) };
         expect(deriveResponsibleParty([oldReceipt, picked, received])).toMatchObject({ userId: 'qc', stage: 'QC_RECEIPT' });
+    });
+});
+
+describe('siapa yang mengerjakan kasusnya (Issue #117)', () => {
+    it('pencarian dikerjakan yang kehilangan barangnya', () => {
+        expect(investigationDesk({ ...open, source: 'PICKING' })).toBe('SC');
+        for (const source of ['PACKER', 'QC', 'RE_QC'] as const) expect(investigationDesk({ ...open, source })).toBe('QC');
+    });
+
+    it('revisi hasil QC hanya dihitung di Pending QC Queue', () => {
+        expect(investigationDesk({ status: 'OPEN', rootCause: 'QC_INPUT_ERROR', source: 'PACKER' })).toBe('QC_QUEUE');
+    });
+
+    it('nomor BAC menunggu Lead, dari mana pun kasusnya', () => {
+        for (const source of ['PACKER', 'PICKING'] as const) {
+            expect(investigationDesk({ status: 'PENDING_BAC', rootCause: 'NOT_FOUND', source })).toBe('LEAD');
+        }
+    });
+
+    it('kasus yang sudah ditutup tidak dikerjakan siapa pun', () => {
+        expect(investigationDesk({ status: 'RESOLVED', rootCause: 'MISSED_HANDOVER', source: 'PACKER' })).toBeNull();
+        expect(investigationDesk({ status: 'CLOSED_LOST', rootCause: 'NOT_FOUND', source: 'PICKING' })).toBeNull();
     });
 });

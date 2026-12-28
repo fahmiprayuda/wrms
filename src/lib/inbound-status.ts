@@ -25,6 +25,17 @@ export function getInboundStatus(s: InboundPositionState): InboundStatus {
     return s.legacyRmaStatus && s.legacyRmaStatus !== 'RECEIVED' ? 'RECEIVED_BY_QC' : 'AT_INBOUND';
 }
 
+/**
+ * Paket masih di tangan Inbound dan bisa diserahkan ke QC. Yang ditolak QC lalu digantikan kedatangan baru
+ * tinggal menunggu keputusan Lead.
+ */
+export const isAwaitingQcHandover = (p: { qcHandoverAt: Date | null; qcRejections: { arrivedShipmentId: string | null }[] }) =>
+    !p.qcHandoverAt && !p.qcRejections.some((r) => r.arrivedShipmentId);
+
+/** Seperti `isAwaitingQcHandover`, untuk data lama tanpa ReturnShipment. */
+export const isLegacyAwaitingQcHandover = (o: { qcHandoverAt: Date | null; status: string }) =>
+    !o.qcHandoverAt && o.status === 'RECEIVED';
+
 export function countByInboundStatus(rows: { status: InboundStatus }[]): Record<InboundStatus, number> {
     const counts: Record<InboundStatus, number> = { AT_INBOUND: 0, HANDED_OVER_TO_QC: 0, RECEIVED_BY_QC: 0, REJECTED_BY_QC: 0 };
     for (const row of rows) counts[row.status]++;
