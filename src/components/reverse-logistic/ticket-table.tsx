@@ -13,6 +13,7 @@ import {
   type InstructionType,
 } from '@/lib/rl-instruction';
 import { todayInWib } from '@/lib/wib';
+import { qtyText, type QtyWithPcs } from '@/lib/units';
 
 export interface TicketRow {
   id: string;
@@ -32,10 +33,9 @@ export interface TicketRow {
   destinationBin: { code: string } | null;
   createdBy: { name: string };
   handledBy: { name: string } | null;
-  returnItem: {
+  returnItem: QtyWithPcs & {
     sku: string;
     productName: string;
-    quantity: number;
     packingStatus: string;
     currentBin: { code: string } | null;
     returnOrder: { rmaNumber: string };
@@ -181,7 +181,7 @@ export function TicketTable({
                   <div className="font-mono">{t.returnItem.returnOrder.rmaNumber}</div>
                   <div>{t.returnItem.productName}</div>
                   <div className="text-slate-500">
-                    {t.returnItem.sku} · {t.returnItem.quantity} pcs
+                    {t.returnItem.sku} · {qtyText(t.returnItem)}
                     {t.returnItem.currentBin && ` · bin ${t.returnItem.currentBin.code}`}
                   </div>
                 </td>

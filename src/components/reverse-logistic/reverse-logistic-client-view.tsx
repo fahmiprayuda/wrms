@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { PcsNote } from '@/components/ui/pcs-note';
 import type { InstructionItemRow } from '@/services/rl-instruction-service';
 import { InstructionForm, type InstructionDetails } from './instruction-form';
 import { TicketTable, fieldClass, type TicketRow } from './ticket-table';
@@ -70,7 +71,7 @@ function ItemTable({
                 {item.productName}
                 <div className="text-slate-500">{item.sku}</div>
               </td>
-              <td className="py-2 px-3">{item.quantity}</td>
+              <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
               <td className="py-2 px-3">{item.location}</td>
               <td className="py-2 px-3">
                 {showAge

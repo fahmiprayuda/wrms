@@ -1,5 +1,6 @@
 /** Aturan form QC: hasil cek, tujuan barang, dan grade (Issue #89). Murni, aman di client. */
 import { z } from 'zod';
+import { pcsGap, pcsText, type ItemPcs } from '@/lib/units';
 import { InspectionGrade } from '@/types/domain';
 
 const QC_ROLES: readonly string[] = ['QC_INSPECTOR', 'WAREHOUSE_LEAD', 'SUPER_ADMIN'];
@@ -62,10 +63,29 @@ const serialNumbersSchema = z
         if (twice) ctx.addIssue(`SN / IMEI ${twice} diisi dua kali.`);
     });
 
+const wholeNumber = (name: string, min: number, max: number) =>
+    z
+        .number(`${name} harus berupa angka.`)
+        .int(`${name} harus bilangan bulat.`)
+        .min(min, `${name} minimal ${min}.`)
+        .max(max, `${name} maksimal ${max}.`);
+
+/** Isi yang kurang selalu berarti Kelengkapan "Kurang", apa pun jawaban petugasnya. */
+export const isPcsShort = (physicalQuantity: number, pcs: ItemPcs) => pcsGap({ ...pcs, quantity: physicalQuantity }) < 0;
+
+/** Diperiksa walaupun isian lain belum lengkap, supaya pesannya langsung muncul di form. */
+const pcsRule = (field: 'pcsPerQty' | 'physicalPcs', message: string) => ({
+    path: [field],
+    message,
+    when: ({ value }: { value: unknown }) => typeof value === 'object' && value !== null,
+});
+
 export const createInspectionSchema = z.object({
     returnItemId: z.string('Barang wajib dipilih.').min(1, 'Barang wajib dipilih.'),
     shipmentId: z.string().nullish(),
     checks: qcChecksSchema,
+    pcsPerQty: wholeNumber('Isi per qty', 2, 9999).nullish(),
+    physicalPcs: wholeNumber('Total pcs fisik', 1, 999_999).nullish(),
     expiryDate: z.iso
         .date('Tanggal expired tidak valid.')
         // Tahun yang diketik dua angka terbaca sebagai 0026.
@@ -88,18 +108,33 @@ export const createInspectionSchema = z.object({
         .min(1, 'Lampirkan minimal 1 foto.')
         .max(MAX_QC_PHOTOS, `Maksimal ${MAX_QC_PHOTOS} foto.`),
     destination: qcDestinationSchema,
-}).transform((v) => ({
-    ...v,
-    // Expired hanya untuk CG dan SN / IMEI hanya untuk NCG. Isian yang tertinggal setelah jenis barang diganti dibuang.
-    expiryDate: v.checks.goodsType === 'CG' && v.expiryDate ? new Date(v.expiryDate) : null,
-    serialNumbers: (v.checks.goodsType === 'NCG' && v.serialNumbers) || [],
-}));
+})
+    .refine((v) => v.pcsPerQty != null || v.physicalPcs == null, pcsRule('pcsPerQty', 'Isi per qty wajib diisi.'))
+    .refine((v) => v.physicalPcs != null || v.pcsPerQty == null, pcsRule('physicalPcs', 'Total pcs fisik wajib diisi.'))
+    .refine(
+        (v) => v.physicalPcs == null || !(v.physicalPcs < v.checks?.physicalQuantity),
+        pcsRule('physicalPcs', 'Total pcs fisik tidak boleh lebih kecil dari qty fisik.')
+    )
+    .transform((v) => {
+        const pcs = { pcsPerQty: v.pcsPerQty ?? null, physicalPcs: v.physicalPcs ?? null };
+        return {
+            ...v,
+            ...pcs,
+            checks: { ...v.checks, isComplete: v.checks.isComplete && !isPcsShort(v.checks.physicalQuantity, pcs) },
+            // Expired hanya untuk CG dan SN / IMEI hanya untuk NCG. Isian yang tertinggal setelah jenis barang diganti dibuang.
+            expiryDate: v.checks.goodsType === 'CG' && v.expiryDate ? new Date(v.expiryDate) : null,
+            serialNumbers: (v.checks.goodsType === 'NCG' && v.serialNumbers) || [],
+        };
+    });
 export type CreateInspectionInput = z.infer<typeof createInspectionSchema>;
 
 /** Isian form QC yang belum lengkap, disimpan sebagai draft di browser (Issue #97). */
 export const qcDraftSchema = z.object({
     choices: qcChecksSchema.omit({ physicalQuantity: true }).partial(),
     quantity: z.string(),
+    // Draft dari sebelum Issue #115 belum punya isian ini.
+    pcsPerQty: z.string().default(''),
+    physicalPcs: z.string().default(''),
     expiryDate: z.string(),
     serialNumbers: z.array(z.string()),
     notes: z.string(),
@@ -139,6 +174,12 @@ export const QC_REQUIRED_FIELDS: { key: string; label: string }[] = [
     { key: 'destination', label: 'Tujuan barang' },
 ];
 
+/** Wajib bila salah satunya diisi. */
+export const QC_PCS_FIELDS: { key: keyof ItemPcs; label: string }[] = [
+    { key: 'pcsPerQty', label: 'Isi per qty' },
+    { key: 'physicalPcs', label: 'Total pcs fisik' },
+];
+
 /**
  * Jawaban tombol "Isi semua normal". Jenis barang dan alasan customer sengaja tidak ada: barang yang diklaim
  * mati tetapi ternyata normal justru berarti tidak sesuai alasan customer.
@@ -152,7 +193,7 @@ export const NORMAL_CHOICES = {
 } as const satisfies Partial<QcChecks>;
 
 /** Hasil cek yang tersimpan. Kolomnya null untuk hasil QC sebelum Issue #89. */
-export type StoredChecks = { [K in keyof QcChecks]: QcChecks[K] | null } & {
+export type StoredChecks = { [K in keyof QcChecks]: QcChecks[K] | null } & ItemPcs & {
     systemQuantity: number | null;
     expiryDate: string | Date | null;
     serialNumbers: string[];
@@ -175,9 +216,11 @@ export function describeChecks(record: StoredChecks): { label: string; value: st
         ];
     });
     if (record.physicalQuantity === null) return rows;
+    const pcs = pcsText({ ...record, quantity: record.physicalQuantity });
     const differs = record.systemQuantity !== null && record.systemQuantity !== record.physicalQuantity;
     return [
-        { label: 'Qty fisik', value: `${record.physicalQuantity} pcs${differs ? ` (sistem ${record.systemQuantity})` : ''}` },
+        { label: 'Qty fisik', value: `${record.physicalQuantity} qty${differs ? ` (sistem ${record.systemQuantity})` : ''}` },
+        ...(pcs ? [{ label: 'Isi (pcs)', value: `${pcs} · ${record.pcsPerQty} per qty` }] : []),
         ...rows,
     ];
 }
@@ -191,12 +234,16 @@ export function systemQuantityOf(item: { quantity: number }, records: { systemQu
 }
 
 /** Grade hanya bergantung pada hasil cek. Storage bebas dipilih QC, jadi tidak ikut menentukan. */
-export function gradeFromChecks(checks: QcChecks, systemQuantity: number): InspectionGrade {
+export function gradeFromChecks(checks: QcChecks, systemQuantity: number, pcs: ItemPcs): InspectionGrade {
     const faulty = checks.functionCheck === 'FAULTY';
     if (checks.itemDamaged && faulty) return InspectionGrade.GRADE_D;
     if (checks.itemDamaged || faulty) return InspectionGrade.GRADE_C;
     const flawless =
-        checks.matchesSystem && checks.isComplete && checks.sealIntact && checks.physicalQuantity === systemQuantity;
+        checks.matchesSystem &&
+        checks.isComplete &&
+        checks.sealIntact &&
+        checks.physicalQuantity === systemQuantity &&
+        pcsGap({ ...pcs, quantity: checks.physicalQuantity }) === 0;
     return flawless ? InspectionGrade.GRADE_A : InspectionGrade.GRADE_B;
 }
 

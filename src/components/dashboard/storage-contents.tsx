@@ -29,7 +29,7 @@ export function StorageContents({
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className={clsx(headingClass, 'text-lg font-semibold text-slate-900')}>Isi Gudang</h2>
             <span className={clsx(monoClass, 'px-2 py-0.5 rounded bg-slate-100 text-xs text-slate-600')}>
-              {occupied} unit
+              {occupied} qty
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-600">{storage.length} kategori penyimpanan.</p>
@@ -71,7 +71,7 @@ export function StorageContents({
                 </span>
               </span>
               <span className={clsx(headingClass, 'block text-2xl font-bold text-slate-900')}>
-                {s.occupied} <span className="text-xs font-normal text-slate-600">unit</span>
+                {s.occupied} <span className="text-xs font-normal text-slate-600">qty</span>
               </span>
             </Link>
           ))}

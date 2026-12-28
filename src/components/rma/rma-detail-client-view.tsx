@@ -33,6 +33,7 @@ import {
 import { useCanOpenPage } from '@/components/ui/action-gate';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { destinationLabel } from '@/lib/qc-form';
+import { qtyText } from '@/lib/units';
 
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
@@ -453,7 +454,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
               <dt className="text-slate-500">Quantity</dt>
               <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                {firstItem?.quantity ?? '—'} pcs
+                {firstItem ? qtyText(firstItem) : '—'}
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
@@ -640,7 +641,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Quantity</dt>
                   <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                    {formItem?.quantity ?? '—'}
+                    {formItem ? qtyText(formItem) : '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">

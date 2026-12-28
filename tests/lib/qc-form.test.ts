@@ -5,6 +5,7 @@ import {
     QC_REQUIRED_FIELDS,
     createInspectionSchema,
     describeChecks,
+    qcDraftSchema,
     destinationLabel,
     gradeFromChecks,
     systemQuantityOf,
@@ -22,6 +23,7 @@ const good: QcChecks = {
     isComplete: true,
     matchesDescription: true,
 };
+const noPcs = { pcsPerQty: null, physicalPcs: null };
 const input = {
     returnItemId: 'i1',
     checks: good,
@@ -102,7 +104,7 @@ describe('createInspectionSchema', () => {
 });
 
 describe('gradeFromChecks', () => {
-    const grade = (patch: Partial<QcChecks> = {}) => gradeFromChecks({ ...good, ...patch }, 2);
+    const grade = (patch: Partial<QcChecks> = {}) => gradeFromChecks({ ...good, ...patch }, 2, noPcs);
 
     it('mengikuti kondisi terburuk', () => {
         expect(grade()).toBe('GRADE_A');
@@ -131,8 +133,8 @@ describe('systemQuantityOf', () => {
 
 describe('describeChecks', () => {
     it('menandai qty yang berbeda dari sistem', () => {
-        const rows = describeChecks({ ...good, physicalQuantity: 1, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
-        expect(rows[0]).toEqual({ label: 'Qty fisik', value: '1 pcs (sistem 2)' });
+        const rows = describeChecks({ ...good, ...noPcs, physicalQuantity: 1, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
+        expect(rows[0]).toEqual({ label: 'Qty fisik', value: '1 qty (sistem 2)' });
         expect(rows).toContainEqual({ label: 'Kondisi barang', value: 'Bagus' });
         expect(rows).toHaveLength(8);
     });
@@ -140,14 +142,14 @@ describe('describeChecks', () => {
     it('menulis tanggal expired setelah jenis barang', () => {
         // Prisma mengirim Date, API mengirim teks ISO.
         for (const expiryDate of [new Date('2027-05-12'), '2027-05-12T00:00:00.000Z']) {
-            const rows = describeChecks({ ...good, goodsType: 'CG', systemQuantity: 2, expiryDate, serialNumbers: [] });
+            const rows = describeChecks({ ...good, ...noPcs, goodsType: 'CG', systemQuantity: 2, expiryDate, serialNumbers: [] });
             expect(rows[2]).toEqual({ label: 'Jenis barang', value: 'CG' });
             expect(rows[3]).toEqual({ label: 'Tanggal expired', value: '12 Mei 2027' });
         }
     });
 
     it('menulis semua SN / IMEI setelah jenis barang', () => {
-        const rows = describeChecks({ ...good, systemQuantity: 2, expiryDate: null, serialNumbers: ['356789012345671', 'SN-01'] });
+        const rows = describeChecks({ ...good, ...noPcs, systemQuantity: 2, expiryDate: null, serialNumbers: ['356789012345671', 'SN-01'] });
         expect(rows[3]).toEqual({ label: 'SN / IMEI', value: '356789012345671, SN-01' });
     });
 
@@ -155,7 +157,7 @@ describe('describeChecks', () => {
         const old = {
             matchesSystem: null, physicalQuantity: null, systemQuantity: null, goodsType: null,
             itemDamaged: null, functionCheck: null, isComplete: null, sealIntact: false, matchesDescription: true,
-            expiryDate: null, serialNumbers: [],
+            expiryDate: null, serialNumbers: [], ...noPcs,
         };
         expect(describeChecks(old)).toEqual([
             { label: 'Kemasan / segel', value: 'Terbuka / rusak' },
@@ -184,5 +186,56 @@ it('setiap isian wajib di form memang ditolak server bila kosong', () => {
 });
 
 it('jawaban Isi semua normal menghasilkan Grade A', () => {
-    expect(gradeFromChecks({ ...good, ...NORMAL_CHOICES }, 2)).toBe('GRADE_A');
+    expect(gradeFromChecks({ ...good, ...NORMAL_CHOICES }, 2, noPcs)).toBe('GRADE_A');
+});
+
+describe('isi per qty (Issue #115)', () => {
+    /** Qty fisik di `good` adalah 2, jadi 12 pcs per qty berarti 24 pcs. */
+    const parse = (patch: Record<string, unknown>) => createInspectionSchema.safeParse({ ...input, ...patch });
+    const errorsOf = (patch: Record<string, unknown>) => parse(patch).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];
+
+    it('boleh kosong, dan dua isian saling mewajibkan', () => {
+        expect(parse({}).data).toMatchObject({ pcsPerQty: null, physicalPcs: null });
+        expect(parse({ pcsPerQty: null, physicalPcs: null }).success).toBe(true);
+        expect(parse({ pcsPerQty: 12, physicalPcs: 24 }).data).toMatchObject({ pcsPerQty: 12, physicalPcs: 24 });
+        expect(errorsOf({ pcsPerQty: 12 })).toEqual(['physicalPcs: Total pcs fisik wajib diisi.']);
+        expect(errorsOf({ physicalPcs: 24 })).toEqual(['pcsPerQty: Isi per qty wajib diisi.']);
+    });
+
+    it('menolak angka yang tidak masuk akal', () => {
+        expect(errorsOf({ pcsPerQty: 1, physicalPcs: 2 })).toEqual(['pcsPerQty: Isi per qty minimal 2.']);
+        expect(errorsOf({ pcsPerQty: 12.5, physicalPcs: 24 })).toEqual(['pcsPerQty: Isi per qty harus bilangan bulat.']);
+        expect(errorsOf({ pcsPerQty: 12, physicalPcs: 1 })).toEqual(['physicalPcs: Total pcs fisik tidak boleh lebih kecil dari qty fisik.']);
+        expect(errorsOf({ pcsPerQty: 12, physicalPcs: 0 })).toContain('physicalPcs: Total pcs fisik minimal 1.');
+    });
+
+    it('tetap diperiksa saat isian lain belum lengkap, dan input kosong tidak merusak pemeriksaan', () => {
+        const errors = createInspectionSchema.safeParse({ checks: {}, pcsPerQty: 12 }).error!.issues.map((i) => i.path[0]);
+        expect(errors).toContain('physicalPcs');
+        for (const broken of [null, undefined, 'x', []]) expect(createInspectionSchema.safeParse(broken).success).toBe(false);
+    });
+
+    it('isi yang kurang selalu tersimpan sebagai Kurang', () => {
+        expect(parse({ pcsPerQty: 12, physicalPcs: 18 }).data?.checks.isComplete).toBe(false);
+        expect(parse({ pcsPerQty: 12, physicalPcs: 24 }).data?.checks.isComplete).toBe(true);
+        expect(parse({ pcsPerQty: 12, physicalPcs: 26 }).data?.checks.isComplete).toBe(true);
+    });
+
+    it('isi yang kurang atau lebih tidak menghasilkan Grade A', () => {
+        const grade = (physicalPcs: number) => gradeFromChecks(good, 2, { pcsPerQty: 12, physicalPcs });
+        expect([grade(24), grade(18), grade(26)]).toEqual(['GRADE_A', 'GRADE_B', 'GRADE_B']);
+    });
+
+    it('ditulis setelah qty di hasil cek', () => {
+        const rows = describeChecks({ ...good, pcsPerQty: 12, physicalPcs: 18, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
+        expect(rows.slice(0, 2)).toEqual([
+            { label: 'Qty fisik', value: '2 qty' },
+            { label: 'Isi (pcs)', value: '18/24 pcs · 12 per qty' },
+        ]);
+    });
+
+    it('draft dari sebelum fitur ini tetap bisa dibuka', () => {
+        const old = { choices: {}, quantity: '1', expiryDate: '', serialNumbers: [], notes: 'Dus penyok.', photoUrls: [], destination: null };
+        expect(qcDraftSchema.parse(old)).toMatchObject({ notes: 'Dus penyok.', pcsPerQty: '', physicalPcs: '' });
+    });
 });

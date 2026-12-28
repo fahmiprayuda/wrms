@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
+import { qtySelect } from '@/lib/units';
 
 export class StorageService {
     static async getBins() {
@@ -17,7 +18,7 @@ export class StorageService {
                 id: true,
                 sku: true,
                 productName: true,
-                quantity: true,
+                ...qtySelect,
                 tradeType: true,
                 currentGrade: true,
                 returnOrder: { select: { rmaNumber: true } },

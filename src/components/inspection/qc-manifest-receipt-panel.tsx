@@ -12,6 +12,8 @@ import { ReportMissingButton } from '@/components/inspection/report-missing-butt
 import { CompleteHandoverBar } from '@/components/inspection/complete-handover-bar';
 import { canCompleteHandover } from '@/lib/qc-rejection';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
+import type { QtyWithPcs } from '@/lib/units';
+import { PcsNote } from '@/components/ui/pcs-note';
 import {
   ScanBarcode,
   CheckCircle2,
@@ -32,12 +34,11 @@ export interface IncomingManifestItemOrder {
   koliCount: number;
   qcReceivedAt?: string | Date | null;
   qcReceivedBy?: { id: string; name: string; email?: string } | null;
-  returnItems: {
+  returnItems: (QtyWithPcs & {
     id: string;
     sku: string;
     productName: string;
-    quantity: number;
-  }[];
+  })[];
 }
 
 export interface IncomingManifestShipment {
@@ -97,7 +98,7 @@ interface ManifestRow {
   /** Null bila RMA belum punya data barang. */
   productName: string | null;
   sku: string;
-  quantity: number | null;
+  count: QtyWithPcs | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedByName?: string | null;
 }
@@ -130,7 +131,7 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       returnOrderId: sh.returnOrder.id,
       productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
-      quantity: firstItem?.quantity ?? null,
+      count: firstItem ?? null,
       qcReceivedAt: sh.qcReceivedAt,
       qcReceivedByName: sh.qcReceivedBy?.name || null,
     };
@@ -152,7 +153,7 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       returnOrderId: ord.id,
       productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
-      quantity: firstItem?.quantity ?? null,
+      count: firstItem ?? null,
       qcReceivedAt: ord.qcReceivedAt,
       qcReceivedByName: ord.qcReceivedBy?.name || null,
     };
@@ -538,7 +539,8 @@ export function QcManifestReceiptPanel({
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                            {row.quantity ?? '—'}
+                            {row.count?.quantity ?? '—'}
+                            {row.count && <PcsNote item={row.count} />}
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
                             {manifest.reQc ? '—' : koliLabel(row)}

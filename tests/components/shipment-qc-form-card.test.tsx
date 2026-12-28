@@ -14,7 +14,7 @@ const record = {
     qcActionCode: null, qcActionLabel: null, physicalCondition: 'Charger tidak ada.', notes: null, inspectedAt: new Date(),
     photoUrls: ['/uploads/qc/a.jpg'], matchesSystem: true, physicalQuantity: 1, systemQuantity: 2, goodsType: 'NCG' as const,
     sealIntact: true, itemDamaged: false, functionCheck: 'NORMAL' as const, isComplete: false, matchesDescription: true,
-    expiryDate: null as string | null, serialNumbers: [] as string[],
+    expiryDate: null as string | null, serialNumbers: [] as string[], pcsPerQty: null as number | null, physicalPcs: null as number | null,
 };
 
 interface FormProps {
@@ -29,7 +29,7 @@ interface FormProps {
 
 function renderForm(props: FormProps = {}) {
     const item = {
-        id: 'i1', sku: 'SKU-1', productName: 'Kipas', quantity: props.records ? 1 : 2, tradeType: 'TD' as const,
+        id: 'i1', sku: 'SKU-1', productName: 'Kipas', quantity: props.records ? 1 : 2, pcsPerQty: null, physicalPcs: null, tradeType: 'TD' as const,
         ownershipType: 'FIRST_PARTY' as const, merchantName: null, conditionNotes: null, currentGrade: null,
         currentBinId: null, inspectionRecords: props.records ?? [],
     };
@@ -124,7 +124,7 @@ describe('ShipmentQcFormCard', () => {
     it('Ringkasan Paket memuat data yang dicocokkan QC', () => {
         renderForm({ records: [record] });
         const summary = within(screen.getByRole('complementary', { name: 'Ringkasan Paket' }));
-        for (const text of ['Kipas', 'SKU-1', 'RMA1', 'Klaim tidak bisa nyala', '2 pcs', 'JNE1']) {
+        for (const text of ['Kipas', 'SKU-1', 'RMA1', 'Klaim tidak bisa nyala', '2 qty', 'JNE1']) {
             expect(summary.getByText(text)).toBeInTheDocument();
         }
     });
@@ -170,7 +170,7 @@ describe('ShipmentQcFormCard', () => {
     it('memberi tahu selisih qty dan mengirim tujuan yang terakhir dipilih', async () => {
         renderForm();
         fillChecks('1');
-        expect(screen.getByText('Qty kurang 1 pcs dari sistem.')).toBeInTheDocument();
+        expect(screen.getByText('Qty kurang 1 qty dari sistem.')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('Catatan QC'), { target: { value: 'Kurang satu.' } });
 
         // Satu foto gagal, foto lainnya tetap tersimpan.
@@ -199,13 +199,13 @@ describe('ShipmentQcFormCard', () => {
         renderForm({ records: [record] });
         expect(checkedCount()).toBe(8);
         expect(screen.getByLabelText('Qty fisik')).toHaveValue(1);
-        expect(screen.getByText('dari 2 pcs di sistem')).toBeInTheDocument();
+        expect(screen.getByText('dari 2 qty di sistem')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Print/ })).toBeInTheDocument();
         cleanup();
 
         renderForm({ records: [record], startBlank: true });
         expect(checkedCount()).toBe(0);
-        expect(screen.getByText('dari 2 pcs di sistem')).toBeInTheDocument();
+        expect(screen.getByText('dari 2 qty di sistem')).toBeInTheDocument();
     });
 });
 
@@ -235,6 +235,96 @@ describe('tanggal expired', () => {
         submit();
         expect(screen.getByRole('alert')).toHaveTextContent('Tanggal expired belum lengkap.');
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('isi per qty', () => {
+    const openPcs = () => fireEvent.click(screen.getByRole('button', { name: /Isi per qty lebih dari 1 pcs/ }));
+    const perQty = () => screen.getByLabelText(/^Isi per qty/);
+    const total = () => screen.getByLabelText('Total pcs fisik');
+    const type = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+    const complete = (name: string) => within(screen.getByRole('radiogroup', { name: 'Kelengkapan' })).getByRole('radio', { name });
+    const sent = async () => {
+        fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'Gagal.' }) });
+        submit();
+        await screen.findByText('Gagal.');
+        return JSON.parse(fetchMock.mock.lastCall![1].body);
+    };
+
+    it('tersembunyi untuk barang biasa, dan wajib berpasangan setelah diisi', async () => {
+        renderForm({ records: [{ ...record, isComplete: true }] });
+        expect(screen.queryByLabelText('Total pcs fisik')).toBeNull();
+        expect(await sent()).toMatchObject({ pcsPerQty: null, physicalPcs: null });
+
+        openPcs();
+        expect(perQty()).toHaveFocus();
+        expect(saveButton()).toBeEnabled();
+        type(perQty(), '12');
+        expect(screen.getByText('Seharusnya 12 pcs untuk 1 qty.')).toBeInTheDocument();
+        expect(screen.getByText('Belum terisi: Total pcs fisik.')).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Hapus isian pcs' }));
+        expect(screen.queryByLabelText('Total pcs fisik')).toBeNull();
+        expect(saveButton()).toBeEnabled();
+    });
+
+    it('isi yang kurang mengunci Kelengkapan, lalu mengembalikan jawaban petugas setelah dikoreksi', async () => {
+        renderForm({ records: [{ ...record, isComplete: true }] });
+        openPcs();
+        type(perQty(), '12');
+        type(total(), '6');
+        expect(screen.getByText('Kurang 6 pcs dari 12.')).toBeInTheDocument();
+        expect(answer('Kelengkapan')).toBe('Kurang');
+        expect(complete('Lengkap')).toBeDisabled();
+        expect(await sent()).toMatchObject({ pcsPerQty: 12, physicalPcs: 6, checks: { physicalQuantity: 1, isComplete: false } });
+
+        type(total(), '14');
+        expect(screen.getByText('Lebih 2 pcs dari 12.')).toBeInTheDocument();
+        expect(answer('Kelengkapan')).toBe('Lengkap');
+        expect(complete('Lengkap')).toBeEnabled();
+    });
+
+    it('menanyakan Kelengkapan lagi bila hasil yang diedit tadinya kurang isi', () => {
+        renderForm({ records: [{ ...record, pcsPerQty: 12, physicalPcs: 6 }] });
+        expect(total()).toHaveValue(6);
+        expect(answer('Kelengkapan')).toBe('Kurang');
+        type(total(), '12');
+        expect(answer('Kelengkapan')).toBeNull();
+        expect(screen.getByText('Belum terisi: Kelengkapan.')).toBeInTheDocument();
+    });
+
+    it('menolak total yang lebih kecil dari qty fisik', () => {
+        renderForm({ records: [record] });
+        type(screen.getByLabelText('Qty fisik'), '2');
+        openPcs();
+        type(perQty(), '12');
+        type(total(), '1');
+        expect(screen.getByRole('alert')).toHaveTextContent('Total pcs fisik tidak boleh lebih kecil dari qty fisik.');
+    });
+
+    it('QC ulang meneruskan isi per qty saja, dan Isi semua normal melengkapi totalnya', () => {
+        renderForm({ reQc: true, records: [{ ...record, pcsPerQty: 12, physicalPcs: 6 }] });
+        expect(perQty()).toHaveValue(12);
+        expect(total()).toHaveValue(null);
+        expect(within(screen.getByRole('region', { name: 'Pembanding QC ulang' })).getByText('6/12 pcs · 12 per qty')).toBeInTheDocument();
+        expect(window.localStorage).toHaveLength(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Isi semua normal' }));
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(2);
+        expect(total()).toHaveValue(24);
+        expect(answer('Kelengkapan')).toBe('Lengkap');
+    });
+
+    it('pulih setelah refresh', () => {
+        renderForm();
+        openPcs();
+        type(perQty(), '12');
+        type(total(), '18');
+        cleanup();
+        renderForm();
+        expect(perQty()).toHaveValue(12);
+        expect(total()).toHaveValue(18);
     });
 });
 

@@ -72,6 +72,8 @@ export class PutawayService {
                 sku: item.sku,
                 productName: item.productName,
                 quantity: item.quantity,
+                pcsPerQty: item.pcsPerQty,
+                physicalPcs: item.physicalPcs,
                 graded: item.currentGrade !== null,
                 storageCode: qc?.qcCategoryCode ?? null,
                 storage: category?.label ?? qc?.qcCategoryLabel ?? null,

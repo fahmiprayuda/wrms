@@ -6,6 +6,7 @@ import { InventoryService } from '@/services/inventory-service';
 import { POSITION_STAGES } from '@/lib/item-position';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 import { withPageAccess } from '@/components/ui/page-access';
+import { PcsNote } from '@/components/ui/pcs-note';
 
 export const metadata = {
   title: 'Inventory Barang — WRMS',
@@ -83,7 +84,7 @@ async function InventoryPage({
       <div className="rounded-lg bg-white border border-slate-200 shadow-2xs overflow-x-auto">
         <p className="px-4 py-3 text-xs text-slate-600 border-b border-slate-200">
           <strong className="text-slate-900">{total}</strong> barang ·{' '}
-          <strong className="text-slate-900">{totalQty}</strong> pcs
+          <strong className="text-slate-900">{totalQty}</strong> qty
         </p>
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 text-slate-600">
@@ -110,7 +111,10 @@ async function InventoryPage({
                     </span>
                   )}
                 </td>
-                <td className="py-2.5 px-4">{r.quantity ?? '-'}</td>
+                <td className="py-2.5 px-4">
+                  {r.quantity ?? '-'}
+                  {r.quantity !== null && <PcsNote item={r} />}
+                </td>
                 <td className="py-2.5 px-4">{r.tradeType ? <TradeTypeBadge type={r.tradeType as TradeType} /> : '-'}</td>
                 <td className="py-2.5 px-4"><GradeBadge grade={r.grade as InspectionGrade | null} /></td>
                 <td className="py-2.5 px-4 font-medium">{r.position.label}</td>

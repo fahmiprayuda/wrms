@@ -1,4 +1,5 @@
 /** Format surat jalan yang sama untuk semua serah terima (Issue #49). Murni, aman di client. */
+import type { ItemPcs, QtyWithPcs } from '@/lib/units';
 
 export const SURAT_JALAN_TITLES = {
     'kurir-inbound': 'KURIR KE INBOUND',
@@ -53,6 +54,19 @@ export function wasOnScRoute(
         !before(item.packerHandoverAt) &&
         !item.shipOutDecidedAt.some(before)
     );
+}
+
+/** Qty dan isi barang saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya. `inspectionRecords` terbaru di atas. */
+export function countAt(
+    item: { quantity: number; inspectionRecords: (ItemPcs & { inspectedAt: Date; physicalQuantity: number | null })[] },
+    at: Date
+): QtyWithPcs {
+    const result = item.inspectionRecords.find((r) => r.inspectedAt <= at);
+    return {
+        quantity: result?.physicalQuantity ?? item.quantity,
+        pcsPerQty: result?.pcsPerQty ?? null,
+        physicalPcs: result?.physicalPcs ?? null,
+    };
 }
 
 export const sumQty = (items: { quantity: number }[]) => items.reduce((n, i) => n + i.quantity, 0);

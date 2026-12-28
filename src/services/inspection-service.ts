@@ -11,6 +11,7 @@ import { isPackageMissing, packageCaseStatus } from '@/lib/investigation';
 import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
 import { arrivalLabel, isReQcRound, itemOfForm, qcFormName } from '@/lib/qc-form-name';
 import { currentItemsFirst } from '@/lib/qc-result';
+import { qtySelect } from '@/lib/units';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
 import { prisma } from '@/lib/prisma';
@@ -102,7 +103,8 @@ export class InspectionService {
       };
 
       const systemQuantity = systemQuantityOf(item, item.inspectionRecords);
-      const grade = gradeFromChecks(checks, systemQuantity);
+      const pcs = { pcsPerQty: validated.pcsPerQty, physicalPcs: validated.physicalPcs };
+      const grade = gradeFromChecks(checks, systemQuantity, pcs);
 
       const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
 
@@ -133,6 +135,7 @@ export class InspectionService {
           grade,
           ...target,
           ...checks,
+          ...pcs,
           expiryDate: validated.expiryDate,
           serialNumbers: validated.serialNumbers,
           systemQuantity,
@@ -141,13 +144,14 @@ export class InspectionService {
         },
       });
 
-      // 5. Update data item. Qty fisik menjadi acuan SC, bin, dan Packer (Issue #89).
+      // 5. Update data item. Qty fisik menjadi acuan SC, bin, dan Packer (Issue #89). Isi (pcs) hanya ditampilkan.
       await tx.returnItem.update({
         where: { id: item.id },
         data: {
           currentGrade: grade,
           conditionNotes: validated.notes,
           quantity: checks.physicalQuantity,
+          ...pcs,
         },
       });
       const quantityChange = checks.physicalQuantity - item.quantity;
@@ -290,11 +294,14 @@ export class InspectionService {
           previousState: {
             grade: item.currentGrade,
             quantity: item.quantity,
+            pcsPerQty: item.pcsPerQty,
+            physicalPcs: item.physicalPcs,
             rmaStatus: order.status,
           },
           newState: {
             grade,
             quantity: checks.physicalQuantity,
+            ...pcs,
             systemQuantity,
             ...target,
             form: qcFormName(shipment),
@@ -598,7 +605,7 @@ export class InspectionService {
                     id: true,
                     sku: true,
                     productName: true,
-                    quantity: true,
+                    ...qtySelect,
                   },
                 },
               },
@@ -616,7 +623,7 @@ export class InspectionService {
                 id: true,
                 sku: true,
                 productName: true,
-                quantity: true,
+                ...qtySelect,
               },
             },
           },
@@ -643,7 +650,7 @@ export class InspectionService {
               id: true,
               sku: true,
               productName: true,
-              quantity: true,
+              ...qtySelect,
               investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true } },
             },
           },

@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode, Send } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { PcsNote } from '@/components/ui/pcs-note';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import {
   HANDOVER_FILTERS,
@@ -356,7 +357,10 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                         </div>
                       ))}
                     </td>
-                    <td className="py-2.5 px-3 font-bold">{entry.quantity}</td>
+                    <td className="py-2.5 px-3 font-bold">
+                      {entry.quantity}
+                      {entry.items.map((i) => <PcsNote key={i.id} item={i} />)}
+                    </td>
                     <td className="py-2.5 px-3 font-semibold whitespace-nowrap">
                       {[...new Set(entry.items.map((i) => i.storage ?? '-'))].join(', ')}
                     </td>

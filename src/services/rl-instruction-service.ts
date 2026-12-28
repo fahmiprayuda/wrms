@@ -2,6 +2,7 @@ import { positionInclude, positionOf, type PositionedItem } from '@/services/inv
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { qtySelect } from '@/lib/units';
 import { wibDateStamp } from '@/lib/wib';
 import {
     ACTIVE_INSTRUCTION_STATUSES,
@@ -49,6 +50,8 @@ function toItemRow(item: ItemWithContext) {
         sku: item.sku,
         productName: item.productName,
         quantity: item.quantity,
+        pcsPerQty: item.pcsPerQty,
+        physicalPcs: item.physicalPcs,
         location: positionOf(item).label,
         receivedAt: item.returnOrder.handoverAt?.toISOString() ?? null,
         activeTicket: item.instructions[0]?.ticketNumber ?? null,
@@ -72,7 +75,7 @@ const ticketInclude = {
         select: {
             sku: true,
             productName: true,
-            quantity: true,
+            ...qtySelect,
             packingStatus: true,
             currentBin: { select: { code: true } },
             returnOrder: { select: { rmaNumber: true } },
@@ -164,6 +167,8 @@ export class RlInstructionService {
             sku: item.sku,
             productName: item.productName,
             quantity: item.quantity,
+            pcsPerQty: item.pcsPerQty,
+            physicalPcs: item.physicalPcs,
             binCode: item.currentBin?.code ?? null,
             reason: t.reason,
             investigationId: item.investigations.find((i) => i.source === 'PICKING' && i.status !== 'CLOSED_LOST')?.id ?? null,

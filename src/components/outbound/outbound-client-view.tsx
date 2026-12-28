@@ -10,35 +10,34 @@ import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
 import { AWB_OPTIONAL_TYPES, sameText } from '@/lib/koli';
 import { INSTRUCTION_TYPE_LABELS, type InstructionType } from '@/lib/rl-instruction';
+import { qtyText, type QtyWithPcs } from '@/lib/units';
 
 export interface PendingManifest {
   id: string;
   manifestNumber: string;
   receivedByOutboundName: string | null;
   handedOverBy: { name: string };
-  returnItems: {
+  returnItems: (QtyWithPcs & {
     id: string;
     productName: string;
-    quantity: number;
     packageCode: string | null;
     returnOrder: { rmaNumber: string };
-  }[];
+  })[];
 }
 
 export interface OutboundKoli {
   code: string;
   weightKg: number | null;
   blockReason: string | null;
-  items: {
+  items: (QtyWithPcs & {
     id: string;
     rmaNumber: string;
     productName: string;
-    quantity: number;
     type: InstructionType | null;
     destinationName: string | null;
     logisticsPartner: string | null;
     outboundAwb: string | null;
-  }[];
+  })[];
 }
 
 const inputClass =
@@ -179,7 +178,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
               <ul className="divide-y divide-slate-100 text-slate-800">
                 {m.returnItems.map((i) => (
                   <li key={i.id} className="py-1.5">
-                    <span className="font-mono">{i.packageCode} · {i.returnOrder.rmaNumber}</span> · {i.productName} · {i.quantity} pcs
+                    <span className="font-mono">{i.packageCode} · {i.returnOrder.rmaNumber}</span> · {i.productName} · {qtyText(i)}
                   </li>
                 ))}
               </ul>
@@ -220,7 +219,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                   </div>
                   {k.items.map((i) => (
                     <div key={i.id} className="text-slate-700">
-                      <span className="font-mono">{i.rmaNumber}</span> · {i.productName} · {i.quantity} pcs
+                      <span className="font-mono">{i.rmaNumber}</span> · {i.productName} · {qtyText(i)}
                       {i.type && ` · ${INSTRUCTION_TYPE_LABELS[i.type]} → ${i.destinationName ?? '-'}`}
                       {i.logisticsPartner && ` · ${i.logisticsPartner}`}
                     </div>

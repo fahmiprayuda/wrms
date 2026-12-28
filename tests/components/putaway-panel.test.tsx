@@ -21,6 +21,8 @@ const item = (n: number): PutawayItem => ({
     sku: `SKU${n}`,
     productName: `Produk ${n}`,
     quantity: 1,
+    pcsPerQty: null,
+    physicalPcs: null,
     graded: true,
     storageCode: 'NOT_MATCH',
     storage: 'Notmatch',

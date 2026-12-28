@@ -391,3 +391,13 @@
   - Alur khusus QC → SC untuk QC ulang dihapus. `ReQcManifest` arah itu tinggal untuk cetak ulang arsip lama.
   - Migrasi `20261228100100_re_qc_rounds_backfill` membuat putaran untuk tiket lama. Barang yang masih di tengah jalan bisa diselesaikan di alur baru.
   - **Belum:** isi per qty (pcs) dan halaman Task per peran.
+
+- **[2026-12-28] Milestone: Isi per Qty (pcs) (Issue #115)**:
+  - QC bisa mencatat isi per qty dan total pcs yang datang, misalnya `1 qty (6/12 pcs)`. Isian ini opsional dan tersembunyi untuk barang biasa. Isinya tampil di semua layar dan surat jalan yang menampilkan qty.
+  - Isi yang kurang membuat Kelengkapan "Kurang", dan isi yang kurang atau lebih tidak pernah Grade A. Form paket susulan dan QC Ulang membawa isi per qty dari hasil sebelumnya, sedangkan total pcs dihitung ulang.
+  - Checklist SC punya jenis selisih "Isi beda". SC tidak wajib menghitung isinya, tetapi penyelesaian selisih untuk barang yang isinya dicatat wajib menyertakan hitungan pcs yang sama dengan data QC.
+  - **ADR:** qty tetap satuan untuk bin, checklist, Packer, dan Inventory. Pcs hanya keterangan. Label "pcs" atau "unit" untuk qty tidak dipakai lagi, dan teksnya hanya disusun di `src/lib/units.ts`.
+  - **ADR:** `pcsPerQty` dan `physicalPcs` disimpan di `InspectionRecord` dan disalin ke `ReturnItem`, sama seperti qty fisik. Layar membaca dari barang, riwayat membaca dari hasil QC. Total pcs berlaku untuk seluruh qty, bukan per box, termasuk yang datang di kedatangan sebelumnya.
+  - **ADR:** surat jalan memakai qty dan isi saat barang diserahkan (`countAt` di `src/lib/surat-jalan.ts`), supaya cetak ulang tidak berubah setelah QC mengoreksi hasilnya.
+  - **ADR:** centang "cocok" menyertakan isi yang dilihat SC. Paket susulan bisa mengubah isinya saat checklist masih terbuka, dan centang lama ditolak.
+  - **Belum:** isi per qty dari master data atau Excel, rincian per box, dan halaman Task per peran.

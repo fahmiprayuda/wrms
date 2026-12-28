@@ -20,6 +20,8 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
   sku: `SKU${n}`,
   productName: `Produk ${n}`,
   quantity: 1,
+  pcsPerQty: null,
+  physicalPcs: null,
   binCode: `WH-0${n}`,
   reason: 'cek fungsi',
   investigationId: null,

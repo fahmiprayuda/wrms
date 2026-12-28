@@ -7,10 +7,10 @@ import { lockOrders } from '@/lib/row-lock';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
-import { totalUnits } from '@/lib/units';
+import { qtySelect, totalPcs, totalUnits } from '@/lib/units';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { SHIP_OUT_DISPOSITION_TYPES } from '@/constants/rma';
-import { wasOnScRoute } from '@/lib/surat-jalan';
+import { countAt, wasOnScRoute } from '@/lib/surat-jalan';
 import {
   canReceiveForSc,
   completeChecklistSchema,
@@ -45,7 +45,7 @@ const scItemSelect = {
   id: true,
   sku: true,
   productName: true,
-  quantity: true,
+  ...qtySelect,
   packingStatus: true,
   currentBinId: true,
   outboundReleasedAt: true,
@@ -134,6 +134,8 @@ function toScEntry(order: ScOrder, weightKg: number | null, arrivals: ScArrival[
       sku: item.sku,
       productName: item.productName,
       quantity: item.quantity,
+      pcsPerQty: item.pcsPerQty,
+      physicalPcs: item.physicalPcs,
       storage: qc?.qcCategoryLabel ?? null,
       notes: qc?.notes || qc?.physicalCondition || '',
     };
@@ -145,6 +147,8 @@ function toScEntry(order: ScOrder, weightKg: number | null, arrivals: ScArrival[
     isReQc: isReQcOnly(arrivals),
     weightKg,
     quantity: totalUnits(items),
+    /** Total pcs menurut QC, atau null bila isinya tidak dicatat (Issue #115). */
+    physicalPcs: totalPcs(items),
     items,
   };
 }
@@ -213,7 +217,7 @@ const scManifestOrderSelect = {
       id: true,
       sku: true,
       productName: true,
-      quantity: true,
+      ...qtySelect,
       createdAt: true,
       outboundReleasedAt: true,
       packerHandoverAt: true,
@@ -223,7 +227,15 @@ const scManifestOrderSelect = {
       },
       inspectionRecords: {
         orderBy: { inspectedAt: 'desc' },
-        select: { inspectedAt: true, qcCategoryLabel: true, notes: true, physicalCondition: true, physicalQuantity: true },
+        select: {
+          inspectedAt: true,
+          qcCategoryLabel: true,
+          notes: true,
+          physicalCondition: true,
+          physicalQuantity: true,
+          pcsPerQty: true,
+          physicalPcs: true,
+        },
       },
     },
   },
@@ -273,8 +285,7 @@ export function scManifestRows(m: ScManifest) {
           isReQc: isReQcOnly(arrivals),
           sku: i.sku,
           productName: i.productName,
-          // Qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
-          quantity: qc?.physicalQuantity ?? i.quantity,
+          ...countAt(i, m.createdAt),
           storage: qc?.qcCategoryLabel ?? null,
           notes: qc?.notes || qc?.physicalCondition || '',
           weightKg: row.weightKg,
@@ -619,7 +630,7 @@ export class WarehouseHandoverService {
             entityType: 'ReturnOrder',
             entityId: row.orderId,
             action: matched ? 'SC_VALIDATION_MATCHED' : 'SC_VALIDATION_DISCREPANCY',
-            previousState: { quantity: row.quantity, weightKg: row.weightKg },
+            previousState: { quantity: row.quantity, physicalPcs: row.physicalPcs, weightKg: row.weightKg },
             newState: {
               manifestNumber: manifest.manifestNumber,
               actualQty: outcome.actualQty,
@@ -655,7 +666,7 @@ export class WarehouseHandoverService {
    * Berat hasil timbang ulang menjadi berat yang berlaku (lihat effectiveWeightKg).
    */
   static async resolveScDiscrepancy(input: unknown, scUserId: string) {
-    const { orderId, countedQty, reweighedKg, note } = resolveDiscrepancySchema.parse(input);
+    const { orderId, countedQty, countedPcs, reweighedKg, note } = resolveDiscrepancySchema.parse(input);
     const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
@@ -663,9 +674,16 @@ export class WarehouseHandoverService {
       if (!order) throw new Error(`RMA (${orderId}) tidak ditemukan.`);
       if (discrepancyGiverIds(order).includes(scUserId)) throw new Error(OWN_MANIFEST_MESSAGE);
 
-      const expectedQty = toScEntry(order, null, order.shipments).quantity;
+      const { quantity: expectedQty, physicalPcs: expectedPcs } = toScEntry(order, null, order.shipments);
       if (countedQty !== expectedQty) {
         throw new Error(`RMA ${order.rmaNumber}: qty fisik ${countedQty} masih beda dengan data ${expectedQty}.`);
+      }
+      if (expectedPcs !== null && countedPcs !== expectedPcs) {
+        throw new Error(
+          countedPcs === undefined
+            ? `RMA ${order.rmaNumber}: isi hasil hitung pcs. Data QC ${expectedPcs} pcs.`
+            : `RMA ${order.rmaNumber}: isi fisik ${countedPcs} pcs masih beda dengan data ${expectedPcs} pcs.`
+        );
       }
 
       const data = {
@@ -694,7 +712,7 @@ export class WarehouseHandoverService {
           entityId: orderId,
           action: 'SC_DISCREPANCY_RESOLVED',
           previousState: { weightKg: effectiveWeightKg(order), notes: order.scDiscrepancyNotes },
-          newState: { actualQty: countedQty, weightKg: reweighedKg ?? effectiveWeightKg(order), note },
+          newState: { actualQty: countedQty, actualPcs: countedPcs ?? null, weightKg: reweighedKg ?? effectiveWeightKg(order), note },
           performedById: scUserId,
         },
       });

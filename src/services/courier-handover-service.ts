@@ -78,6 +78,8 @@ export class CourierHandoverService {
                 rmaNumber: i.returnOrder.rmaNumber,
                 productName: i.productName,
                 quantity: i.quantity,
+                pcsPerQty: i.pcsPerQty,
+                physicalPcs: i.physicalPcs,
                 type: i.instructions[0]?.type ?? null,
                 destinationName: i.instructions[0]?.destinationName ?? null,
                 logisticsPartner: i.instructions[0]?.logisticsPartner ?? null,

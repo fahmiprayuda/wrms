@@ -28,6 +28,7 @@ import {
   QcManifestReceiptPanel,
   type IncomingQcManifest,
 } from '@/components/inspection/qc-manifest-receipt-panel';
+import { PcsNote } from '@/components/ui/pcs-note';
 
 type QueueOrder = ReturnOrderWithItems & { lockedShipmentIds: string[] };
 
@@ -441,6 +442,7 @@ export function InspectionClientView({
                           </td>
                           <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
                             {item?.quantity ?? '—'}
+                            {item && <PcsNote item={item} />}
                           </td>
                           <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
                             {isReQcRound(shipment) ? '—' : koliLabel(shipment ?? order)}

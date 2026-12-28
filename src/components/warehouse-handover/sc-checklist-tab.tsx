@@ -7,6 +7,7 @@ import { matchScan } from '@/lib/sc-handover';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { PcsNote } from '@/components/ui/pcs-note';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { deniedMessage } from '@/lib/permissions';
 import { formatKg } from '@/lib/surat-jalan';
@@ -17,6 +18,7 @@ import {
     MISMATCH_REASON_LABELS,
     MISMATCH_REASONS,
     OWN_MANIFEST_MESSAGE,
+    isStaleMatch,
     type ChecklistEntry,
     type MismatchReason,
 } from '@/lib/sc-checklist';
@@ -40,9 +42,15 @@ const noSubscription = () => () => {};
 function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: string[]; notes: Notes } {
     try {
         const draft = JSON.parse(window.localStorage.getItem(draftKey(manifest.id)) ?? 'null');
-        const known = new Set(manifest.entries.map((e) => e.orderId));
+        const known = new Map(manifest.entries.map((e) => [e.orderId, e]));
         return {
-            marks: Object.fromEntries(Object.entries((draft?.marks ?? {}) as Marks).filter(([id]) => known.has(id))),
+            // Yang datanya berubah setelah dicentang harus dicek lagi.
+            marks: Object.fromEntries(
+                Object.entries((draft?.marks ?? {}) as Marks).filter(([id, mark]) => {
+                    const entry = known.get(id);
+                    return entry && !isStaleMatch(mark, entry);
+                })
+            ),
             unlisted: Array.isArray(draft?.unlisted) ? draft.unlisted : [],
             notes: Object.fromEntries(Object.entries((draft?.notes ?? {}) as Notes).filter(([id]) => known.has(id))),
         };
@@ -155,8 +163,11 @@ function MismatchForm({
 }) {
     const [reasons, setReasons] = useState<MismatchReason[]>(initialQty === undefined ? [] : ['QTY']);
     const [qty, setQty] = useState(initialQty === undefined ? '' : String(initialQty));
+    const [pcs, setPcs] = useState('');
     const [weight, setWeight] = useState('');
     const [note, setNote] = useState('');
+    /** Tidak ada datanya, jadi tidak bisa dibandingkan. */
+    const unavailable = [entry.physicalPcs === null && 'PCS', entry.weightKg === null && 'WEIGHT'];
     const toggle = (reason: MismatchReason) =>
         setReasons((prev) => (prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason]));
 
@@ -170,6 +181,7 @@ function MismatchForm({
                     orderId: entry.orderId,
                     reasons,
                     ...(reasons.includes('QTY') ? { countedQty: Number(qty) } : {}),
+                    ...(reasons.includes('PCS') ? { countedPcs: Number(pcs) } : {}),
                     ...(reasons.includes('WEIGHT') ? { reweighedKg: Number(weight) } : {}),
                     note: note.trim(),
                 });
@@ -177,7 +189,7 @@ function MismatchForm({
         >
             <fieldset className="flex flex-wrap items-center gap-4">
                 <legend className="sr-only">Jenis selisih {entry.rmaNumber}</legend>
-                {MISMATCH_REASONS.filter((reason) => reason !== 'WEIGHT' || entry.weightKg !== null).map((reason) => (
+                {MISMATCH_REASONS.filter((reason) => !unavailable.includes(reason)).map((reason) => (
                     <label key={reason} className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                         <input type="checkbox" checked={reasons.includes(reason)} onChange={() => toggle(reason)} />
                         {MISMATCH_REASON_LABELS[reason]}
@@ -196,6 +208,19 @@ function MismatchForm({
                         value={qty}
                         onChange={(e) => setQty(e.target.value)}
                         className={clsx(inputClass, 'w-28')}
+                    />
+                )}
+                {reasons.includes('PCS') && (
+                    <input
+                        required
+                        type="number"
+                        min={0}
+                        step={1}
+                        aria-label="Isi fisik (pcs)"
+                        placeholder={`Isi pcs (data ${entry.physicalPcs})`}
+                        value={pcs}
+                        onChange={(e) => setPcs(e.target.value)}
+                        className={clsx(inputClass, 'w-40')}
                     />
                 )}
                 {reasons.includes('WEIGHT') && (
@@ -285,9 +310,11 @@ function Checklist({
         });
         closeForm();
     };
+    const markMatch = (entry: Entry) =>
+        mark({ result: 'MATCH', orderId: entry.orderId, countedQty: entry.quantity, countedPcs: entry.physicalPcs });
     const check = (entry: Entry) => {
         if (entry.quantity > 1) setOpen({ orderId: entry.orderId, form: 'QTY' });
-        else mark({ result: 'MATCH', orderId: entry.orderId, countedQty: entry.quantity });
+        else markMatch(entry);
     };
 
     const handleScan = (e: React.FormEvent) => {
@@ -426,7 +453,7 @@ function Checklist({
                                                 <div className="font-medium">{item.productName}</div>
                                                 <div className="font-mono text-[10px] text-slate-500">{item.sku}</div>
                                             </td>
-                                            <td className="py-2.5 px-3 font-bold text-sm">{item.quantity}</td>
+                                            <td className="py-2.5 px-3 font-bold text-sm">{item.quantity}<PcsNote item={item} /></td>
                                             {index === 0 && (
                                                 <td rowSpan={entry.items.length} className="py-2.5 px-3 whitespace-nowrap">
                                                     {formatKg(entry.weightKg)}
@@ -489,7 +516,7 @@ function Checklist({
                                                         onCancel={closeForm}
                                                         onSubmit={(qty) =>
                                                             qty === entry.quantity
-                                                                ? mark({ result: 'MATCH', orderId: entry.orderId, countedQty: qty })
+                                                                ? markMatch(entry)
                                                                 : setOpen({ orderId: entry.orderId, form: 'MISMATCH', qty })
                                                         }
                                                     />

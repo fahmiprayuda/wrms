@@ -9,6 +9,7 @@ import { fieldClass } from '@/components/reverse-logistic/ticket-table';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
+import { PcsNote } from '@/components/ui/pcs-note';
 import {
   parsePickedItems,
   pickProblem,
@@ -287,7 +288,7 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
                         {t.productName}
                         <div className="text-slate-500">{t.sku}</div>
                       </td>
-                      <td className="py-2.5 px-3 font-bold">{t.quantity}</td>
+                      <td className="py-2.5 px-3 font-bold">{t.quantity}<PcsNote item={t} /></td>
                       <td className="py-2.5 px-3">{t.reason ?? '-'}</td>
                       <td className="py-2.5 px-3 min-w-56">
                         {row && (

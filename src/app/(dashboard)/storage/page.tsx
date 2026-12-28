@@ -7,6 +7,7 @@ import { StorageService } from '@/services/storage-service';
 import { summarizeByType } from '@/lib/storage';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 import { withPageAccess } from '@/components/ui/page-access';
+import { PcsNote } from '@/components/ui/pcs-note';
 
 export const metadata = {
   title: 'Storage — WRMS',
@@ -71,7 +72,7 @@ async function StoragePage({
               <span className="text-slate-500">{s.binCount} bin</span>
             </div>
             <p className="text-lg font-mono font-bold text-slate-900">
-              {s.occupied} <span className="text-xs font-sans font-normal text-slate-600">unit</span>
+              {s.occupied} <span className="text-xs font-sans font-normal text-slate-600">qty</span>
             </p>
           </Link>
         ))}
@@ -86,7 +87,7 @@ async function StoragePage({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                {['Kode Bin', 'Label', 'Zona-Rak-Level', 'Isi (unit)'].map((h) => (
+                {['Kode Bin', 'Label', 'Zona-Rak-Level', 'Qty tersimpan'].map((h) => (
                   <th key={h} className="py-2.5 px-4 font-semibold">{h}</th>
                 ))}
               </tr>
@@ -135,7 +136,7 @@ async function StoragePage({
                   </td>
                   <td className="py-2.5 px-4 font-mono">{i.sku}</td>
                   <td className="py-2.5 px-4">{i.productName}</td>
-                  <td className="py-2.5 px-4">{i.quantity}</td>
+                  <td className="py-2.5 px-4">{i.quantity}<PcsNote item={i} /></td>
                   <td className="py-2.5 px-4"><TradeTypeBadge type={i.tradeType as TradeType} /></td>
                   <td className="py-2.5 px-4"><GradeBadge grade={i.currentGrade as InspectionGrade | null} /></td>
                   <td className="py-2.5 px-4 font-mono">{i.instructions[0]?.ticketNumber ?? '-'}</td>

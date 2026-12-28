@@ -7,11 +7,13 @@ import { prisma } from '@/lib/prisma';
 import {
     SC_PACKER_NOTE,
     SURAT_JALAN_TITLES,
+    countAt,
     formatKg,
     sumQty,
     type SuratJalan,
     type SuratJalanType,
 } from '@/lib/surat-jalan';
+import { pcsText, type QtyWithPcs } from '@/lib/units';
 import {
     WarehouseHandoverService,
     scCheckerName,
@@ -21,13 +23,23 @@ import {
 
 const person = { select: { name: true } } as const;
 const ITEM_COLUMNS = ['No RMA', 'SKU', 'Nama Produk', 'Qty'];
-const itemCells = (rmaNumber: string, i: { sku: string; productName: string; quantity: number }) => [
+/** Kolom hasil QC untuk menghitung qty dan isi saat barang diserahkan. */
+const countRecords = {
+    orderBy: { inspectedAt: 'desc' },
+    select: { inspectedAt: true, physicalQuantity: true, pcsPerQty: true, physicalPcs: true },
+} satisfies Prisma.ReturnItem$inspectionRecordsArgs;
+const qtyCell = (i: QtyWithPcs) => {
+    // Spasi tetap, supaya "6/12 pcs" tidak terpotong di kolom yang sempit.
+    const pcs = pcsText(i)?.replace(' ', '\u00a0');
+    return pcs ? `${i.quantity} (${pcs})` : i.quantity;
+};
+const itemCells = (rmaNumber: string, i: { sku: string; productName: string } & QtyWithPcs) => [
     rmaNumber,
     i.sku,
     i.productName,
-    i.quantity,
+    qtyCell(i),
 ];
-const itemTotals = (items: { quantity: number }[]) => [`${items.length} barang`, `${sumQty(items)} pcs`];
+const itemTotals = (items: { quantity: number }[]) => [`${items.length} barang`, `${sumQty(items)} qty`];
 
 interface Package {
     rmaNumber: string;
@@ -194,11 +206,12 @@ async function packer(id: string) {
         packerItemIds(m.manifestNumber, 'HANDOVER_TO_PACKER'),
         packerItemIds(m.manifestNumber, 'PACKER_RETURNED_TO_QC'),
     ]);
-    const items = await prisma.returnItem.findMany({
+    const found = await prisma.returnItem.findMany({
         where: { id: { in: [...handed, ...m.returnItems.map((i) => i.id)] } },
-        include: { returnOrder: { select: { rmaNumber: true } } },
+        include: { returnOrder: { select: { rmaNumber: true } }, inspectionRecords: countRecords },
         orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
     });
+    const items = found.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
     const origin = m.notes?.startsWith(SC_PACKER_NOTE) ? 'Stock Control' : 'Quality Control';
     return {
         number: m.manifestNumber,
@@ -222,13 +235,14 @@ async function packerOutbound(id: string) {
         include: {
             handedOverBy: person,
             returnItems: {
-                include: { returnOrder: { select: { rmaNumber: true } }, koli: true },
+                include: { returnOrder: { select: { rmaNumber: true } }, koli: true, inspectionRecords: countRecords },
                 orderBy: [{ packageCode: 'asc' }, { sku: 'asc' }],
             },
         },
     });
     if (!m) return null;
-    const kolis = new Map(m.returnItems.map((i) => [i.packageCode, i.koli?.weightKg ?? null]));
+    const items = m.returnItems.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
+    const kolis = new Map(items.map((i) => [i.packageCode, i.koli?.weightKg ?? null]));
     return {
         number: m.manifestNumber,
         createdAt: m.createdAt,
@@ -236,8 +250,8 @@ async function packerOutbound(id: string) {
         to: { role: 'Outbound', name: m.receivedByOutboundName ?? '' },
         meta: [] as [string, string][],
         columns: ['Koli', 'Berat', ...ITEM_COLUMNS],
-        rows: m.returnItems.map((i, index) => {
-            const first = i.packageCode !== m.returnItems[index - 1]?.packageCode;
+        rows: items.map((i, index) => {
+            const first = i.packageCode !== items[index - 1]?.packageCode;
             return [
                 first ? (i.packageCode ?? '-') : '',
                 first ? formatKg(i.koli?.weightKg) : '',
@@ -247,7 +261,7 @@ async function packerOutbound(id: string) {
         totals: [
             `${kolis.size} koli`,
             formatKg([...kolis.values()].reduce<number>((n, w) => n + (w ?? 0), 0)),
-            ...itemTotals(m.returnItems),
+            ...itemTotals(items),
         ],
         notes: m.notes,
     };
@@ -260,12 +274,18 @@ async function outboundCourier(id: string) {
             handedOverBy: person,
             kolis: {
                 orderBy: { code: 'asc' },
-                include: { items: { include: { returnOrder: { select: { rmaNumber: true } } }, orderBy: { sku: 'asc' } } },
+                include: {
+                    items: {
+                        include: { returnOrder: { select: { rmaNumber: true } }, inspectionRecords: countRecords },
+                        orderBy: { sku: 'asc' },
+                    },
+                },
             },
         },
     });
     if (!m) return null;
-    const items = m.kolis.flatMap((k) => k.items);
+    const kolis = m.kolis.map((k) => ({ ...k, items: k.items.map((i) => ({ ...i, ...countAt(i, m.createdAt) })) }));
+    const items = kolis.flatMap((k) => k.items);
     return {
         number: m.manifestNumber,
         createdAt: m.createdAt,
@@ -276,7 +296,7 @@ async function outboundCourier(id: string) {
             ['Kurir / Penerima', m.courierName],
         ] as [string, string][],
         columns: ['Koli', 'Berat', 'No AWB', ...ITEM_COLUMNS],
-        rows: m.kolis.flatMap((k) =>
+        rows: kolis.flatMap((k) =>
             k.items.map((i, index) => [
                 index === 0 ? k.code : '',
                 index === 0 ? formatKg(k.weightKg) : '',
@@ -312,9 +332,8 @@ async function reQc(id: string) {
     if (!m) return null;
     const toQc = m.direction === 'SC_TO_QC';
     const list = (toQc ? m.sentTickets : m.returnedTickets).map(({ returnItem, ...ticket }) => {
-        // Hasil QC dan qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
         const result = returnItem.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
-        return { ...ticket, result, item: { ...returnItem, quantity: result?.physicalQuantity ?? returnItem.quantity } };
+        return { ...ticket, result, item: { ...returnItem, ...countAt(returnItem, m.createdAt) } };
     });
     const [from, to] = toQc ? ['Stock Control', 'Quality Control'] : ['Quality Control', 'Stock Control'];
     return {
