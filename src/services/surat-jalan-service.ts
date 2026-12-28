@@ -2,6 +2,7 @@
 import type { Prisma } from '@prisma/client';
 import { boxLabel } from '@/constants/koli';
 import { boxContentsSelect, groupBoxes, type Box } from '@/lib/koli';
+import { rowsByBox } from '@/lib/sc-box';
 import { groupByAwb } from '@/lib/shared-awb';
 import { printStatusLabel } from '@/lib/print-notification';
 import { prisma } from '@/lib/prisma';
@@ -154,6 +155,20 @@ async function inboundQc(id: string) {
     };
 }
 
+/** Isi box yang diterima SC saat checklist, per RMA. Kosong untuk manifest sebelum Issue #125. */
+async function boxesAtChecklist(m: { manifestNumber: string }, rmas: { orderId: string }[]): Promise<string[][]> {
+    const logs = await prisma.auditLog.findMany({
+        where: {
+            entityType: 'ReturnOrder',
+            entityId: { in: rmas.map((r) => r.orderId) },
+            action: 'SC_VALIDATION_MATCHED',
+            newState: { path: ['manifestNumber'], equals: m.manifestNumber },
+        },
+        select: { newState: true },
+    });
+    return logs.map((l) => (l.newState as { boxRmaNumbers?: string[] } | null)?.boxRmaNumbers ?? []);
+}
+
 async function qcSc(id: string) {
     const [m, pending] = await Promise.all([
         prisma.warehouseHandoverManifest.findUnique({ where: { id }, include: scManifestInclude }),
@@ -162,7 +177,9 @@ async function qcSc(id: string) {
     // Barang yang diterima baru pasti setelah SC mencocokkan fisiknya.
     if (!m || pending.length > 0) return null;
 
-    const rows = scManifestRows(m);
+    const manifestRows = scManifestRows(m);
+    const rows = rowsByBox(manifestRows, await boxesAtChecklist(m, manifestRows));
+    const boxed = rows.some((r) => r.boxOrder);
     const heldCount = rows.filter((r) => r.isFirstOfRma && r.held).length;
     const checker = scCheckerName(m) ?? m.receivedByScName;
     return {
@@ -171,8 +188,9 @@ async function qcSc(id: string) {
         from: { role: 'Quality Control', name: m.handedOverBy.name },
         to: { role: 'Stock Control', name: checker },
         meta: (checker === m.receivedByScName ? [] : [['Ditunjuk', m.receivedByScName]]) as [string, string][],
-        columns: [...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket', 'Checklist SC'],
+        columns: [...(boxed ? ['Isi Box'] : []), ...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket', 'Checklist SC'],
         rows: rows.map((r) => [
+            ...(boxed ? [r.boxOrder ?? '-'] : []),
             ...itemCells(r.rmaNumber, r),
             r.storage ?? '-',
             [r.notes, r.scNotes && `SC: ${r.scNotes}`].filter(Boolean).join(' · ') || '-',

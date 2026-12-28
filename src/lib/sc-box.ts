@@ -30,6 +30,23 @@ export function boxesOf(items: { rmaNumber: string; boxId: string | null }[]): M
 export const boxOrderOf = (box: ScBox, rmaNumber: string) => boxOrders(box.rmaNumbers).get(rmaNumber) ?? '-';
 export const boxmatesOf = (box: ScBox, rmaNumber: string) => box.rmaNumbers.filter((r) => r !== rmaNumber);
 
+/**
+ * Baris dokumen dengan RMA satu box berurutan, di tempat RMA pertamanya (Issue #125).
+ * `boxes` berisi No RMA per box. `boxOrder` kosong bila RMA-nya tidak satu box dengan yang lain.
+ */
+export function rowsByBox<T extends { rmaNumber: string }>(rows: T[], boxes: string[][]): (T & { boxOrder: string | null })[] {
+    const boxOf = new Map(boxes.filter((b) => b.length > 1).flatMap((b) => b.map((rma) => [rma, boxOrders(b)] as const)));
+    const written = new Set<string>();
+    return rows.flatMap(({ rmaNumber }) => {
+        if (written.has(rmaNumber)) return [];
+        const contents: Iterable<[string, string | null]> = boxOf.get(rmaNumber) ?? [[rmaNumber, null]];
+        return [...contents].flatMap(([rma, boxOrder]) => {
+            written.add(rma);
+            return rows.filter((r) => r.rmaNumber === rma).map((r) => ({ ...r, boxOrder }));
+        });
+    });
+}
+
 /** Barang terpilih beserta isi box-nya yang lain, dengan urutan `all`. */
 export function withBoxmates<T extends Boxed>(selected: T[], all: T[]): T[] {
     const ids = new Set(selected.flatMap((s) => s.box?.id ?? []));
