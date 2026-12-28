@@ -1,5 +1,8 @@
 import { wibDateStamp } from '@/lib/wib';
 
+/** Isi `senderName` bila RMA tidak ada di Master Data, jadi bukan nama customer sebenarnya. */
+export const UNKNOWN_SENDER = 'Customer Retur';
+
 /**
  * RMA Number Generator
  * Format: RMA-YYYYMMDD-XXXXX (e.g., RMA-20261124-00042)
@@ -49,7 +52,7 @@ export function generateStorageBinCode(binType: string, zone: number, rack: numb
  */
 export const SHIP_OUT_DISPOSITION_TYPES = ['RETURN_TO_MERCHANT', 'RETURN_TO_CUSTOMER'] as const;
 
-export function isShipOutDisposition(actionType: string): boolean {
+export function isShipOutDisposition(actionType: string): actionType is ShipOutDispositionType {
   return (SHIP_OUT_DISPOSITION_TYPES as readonly string[]).includes(actionType);
 }
 
@@ -83,7 +86,7 @@ export function resolveShipOutDispositionFromQcAction(
 }
 
 /**
- * Package Code Generator (hasil packing)
+ * Kunci internal satu box hasil packing. Tidak ditampilkan: petugas mengenali box dari No RMA isinya (Issue #119).
  * Format: PKG-XXXXXXXX (8 digit random alfanumerik, uppercase)
  */
 export function generatePackageCode(): string {

@@ -13,7 +13,7 @@ export function buildOutboundRegisterSheet(rows: OutboundRegisterRow[]): Row[] {
             { type: Date, value: new Date(r.sentAt.getTime() + WIB_OFFSET_MS), format: 'dd/mm/yyyy hh:mm' },
             { type: String, value: r.rmaNumber },
             { type: String, value: r.awb },
-            { type: String, value: r.koliCode },
+            { type: String, value: r.boxOrder },
             r.weightKg === null ? null : { type: Number, value: r.weightKg },
             { type: String, value: r.logistics },
             { type: String, value: r.courierName },

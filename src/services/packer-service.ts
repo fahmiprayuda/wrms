@@ -1,7 +1,8 @@
 import { lockSequence } from '@/lib/sequence-lock';
-import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
+import { isShippingType } from '@/lib/rl-instruction';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
-import { koliMixReason } from '@/lib/koli';
+import { boxContentsSelect, koliMixReason, rmasOf } from '@/lib/koli';
+import { shipOutInclude, toKoliItem } from '@/lib/ship-out';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
@@ -230,10 +231,7 @@ export class PackerService {
                         returnOrder: {
                             select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                         },
-                        dispositionActions: {
-                            orderBy: { executedAt: 'desc' },
-                            take: 1,
-                        },
+                        ...shipOutInclude,
                     },
                 },
             },
@@ -500,14 +498,14 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
-                packerHandoverManifest: true,
+                ...shipOutInclude,
             },
         });
     }
 
     /**
      * Catat hasil packing. Semua item yang dipilih dalam 1 pemanggilan akan
-     * mendapat 1 packageCode yang sama (1 box bisa berisi beberapa item/SKU).
+     * mendapat 1 packageCode yang sama (1 box bisa berisi beberapa RMA, lihat koliMixReason).
      */
     static async recordPacking(input: RecordPackingInput, packedById: string) {
         const validated = recordPackingSchema.parse(input);
@@ -517,8 +515,8 @@ export class PackerService {
             const items = await tx.returnItem.findMany({
                 where: { id: { in: validated.returnItemIds } },
                 include: {
-                    returnOrder: { select: { rmaNumber: true } },
-                    instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+                    returnOrder: { select: { rmaNumber: true, senderName: true } },
+                    ...shipOutInclude,
                 },
             });
 
@@ -534,9 +532,7 @@ export class PackerService {
                 }
             }
 
-            const mixReason = koliMixReason(
-                items.map((i) => ({ rmaNumber: i.returnOrder.rmaNumber, instruction: i.instructions[0] ?? null }))
-            );
+            const mixReason = koliMixReason(items.map(toKoliItem));
             if (mixReason) throw new Error(mixReason);
 
             const packageCode = generatePackageCode();
@@ -557,17 +553,18 @@ export class PackerService {
                 throw new Error('Status barang sudah berubah. Muat ulang halaman.');
             }
 
+            const rmaNumbers = rmasOf(items);
             await tx.auditLog.createMany({
                 data: items.map((item) => ({
                     entityType: 'ReturnItem',
                     entityId: item.id,
                     action: 'ITEM_PACKED',
-                    newState: { packageCode, weightKg: validated.weightKg },
+                    newState: { boxRmaNumbers: rmaNumbers, weightKg: validated.weightKg },
                     performedById: packedById,
                 })),
             });
 
-            return { packageCode, itemCount: validated.returnItemIds.length };
+            return { rmaNumbers, itemCount: validated.returnItemIds.length };
         });
     }
 
@@ -584,24 +581,25 @@ export class PackerService {
 
             const items = await tx.returnItem.findMany({
                 where: { packageCode: validated.packageCode },
-                select: { id: true },
+                select: { id: true, returnOrder: { select: { rmaNumber: true } } },
             });
+            const rmaNumbers = rmasOf(items);
             await tx.auditLog.createMany({
                 data: items.map((item) => ({
                     entityType: 'ReturnItem',
                     entityId: item.id,
                     action: 'KOLI_WEIGHED',
-                    newState: { packageCode: validated.packageCode, weightKg: validated.weightKg },
+                    newState: { boxRmaNumbers: rmaNumbers, weightKg: validated.weightKg },
                     performedById: userId,
                 })),
             });
-            return validated;
+            return { rmaNumbers, weightKg: validated.weightKg };
         });
     }
 
     /**
      * Ambil barang yang sudah dikemas dan belum diserahkan ke tim Outbound.
-     * Di-group per packageCode di sisi UI (1 box bisa isi beberapa item).
+     * Dikelompokkan per box di sisi UI dengan `groupBoxes`.
      */
     static async getPackedQueue() {
         return await prisma.returnItem.findMany({
@@ -614,7 +612,8 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
-                koli: { select: { weightKg: true } },
+                koli: boxContentsSelect,
+                ...shipOutInclude,
             },
         });
     }

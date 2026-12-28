@@ -51,7 +51,8 @@ export function OutboundHoldsClientView({ initialHolds }: { initialHolds: Outbou
                     Outbound Holds
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                    Barang yang di-HOLD karena belum ada instruksi pengiriman dari tim Reverse Logistic
+                    Barang yang di-HOLD karena belum ada instruksi pengiriman dari tim Reverse Logistic. HOLD lepas sendiri
+                    begitu instruksinya dibuat. Tombol di bawah untuk barang yang instruksinya sudah ada tetapi masih HOLD.
                 </p>
             </div>
 

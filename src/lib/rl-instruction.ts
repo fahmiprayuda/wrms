@@ -223,3 +223,7 @@ export function evaluateOutboundRelease(ticketType: InstructionType | null) {
     }
     return { outcome: 'OK' as const, reason: null };
 }
+
+/** Tiket baru ini melepas HOLD barangnya di Outbound (Issue #119). Relokasi dan QC Ulang tidak. */
+export const releasesHold = (reconciliationStatus: string, ticketType: InstructionType) =>
+    reconciliationStatus.startsWith('HOLD') && evaluateOutboundRelease(ticketType).outcome === 'OK';
