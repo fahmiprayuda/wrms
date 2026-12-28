@@ -13,6 +13,7 @@ import { arrivalLabel, isReQcRound, itemOfForm, qcFormName } from '@/lib/qc-form
 import { currentItemsFirst } from '@/lib/qc-result';
 import { qtySelect } from '@/lib/units';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
+import { leaveBoxWithinTx } from '@/services/sc-box-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
 import { prisma } from '@/lib/prisma';
 import { RmaStatus, type ItemOwnership } from '@/types/domain';
@@ -245,6 +246,8 @@ export class InspectionService {
             where: { id: item.id },
             data: { packingStatus: 'PENDING_PACKING' },
           });
+          // Barang ship-out diserahkan ke Packer, jadi tidak lagi satu box dengan yang disimpan (Issue #123).
+          await leaveBoxWithinTx(tx, [item.id]);
         }
 
         disposition = {

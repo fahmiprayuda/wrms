@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
+import { leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
@@ -416,6 +417,7 @@ export class PackerService {
 
             // 2) "Actual fisik tidak diterima" -> kembalikan ke antrean serah terima QC
             if (toReturn.length > 0) {
+                await leaveBoxWithinTx(tx, toReturn.map((i) => i.id));
                 await tx.returnItem.updateMany({
                     where: {
                         id: { in: toReturn.map((i) => i.id) },
@@ -491,7 +493,7 @@ export class PackerService {
      * Ambil barang yang sudah diterima Packer dan siap dikemas.
      */
     static async getReadyToPackQueue() {
-        return await prisma.returnItem.findMany({
+        const items = await prisma.returnItem.findMany({
             where: { packingStatus: 'READY_TO_PACK' },
             orderBy: { packerReceivedAt: 'asc' },
             include: {
@@ -501,6 +503,8 @@ export class PackerService {
                 ...shipOutInclude,
             },
         });
+        const boxes = await loadBoxes(items);
+        return items.map((item) => ({ ...item, box: boxes.get(item.scBoxId ?? '')?.box ?? null }));
     }
 
     /**
@@ -549,6 +553,8 @@ export class PackerService {
                     packingStatus: 'PACKED',
                 },
             });
+            // Mulai di sini isi box mengikuti hasil packing.
+            await leaveBoxWithinTx(tx, validated.returnItemIds);
             if (count !== validated.returnItemIds.length) {
                 throw new Error('Status barang sudah berubah. Muat ulang halaman.');
             }

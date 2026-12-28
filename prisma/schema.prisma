@@ -554,6 +554,7 @@ model ReturnItem {
   currentBinId   String?
   currentGrade   InspectionGrade?
   previousItemId String?          @unique /// Barang pengganti: ID baris lama yang sudah keluar
+  scBoxId        String? /// Sama untuk semua barang yang masih satu box fisik di Stock Control (Issue #123)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -601,6 +602,7 @@ model ReturnItem {
   @@index([outboundHandoverManifestId])
   @@index([outboundReconciliationStatus])
   @@index([packageCode])
+  @@index([scBoxId])
   @@map("return_items")
 }
 

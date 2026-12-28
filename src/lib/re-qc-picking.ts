@@ -1,7 +1,8 @@
 /** Aturan SC mengambil barang untuk QC ulang (Issue #113). Murni, dipakai server dan client. */
 import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
-import { INSTRUCTION_TYPE_LABELS, type InstructionStatus, type InstructionType, type PickEvidence } from '@/lib/rl-instruction';
+import { boxmatesOf, boxOrderOf, type ScBox } from '@/lib/sc-box';
+import { ACTIVE_INSTRUCTION_STATUSES, INSTRUCTION_TYPE_LABELS, type InstructionStatus, type InstructionType, type PickEvidence } from '@/lib/rl-instruction';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { pcsText, type QtyWithPcs } from '@/lib/units';
 
@@ -33,6 +34,7 @@ export interface ReQcTicket extends PickTicketState, QtyWithPcs {
     productName: string;
     binCode: string | null;
     reason: string | null;
+    box: ScBox | null;
     /** Kasus "tidak ada di rak" yang masih dicari. */
     investigationId: string | null;
 }
@@ -62,8 +64,30 @@ const pickedItemsSchema = z.array(
 /** Baca hasil scan dari browser. Bentuk yang tidak dikenal dibuang. */
 export const parsePickedItems = (saved: unknown): PickedItem[] | null => pickedItemsSchema.safeParse(saved).data ?? null;
 
+/**
+ * Tiket yang diambil bersama barang ini: dirinya sendiri dan isi box-nya yang lain (Issue #123).
+ * `problem` terisi bila ada isi box yang belum bisa ikut diambil.
+ */
+export function boxPick(ticket: ReQcTicket, tickets: ReQcTicket[]): { tickets: ReQcTicket[]; problem: string | null } {
+    const { box, rmaNumber } = ticket;
+    if (!box) return { tickets: [ticket], problem: null };
+    const inBox = tickets.filter((t) => t.box?.id === box.id);
+    for (const mate of boxmatesOf(box, rmaNumber)) {
+        const active = inBox.filter((t) => t.rmaNumber === mate && ACTIVE_INSTRUCTION_STATUSES.includes(t.status));
+        const reason = active.length === 0 ? 'belum punya tiket QC Ulang yang aktif.' : active.map(pickProblem).find((p) => p !== null);
+        if (reason) return { tickets: [ticket], problem: `${rmaNumber} satu box dengan ${mate}, tetapi ${mate} ${reason}` };
+    }
+    return { tickets: inBox.filter((t) => !pickProblem(t)), problem: null };
+}
+
+/** Catat seluruh isi box sebagai sudah diambil dengan bukti yang sama. */
+export const pickAll = (tickets: ReQcTicket[], evidence: Omit<PickEvidence, 'ticketId'>): PickedItem[] =>
+    tickets.map(({ ticketId, rmaNumber, binCode }) => ({ ...evidence, ticketId, rmaNumber, binCode }));
+
+const pickedText = (tickets: ReQcTicket[]) => [...new Set(tickets.map((t) => t.rmaNumber))].join(', ');
+
 export type PickScan =
-    | { kind: 'picked'; item: PickedItem; text: string }
+    | { kind: 'picked'; items: PickedItem[]; text: string }
     /** Barang yang sedang dicari ternyata ketemu: kasusnya ditutup dulu. */
     | { kind: 'found'; ticket: ReQcTicket; text: string }
     | { kind: 'warn' | 'error'; text: string };
@@ -83,8 +107,13 @@ export function scanPick(picked: PickedItem[], code: string, tickets: ReQcTicket
     const ready = matches.filter((t) => !pickProblem(t));
     const next = ready.find((t) => !picked.some((p) => p.ticketId === t.ticketId));
     if (next) {
-        const { ticketId, rmaNumber, binCode } = next;
-        return { kind: 'picked', item: { ticketId, rmaNumber, binCode, method: 'SCAN', scannedCode: code }, text: `${rmaNumber} sudah diambil dari ${binCode}.` };
+        const { tickets: together, problem } = boxPick(next, tickets);
+        if (problem) return { kind: 'error', text: problem };
+        return {
+            kind: 'picked',
+            items: pickAll(together, { method: 'SCAN', scannedCode: code }),
+            text: `${pickedText(together)} sudah diambil dari ${next.binCode}${next.box ? ' (satu box)' : ''}.`,
+        };
     }
     if (ready.length > 0) return { kind: 'warn', text: `${ready[0].rmaNumber} sudah di-scan.` };
 
@@ -104,7 +133,7 @@ export function pickListHtml(tickets: ReQcTicket[], printedAt: string): string {
         <tr>
           <td class="check"></td>
           <td class="code">${escapeHtml(t.binCode ?? '-')}</td>
-          <td class="code">${escapeHtml(t.rmaNumber)}</td>
+          <td class="code">${escapeHtml(t.rmaNumber)}${t.box ? `<div class="sku">Box ${escapeHtml(boxOrderOf(t.box, t.rmaNumber))}</div>` : ''}</td>
           <td>${escapeHtml(t.productName)}<div class="sku">${escapeHtml(t.sku)}</div></td>
           <td class="qty">${escapeHtml(t.quantity)}<div class="sku">${escapeHtml(pcsText(t))}</div></td>
           <td>${escapeHtml(t.reason ?? '-')}</td>

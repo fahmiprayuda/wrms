@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode, Send } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { BoxCell } from '@/components/ui/box-cell';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import {
@@ -18,6 +19,7 @@ import {
   weightProblem,
   type HandoverFilter,
 } from '@/lib/sc-handover';
+import { boxGroups, chosenBoxes, chosenBoxOf, joinBox, leaveBox, type BoxChoices } from '@/lib/sc-box';
 import { formatKg } from '@/lib/surat-jalan';
 import type { ReadyScOrder } from '@/types/views';
 
@@ -45,6 +47,8 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   const [picked, setPicked] = useState<Set<string>>(new Set());
   /** Isi kolom berat per RMA. Tetap ada saat centangnya dilepas (Issue #99). */
   const [weights, setWeights] = useState<Record<string, string>>({});
+  /** Tanda satu box yang diubah QC (Issue #123). */
+  const [boxChoices, setBoxChoices] = useState<BoxChoices>({});
   const [filter, setFilter] = useState<HandoverFilter>('ALL');
   /** Baris yang sedang dikerjakan tetap tampil walaupun sudah tidak cocok dengan filter. */
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -66,6 +70,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   const entries = handed?.from === allEntries ? allEntries.filter((e) => !handed.ids.has(e.orderId)) : allEntries;
   const weightOf = (orderId: string) => weights[orderId] ?? '';
   const chosen = entries.filter((e) => picked.has(e.orderId));
+  const boxes = chosenBoxes(chosen, boxChoices);
   const unweighed = chosen.filter((e) => !weightOf(e.orderId).trim()).length;
   const totalKg = chosen.reduce(
     (sum, e) => sum + (weightProblem(weightOf(e.orderId)) ? 0 : (toKg(weightOf(e.orderId)) ?? 0)),
@@ -93,6 +98,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
     // eslint-disable-next-line react-hooks/set-state-in-effect -- lihat komentar di atas
     setPicked(new Set(draft.picked));
     setWeights(draft.weights);
+    setBoxChoices(draft.boxes);
     setNotes(draft.notes);
     setDraftLoaded(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya saat halaman dibuka
@@ -101,11 +107,11 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   useEffect(() => {
     if (!draftLoaded) return;
     try {
-      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ picked: [...picked], weights, notes }));
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ picked: [...picked], weights, boxes: boxChoices, notes }));
     } catch {
       // Penyimpanan penuh atau diblokir: tetap jalan tanpa draft.
     }
-  }, [draftLoaded, picked, weights, notes]);
+  }, [draftLoaded, picked, weights, boxChoices, notes]);
 
   // Baris yang di-scan bisa baru tampil setelah pencarian dikosongkan, jadi fokus menunggu render.
   useEffect(() => {
@@ -187,6 +193,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           receivedByScId: receiverId,
           notes,
           items: chosen.map((e) => ({ orderId: e.orderId, weightKg: toKg(weightOf(e.orderId)) })),
+          boxes: boxGroups(chosen, boxChoices),
         }),
       });
       const json = await res.json();
@@ -194,7 +201,9 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
       const ids = new Set(chosen.map((e) => e.orderId));
       setHanded({ from: allEntries, ids });
       setPicked(new Set());
-      setWeights((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id))));
+      const withoutHanded = (prev: Record<string, string>) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id)));
+      setWeights(withoutHanded);
+      setBoxChoices(withoutHanded);
       changeFilter('ALL');
       setNotes('');
       setReceiverId('');
@@ -257,7 +266,8 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           </div>
         </div>
         <p className="text-xs text-slate-600">
-          Setelah scan, isi berat lalu Enter, atau langsung scan barang berikutnya bila tidak ditimbang.
+          Setelah scan, isi berat lalu Enter, atau langsung scan barang berikutnya bila tidak ditimbang. Kolom Box menandai RMA yang
+          masih satu box fisik: ubah bila box-nya sudah dipisah atau digabung.
         </p>
         {message && (
           <div
@@ -315,7 +325,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                     }}
                   />
                 </th>
-                {['No RMA', 'Produk', 'Qty', 'Storage', 'Catatan QC', 'Selesai QC', 'Berat (kg)'].map((h) => (
+                {['No RMA', 'Produk', 'Qty', 'Storage', 'Box', 'Catatan QC', 'Selesai QC', 'Berat (kg)'].map((h) => (
                   <th key={h} className="py-2.5 px-3 font-semibold whitespace-nowrap">{h}</th>
                 ))}
               </tr>
@@ -364,6 +374,19 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                     <td className="py-2.5 px-3 font-semibold whitespace-nowrap">
                       {[...new Set(entry.items.map((i) => i.storage ?? '-'))].join(', ')}
                     </td>
+                    <td className="py-2.5 px-3 min-w-28">
+                      <BoxCell
+                        box={isPicked ? chosenBoxOf(entry, boxChoices, boxes) : null}
+                        rmaNumber={entry.rmaNumber}
+                        options={chosen.filter((e) => e !== entry).map((e) => ({ id: e.orderId, rmaNumber: e.rmaNumber }))}
+                        disabled={!canAct || !isPicked}
+                        onJoin={(id) => {
+                          const target = chosen.find((e) => e.orderId === id);
+                          if (target) setBoxChoices((prev) => joinBox(prev, entry, target));
+                        }}
+                        onLeave={() => setBoxChoices((prev) => leaveBox(prev, entry.orderId))}
+                      />
+                    </td>
                     <td className="py-2.5 px-3 max-w-56 break-words">
                       {entry.items.map((i) => i.notes).filter(Boolean).join(' · ') || '-'}
                     </td>
@@ -405,7 +428,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
               })}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-500">
+                  <td colSpan={9} className="py-10 text-center text-slate-500">
                     {entries.length === 0
                       ? 'Tidak ada barang yang menunggu diserahkan ke Stock Control.'
                       : query

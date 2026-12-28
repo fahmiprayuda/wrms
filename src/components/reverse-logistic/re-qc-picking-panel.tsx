@@ -11,9 +11,12 @@ import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { PicSelect } from '@/components/ui/pic-select';
+import { BoxTag } from '@/components/ui/box-cell';
 import type { PicOption } from '@/lib/pic';
 import {
+  boxPick,
   parsePickedItems,
+  pickAll,
   pickProblem,
   printPickList,
   scanPick,
@@ -96,7 +99,8 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
 
   if (toPick.length + searching.length + waiting + gone.length === 0 && !issued) return null;
 
-  const add = (item: PickedItem) => setDraft((prev) => [...prev.filter((p) => p.ticketId !== item.ticketId), item]);
+  const add = (items: PickedItem[]) =>
+    setDraft((prev) => [...prev.filter((p) => !items.some((i) => i.ticketId === p.ticketId)), ...items]);
   const remove = (ids: string[]) => setDraft((prev) => prev.filter((p) => !ids.includes(p.ticketId)));
   const focusScan = () => scanRef.current?.focus();
 
@@ -119,14 +123,14 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
     const code = raw.toUpperCase();
     const result = scanPick(picked, code, tickets, awbPackages);
     if (result.kind === 'picked') {
-      add(result.item);
+      add(result.items);
       setFeedback({ tone: 'ok', text: result.text });
     } else if (result.kind === 'found') {
       const { ticketId, rmaNumber, binCode, investigationId } = result.ticket;
       void run(async () => {
         await post('/api/investigations', { investigationId, action: 'FOUND_AT_QC', scannedCode: code });
         patch([ticketId], { investigationId: null, position: { stage: 'STORED', label: 'Tersimpan' } });
-        add({ ticketId, rmaNumber, binCode, method: 'SCAN', scannedCode: code });
+        add([{ ticketId, rmaNumber, binCode, method: 'SCAN', scannedCode: code }]);
         setFeedback({ tone: 'ok', text: result.text });
       });
     } else {
@@ -140,11 +144,16 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
     e.preventDefault();
     if (!rowForm) return;
     const text = rowForm.text.trim();
-    const { ticketId, rmaNumber, binCode } = ticket;
+    const { ticketId } = ticket;
     if (rowForm.kind === 'MANUAL') {
-      add({ ticketId, rmaNumber, binCode, method: 'MANUAL', manualReason: text });
+      const { tickets: together, problem } = boxPick(ticket, tickets);
+      if (problem) {
+        setFeedback({ tone: 'error', text: problem });
+        return;
+      }
+      add(pickAll(together, { method: 'MANUAL', manualReason: text }));
       setRowForm(null);
-      setFeedback({ tone: 'ok', text: `${rmaNumber} ditandai diambil tanpa scan.` });
+      setFeedback({ tone: 'ok', text: `${together.map((t) => t.rmaNumber).join(', ')} ditandai diambil tanpa scan.` });
       focusScan();
       return;
     }
@@ -288,7 +297,10 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
                   return (
                     <tr key={t.ticketId} className={clsx('align-top', row && 'bg-emerald-50/60')}>
                       <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">{t.binCode}</td>
-                      <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">{t.rmaNumber}</td>
+                      <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
+                        {t.rmaNumber}
+                        <BoxTag box={t.box} rmaNumber={t.rmaNumber} />
+                      </td>
                       <td className="py-2.5 px-3">
                         {t.productName}
                         <div className="text-slate-500">{t.sku}</div>
@@ -308,7 +320,8 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
                               title="Batal ambil"
                               disabled={busy}
                               onClick={() => {
-                                remove([t.ticketId]);
+                                // Isi satu box diambil dan dikembalikan bersama.
+                                remove(boxPick(t, tickets).tickets.map((b) => b.ticketId));
                                 setFeedback(null);
                                 focusScan();
                               }}

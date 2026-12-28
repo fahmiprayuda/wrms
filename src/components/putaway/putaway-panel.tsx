@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2, ScanBarcode, X } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
+import { BoxTag } from '@/components/ui/box-cell';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
@@ -21,6 +22,7 @@ import {
     type PutawayDraft,
     type ScanOutcome,
 } from '@/lib/putaway';
+import { withBoxmates } from '@/lib/sc-box';
 import type { AwbPackage } from '@/lib/shared-awb';
 import { BIN_TYPE_LABELS } from '@/lib/storage';
 import { useFormDraft } from '@/lib/use-form-draft';
@@ -202,17 +204,21 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
         const bin = findBin(bins, code);
         // Selain rak yang valid diproses seperti scan biasa, jadi RMA yang ter-scan ke sini tidak hilang.
         if (!bin || binProblem(bin)) return handleCode(code);
-        update({ ...live, rows: live.rows.map((r) => (r.itemId === itemId ? { ...r, binId: bin.id } : r)) });
-        setFeedback({ tone: 'ok', text: `${itemById.get(itemId)!.rmaNumber} pindah ke ${bin.code}.` });
+        const moved = withBoxmates([itemById.get(itemId)!], items);
+        const ids = new Set(moved.map((i) => i.id));
+        update({ ...live, rows: live.rows.map((r) => (ids.has(r.itemId) ? { ...r, binId: bin.id } : r)) });
+        setFeedback({ tone: 'ok', text: `${[...new Set(moved.map((i) => i.rmaNumber))].join(', ')} pindah ke ${bin.code}.` });
         focusScan();
     };
 
     const toggle = (item: PutawayItem) => {
+        // Isi satu box ditaruh di bin yang sama, jadi dipilih dan dilepas bersama.
+        const together = withBoxmates([item], items);
         if (listed.has(item.id)) {
-            update({ ...live, rows: live.rows.filter((r) => r.itemId !== item.id) });
+            update({ ...live, rows: live.rows.filter((r) => !together.some((i) => i.id === r.itemId)) });
             setFeedback(null);
         } else {
-            show(addItems(live, [item], bins));
+            show(addItems(live, together, bins));
         }
         focusScan();
     };
@@ -385,7 +391,10 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                     const name = `${item.rmaNumber} ${item.sku}`;
                                     return (
                                         <tr key={row.itemId} className={clsx('align-top', !bin && 'bg-amber-50/60')}>
-                                            <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">{item.rmaNumber}</td>
+                                            <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
+                                                {item.rmaNumber}
+                                                <BoxTag box={item.box} rmaNumber={item.rmaNumber} />
+                                            </td>
                                             <ProductCell item={item} />
                                             <td className="py-2.5 px-3 font-bold">{item.quantity}<PcsNote item={item} /></td>
                                             <td className="py-2.5 px-3 whitespace-nowrap">{item.storage ?? '-'}</td>
@@ -506,6 +515,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                     </td>
                                     <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                                         {item.rmaNumber}
+                                        <BoxTag box={item.box} rmaNumber={item.rmaNumber} />
                                         {!item.graded && <div className="font-sans font-medium text-amber-800">Belum dinilai QC</div>}
                                     </td>
                                     <ProductCell item={item} />

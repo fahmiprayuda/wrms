@@ -8,6 +8,7 @@ import { summarizeByType } from '@/lib/storage';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 import { withPageAccess } from '@/components/ui/page-access';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { ScBoxEditor } from '@/components/ui/sc-box-editor';
 import { StorageRecap } from '@/components/storage/storage-recap';
 import { parseStayFilter, type StayFilter } from '@/lib/stock-control';
 import { StockControlService } from '@/services/stock-control-service';
@@ -86,6 +87,8 @@ async function BinTab({ params }: { params: Params }) {
   const selectedType = selectedBin?.binType ?? read('type');
   const listed = q ? matches : bins.filter((b) => b.binType === selectedType);
   const contents = selectedBin ? await StorageService.getBinContents(selectedBin.id) : [];
+  /** Yang sudah diserahkan ke Packer tidak bisa disatukan lagi di rak. */
+  const stored = contents.filter((i) => i.packingStatus === 'NOT_APPLICABLE' && i.currentGrade !== null);
 
   return (
     <>
@@ -167,7 +170,7 @@ async function BinTab({ params }: { params: Params }) {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                {['No RMA', 'SKU', 'Nama Produk', 'Qty', 'Trade Type', 'Grade', 'Tiket Aktif'].map((h) => (
+                {['No RMA', 'SKU', 'Nama Produk', 'Qty', 'Box', 'Trade Type', 'Grade', 'Tiket Aktif'].map((h) => (
                   <th key={h} className="py-2.5 px-4 font-semibold">{h}</th>
                 ))}
               </tr>
@@ -183,6 +186,17 @@ async function BinTab({ params }: { params: Params }) {
                   <td className="py-2.5 px-4 font-mono">{i.sku}</td>
                   <td className="py-2.5 px-4">{i.productName}</td>
                   <td className="py-2.5 px-4">{i.quantity}<PcsNote item={i} /></td>
+                  <td className="py-2.5 px-4">
+                    <ScBoxEditor
+                      itemId={i.id}
+                      rmaNumber={i.returnOrder.rmaNumber}
+                      box={i.box}
+                      disabled={i.packingStatus !== 'NOT_APPLICABLE' || i.currentGrade === null}
+                      options={stored
+                        .filter((o) => o.returnOrder.rmaNumber !== i.returnOrder.rmaNumber)
+                        .map((o) => ({ id: o.id, rmaNumber: o.returnOrder.rmaNumber }))}
+                    />
+                  </td>
                   <td className="py-2.5 px-4"><TradeTypeBadge type={i.tradeType as TradeType} /></td>
                   <td className="py-2.5 px-4"><GradeBadge grade={i.currentGrade as InspectionGrade | null} /></td>
                   <td className="py-2.5 px-4 font-mono">{i.instructions[0]?.ticketNumber ?? '-'}</td>
@@ -190,7 +204,7 @@ async function BinTab({ params }: { params: Params }) {
               ))}
               {contents.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">Bin ini masih kosong.</td>
+                  <td colSpan={8} className="py-8 text-center text-slate-500">Bin ini masih kosong.</td>
                 </tr>
               )}
             </tbody>

@@ -24,6 +24,7 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
   physicalPcs: null,
   binCode: `WH-0${n}`,
   reason: 'cek fungsi',
+  box: null,
   investigationId: null,
   ...over,
 });

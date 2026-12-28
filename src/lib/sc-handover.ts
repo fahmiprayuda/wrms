@@ -1,5 +1,6 @@
 /** Aturan tab Serahkan ke SC (Issue #94, #99). Murni, aman di client. */
 import { MAX_WEIGHT_KG } from '@/constants/koli';
+import type { BoxChoices } from '@/lib/sc-box';
 import { isSameCode, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 
 interface ScanTarget {
@@ -55,6 +56,8 @@ export interface HandoverDraft {
     picked: string[];
     /** Isi kolom berat per orderId, termasuk yang tidak dicentang. */
     weights: Record<string, string>;
+    /** Tanda satu box yang diubah QC. Yang tidak diubah mengikuti box asalnya. */
+    boxes: BoxChoices;
     notes: string;
 }
 
@@ -69,18 +72,19 @@ export function parseHandoverDraft(raw: string | null, readyIds: string[]): Hand
     } catch {
         // Draft rusak: mulai dari kosong.
     }
-    if (!isRecord(draft)) return { picked: [], weights: {}, notes: '' };
+    if (!isRecord(draft)) return { picked: [], weights: {}, boxes: {}, notes: '' };
 
     const ready = new Set(readyIds);
     // Draft sebelum Issue #99 menyimpan centang dan berat sebagai satu data `picks`.
     const legacy = isRecord(draft.picks) ? draft.picks : null;
     const picked = legacy ? Object.keys(legacy) : Array.isArray(draft.picked) ? draft.picked : [];
     const weights = legacy ?? (isRecord(draft.weights) ? draft.weights : {});
+    const texts = (values: Record<string, unknown>) =>
+        Object.fromEntries(Object.entries(values).filter((e): e is [string, string] => ready.has(e[0]) && typeof e[1] === 'string'));
     return {
         picked: picked.filter((id): id is string => typeof id === 'string' && ready.has(id)),
-        weights: Object.fromEntries(
-            Object.entries(weights).filter((e): e is [string, string] => ready.has(e[0]) && typeof e[1] === 'string')
-        ),
+        weights: texts(weights),
+        boxes: isRecord(draft.boxes) ? texts(draft.boxes) : {},
         notes: typeof draft.notes === 'string' ? draft.notes : '',
     };
 }

@@ -135,6 +135,19 @@ describe('berat opsional (Issue #94)', () => {
     });
 });
 
+describe('box bersama saat serah terima (Issue #123)', () => {
+    it('isi box harus ikut diserahkan, minimal dua RMA, dan tidak ganda', () => {
+        const parse = (boxes?: string[][]) =>
+            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: ['o1', 'o2', 'o3'].map((orderId) => ({ orderId })), boxes });
+        const error = (boxes: string[][]) => parse(boxes).error?.issues[0].message;
+        expect(parse().data?.boxes).toEqual([]);
+        expect(parse([['o1', 'o2']]).success).toBe(true);
+        expect(error([['o1']])).toMatch(/minimal berisi 2 RMA/);
+        expect(error([['o1', 'o9']])).toMatch(/ikut diserahkan semuanya/);
+        expect(error([['o1', 'o2'], ['o2', 'o3']])).toMatch(/satu box/);
+    });
+});
+
 describe('canReceiveForSc', () => {
     it('hanya Operator dan Warehouse Lead, selain yang menyerahkan', () => {
         const can = (role: string, id = 'u1') => canReceiveForSc({ id, role }, 'giver');

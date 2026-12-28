@@ -60,17 +60,22 @@ describe('readWeightField', () => {
 describe('parseHandoverDraft (Issue #99)', () => {
     it('mempertahankan berat RMA yang centangnya dilepas dan membuang RMA yang sudah tidak siap', () => {
         const raw = JSON.stringify({ picked: ['a', 'x'], weights: { a: '1', b: '2,5', x: '3' }, notes: 'pagi' });
-        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a'], weights: { a: '1', b: '2,5' }, notes: 'pagi' });
+        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a'], weights: { a: '1', b: '2,5' }, boxes: {}, notes: 'pagi' });
     });
 
     it('tetap membaca draft format lama', () => {
         const raw = JSON.stringify({ picks: { a: '1,2', b: '' }, notes: '' });
-        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a', 'b'], weights: { a: '1,2', b: '' }, notes: '' });
+        expect(parseHandoverDraft(raw, ['a', 'b'])).toEqual({ picked: ['a', 'b'], weights: { a: '1,2', b: '' }, boxes: {}, notes: '' });
+    });
+
+    it('mempertahankan pilihan box (Issue #123)', () => {
+        const raw = JSON.stringify({ picked: ['a'], weights: {}, boxes: { a: 'solo:a', b: 1, x: 'k' }, notes: '' });
+        expect(parseHandoverDraft(raw, ['a', 'b']).boxes).toEqual({ a: 'solo:a' });
     });
 
     it('mulai dari kosong bila draft tidak ada atau rusak', () => {
         for (const raw of [null, '{', '[]', '"x"', '{"picked":1,"weights":[1]}']) {
-            expect(parseHandoverDraft(raw, ['a'])).toEqual({ picked: [], weights: {}, notes: '' });
+            expect(parseHandoverDraft(raw, ['a'])).toEqual({ picked: [], weights: {}, boxes: {}, notes: '' });
         }
     });
 });

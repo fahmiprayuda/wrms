@@ -17,6 +17,7 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
     physicalPcs: null,
     binCode: `WH-0${n}`,
     reason: 'cek fungsi',
+    box: null,
     investigationId: null,
     ...over,
 });
@@ -39,8 +40,8 @@ describe('scanPick', () => {
     const tickets = [ticket(1), ticket(2)];
 
     it('menerima No RMA atau AWB, dan memberi tahu bila sudah di-scan', () => {
-        expect(scanPick([], 'rma1', tickets, [])).toMatchObject({ kind: 'picked', item: { ticketId: 't1', method: 'SCAN', scannedCode: 'rma1', binCode: 'WH-01' } });
-        expect(scanPick([], 'AWB2', tickets, [])).toMatchObject({ kind: 'picked', item: { ticketId: 't2' } });
+        expect(scanPick([], 'rma1', tickets, [])).toMatchObject({ kind: 'picked', items: [{ ticketId: 't1', method: 'SCAN', scannedCode: 'rma1', binCode: 'WH-01' }] });
+        expect(scanPick([], 'AWB2', tickets, [])).toMatchObject({ kind: 'picked', items: [{ ticketId: 't2' }] });
         expect(scanPick([picked(1)], 'RMA1', tickets, [])).toMatchObject({ kind: 'warn' });
     });
 
@@ -62,7 +63,7 @@ describe('scanPick', () => {
 
     it('tiket aktif didahulukan di atas tiket lama barang yang sama', () => {
         const old = ticket(1, { ticketId: 'lama', status: 'DONE', sentToQcAt: new Date() });
-        expect(scanPick([], 'RMA1', [old, ticket(1)], [])).toMatchObject({ kind: 'picked', item: { ticketId: 't1' } });
+        expect(scanPick([], 'RMA1', [old, ticket(1)], [])).toMatchObject({ kind: 'picked', items: [{ ticketId: 't1' }] });
     });
 });
 
@@ -83,5 +84,27 @@ describe('daftar ambil', () => {
         expect(parsePickedItems(JSON.parse(JSON.stringify([picked(1)])))).toEqual([picked(1)]);
         expect(parsePickedItems([{ ticketId: 't1' }])).toBeNull();
         expect(parsePickedItems('x')).toBeNull();
+    });
+});
+
+describe('ambil satu box (Issue #123)', () => {
+    const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
+
+    it('satu scan mencatat seluruh isi box', () => {
+        const result = scanPick([], 'RMA2', [ticket(1, { box }), ticket(2, { box }), ticket(3)], []);
+        expect(result).toMatchObject({ kind: 'picked', items: [{ ticketId: 't1', scannedCode: 'RMA2' }, { ticketId: 't2', scannedCode: 'RMA2' }] });
+        expect(result.text).toBe('RMA1, RMA2 sudah diambil dari WH-02 (satu box).');
+    });
+
+    it('tidak bisa diambil sebagian', () => {
+        const text = (mate?: ReQcTicket) => scanPick([], 'RMA1', [ticket(1, { box }), ...(mate ? [mate] : [])], []).text;
+        expect(text(ticket(2, { box, status: 'OPEN' }))).toMatch(/RMA1 satu box dengan RMA2, tetapi RMA2 .*belum diterima/);
+        expect(text()).toMatch(/RMA2 belum punya tiket QC Ulang/);
+        // Tiket lama yang sudah selesai bukan tiket untuk pengambilan ini.
+        expect(text(ticket(2, { box, status: 'DONE', sentToQcAt: new Date() }))).toMatch(/RMA2 belum punya tiket QC Ulang/);
+    });
+
+    it('daftar ambil menyebut urutan isi box', () => {
+        expect(pickListHtml([ticket(2, { box })], 'x')).toContain('Box 2/2');
     });
 });

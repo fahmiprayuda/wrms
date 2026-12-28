@@ -30,6 +30,7 @@ const item = (n: number): PutawayItem => ({
     notes: `Catatan QC ${n}`,
     scNotes: n === 1 ? 'dus penyok' : null,
     receivedAt: null,
+    box: null,
 });
 const items = [item(1), item(2), item(3)];
 const bins = [

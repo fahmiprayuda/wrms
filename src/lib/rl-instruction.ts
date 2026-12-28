@@ -164,6 +164,8 @@ export interface ExecutionState {
     sentToQcAt: Date | string | null;
     /** Barang ada di rak: tidak sedang di QC, menunggu putaway, dicari, atau di jalur Packer. */
     inStorage: boolean;
+    /** Alasan box-nya belum bisa dikerjakan utuh (Issue #123). */
+    boxProblem?: string | null;
 }
 
 export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'PICK_FOR_QC' | 'WAITING_QC' | null;
@@ -180,7 +182,7 @@ export function nextExecutionStep(t: ExecutionState): NextStep {
 /** Tiket yang bisa dikerjakan SC sekarang. Tiket QC ulang tetap di daftar ambil walaupun barangnya belum ada di rak. */
 export function isTicketReady(t: ExecutionState): boolean {
     const step = nextExecutionStep(t);
-    return t.inStorage && step !== null && step !== 'WAITING_QC';
+    return t.inStorage && !t.boxProblem && step !== null && step !== 'WAITING_QC';
 }
 
 /** Alasan barang tidak bisa diminta QC ulang, atau null. SC mengambilnya dari rak, jadi barangnya harus ada di sana. */

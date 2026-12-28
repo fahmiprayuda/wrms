@@ -46,6 +46,11 @@ export function InstructionForm({
     setV({ ...v, [key]: e.target.value });
   const shipping = isShippingType(v.type);
   const blocked = v.type === 'RE_QC' ? items.filter((i) => i.reQcIneligibleReason) : [];
+  const chosenRmas = new Set(items.map((i) => i.rmaNumber));
+  const splitBoxes = [
+    ...new Map(items.flatMap((i) => (i.box ? [[i.box.id, i.boxWaiting.filter((rma) => !chosenRmas.has(rma))] as const] : []))),
+  ].filter(([, left]) => left.length > 0);
+  const boxRmas = (id: string) => [...new Set(items.filter((i) => i.box?.id === id).map((i) => i.rmaNumber))].join(', ');
 
   const field = (label: string, key: keyof InstructionDetails, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
@@ -107,8 +112,23 @@ export function InstructionForm({
           </button>
         </div>
       )}
+      {splitBoxes.length > 0 && (
+        <div role="alert" className="sm:col-span-3 px-3 py-2 rounded-md border bg-amber-50 border-amber-200 text-xs text-amber-900">
+          <ul className="space-y-0.5">
+            {splitBoxes.map(([id, left]) => (
+              <li key={id}>
+                <strong className="font-mono">{boxRmas(id)}</strong> satu box dengan <strong className="font-mono">{left.join(', ')}</strong> yang
+                belum dicentang.
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            Centang seluruh isi box. Kalau hanya sebagian yang mau dikirim, pilih QC Ulang untuk semuanya supaya dipisah QC dulu.
+          </p>
+        </div>
+      )}
       <div className="sm:col-span-3">
-        <Button type="submit" disabled={busy || items.length === 0 || blocked.length > 0} isLoading={busy}>
+        <Button type="submit" disabled={busy || items.length === 0 || blocked.length > 0 || splitBoxes.length > 0} isLoading={busy}>
           Buat tiket untuk {items.length} barang
         </Button>
       </div>
