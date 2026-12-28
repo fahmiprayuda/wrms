@@ -8,22 +8,72 @@ import { summarizeByType } from '@/lib/storage';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 import { withPageAccess } from '@/components/ui/page-access';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { StorageRecap } from '@/components/storage/storage-recap';
+import { parseStayFilter, type StayFilter } from '@/lib/stock-control';
+import { StockControlService } from '@/services/stock-control-service';
 
 export const metadata = {
   title: 'Storage — WRMS',
-  description: 'Isi per tipe bin, daftar bin, dan isi bin',
+  description: 'Isi per bin, dan rekap barang masuk dan keluar Stock Control',
 };
 
 export const dynamic = 'force-dynamic';
 
 const card = 'rounded-lg bg-white border border-slate-200 shadow-2xs';
 
-async function StoragePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
+type Params = { [key: string]: string | string[] | undefined };
+
+const TABS = [
+  { key: 'bin', label: 'Per Bin', href: '/storage' },
+  { key: 'rekap', label: 'Rekap', href: '/storage?tab=rekap' },
+];
+
+async function StoragePage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
+  const active = params.tab === 'rekap' ? 'rekap' : 'bin';
+
+  return (
+    <div className="space-y-4 max-w-7xl mx-auto">
+      <div className={clsx(card, 'px-5 pt-5')}>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Storage</h1>
+        <p className="text-xs text-slate-500 mt-1">
+          {active === 'rekap'
+            ? 'Barang yang masuk dan keluar Stock Control, satu baris per periode. Tanggal mengikuti WIB.'
+            : 'Pilih tipe bin, lalu bin, untuk melihat isinya.'}
+        </p>
+        <nav aria-label="Tampilan Storage" className="flex gap-2 mt-3">
+          {TABS.map((tab) => (
+            <Link
+              key={tab.key}
+              href={tab.href}
+              aria-current={tab.key === active ? 'page' : undefined}
+              className={clsx(
+                'px-4 py-2.5 text-xs font-semibold border-b-2',
+                tab.key === active ? 'border-[#0A66C2] text-[#0A66C2]' : 'border-transparent text-slate-500 hover:text-slate-800'
+              )}
+            >
+              {tab.label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+      {active === 'rekap' ? <RecapTab params={params} /> : <BinTab params={params} />}
+    </div>
+  );
+}
+
+async function RecapTab({ params }: { params: Params }) {
+  const query = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  let filter: StayFilter;
+  try {
+    filter = parseStayFilter(query);
+  } catch (error) {
+    return <StorageRecap filter={parseStayFilter(new URLSearchParams())} recap={null} error={(error as Error).message} />;
+  }
+  return <StorageRecap filter={filter} recap={await StockControlService.getRecap(filter, Number(query.get('page')))} error={null} />;
+}
+
+async function BinTab({ params }: { params: Params }) {
   const read = (key: string) => (typeof params[key] === 'string' ? (params[key] as string).trim() : '');
   const q = read('q').toLowerCase();
 
@@ -38,12 +88,8 @@ async function StoragePage({
   const contents = selectedBin ? await StorageService.getBinContents(selectedBin.id) : [];
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
-      <div className={clsx(card, 'p-5 flex flex-wrap items-end justify-between gap-3')}>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Storage</h1>
-          <p className="text-xs text-slate-500 mt-1">Pilih tipe bin, lalu bin, untuk melihat isinya.</p>
-        </div>
+    <>
+      <div className={clsx(card, 'p-4')}>
         <form method="get" className="flex items-center gap-2">
           <input
             key={q}
@@ -151,7 +197,7 @@ async function StoragePage({
           </table>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

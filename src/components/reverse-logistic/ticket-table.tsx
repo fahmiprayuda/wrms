@@ -4,6 +4,8 @@ import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { PicSelect } from '@/components/ui/pic-select';
+import type { PicOption } from '@/lib/pic';
 import {
   INSTRUCTION_STATUS_LABELS,
   INSTRUCTION_TYPE_LABELS,
@@ -58,12 +60,17 @@ export function TicketTable({
   mode,
   canAct,
   packers = [],
+  pics = [],
+  userId = '',
 }: {
   tickets: TicketRow[];
   mode: 'rl' | 'sc';
   canAct: boolean;
   /** Petugas aktif yang bisa menerima barang di Packer. */
   packers?: { id: string; name: string }[];
+  /** Pilihan PIC untuk barang yang diserahkan ke Packer atau dipindah. */
+  pics?: PicOption[];
+  userId?: string;
 }) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -72,6 +79,7 @@ export function TicketTable({
   const [status, setStatus] = useState('ALL');
   const [picked, setPicked] = useState<string[]>([]);
   const [packerId, setPackerId] = useState('');
+  const [picId, setPicId] = useState(userId);
   const [issued, setIssued] = useState<{ id: string; message: string } | null>(null);
   const [edit, setEdit] = useState<{ id: string; scheduledDate: string; logisticsPartner: string; outboundAwb: string } | null>(null);
 
@@ -115,7 +123,7 @@ export function TicketTable({
 
   function relocate(id: string) {
     const binCode = window.prompt('Scan / ketik kode bin tempat barang disimpan:');
-    if (binCode) void send(id, `/api/reverse-logistic/${id}/execute`, 'POST', { action: 'RELOCATE', binCode });
+    if (binCode) void send(id, `/api/reverse-logistic/${id}/execute`, 'POST', { action: 'RELOCATE', binCode, picId: picId || undefined });
   }
 
   function reject(id: string) {
@@ -135,6 +143,9 @@ export function TicketTable({
           {Object.entries(INSTRUCTION_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <span className="text-xs text-slate-500">{rows.length} tiket</span>
+        {canAct && mode === 'sc' && (
+          <PicSelect label="PIC serah ke Packer / pindah bin" options={pics} value={picId} onChange={setPicId} />
+        )}
         {error && <span role="alert" className="text-xs font-medium text-rose-700">{error}</span>}
       </div>
       {issued && (
@@ -152,7 +163,7 @@ export function TicketTable({
           <Button
             size="sm"
             disabled={!packerId || busyId === 'bulk'}
-            onClick={() => send('bulk', '/api/reverse-logistic/handover', 'POST', { ticketIds: readyForPacker, packerId }, true)}
+            onClick={() => send('bulk', '/api/reverse-logistic/handover', 'POST', { ticketIds: readyForPacker, packerId, picId: picId || undefined }, true)}
           >
             Serahkan ke Packer
           </Button>

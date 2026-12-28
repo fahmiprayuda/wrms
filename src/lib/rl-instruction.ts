@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
+import { picIdSchema } from '@/lib/pic';
 import { isTransitBin } from '@/lib/storage';
 import { todayInWib } from '@/lib/wib';
 
@@ -111,6 +112,7 @@ export type InstructionAction = z.infer<typeof instructionActionSchema>;
 export const executeInstructionSchema = z.object({
     action: z.literal('RELOCATE'),
     binCode: z.string().trim().min(1, 'Kode bin wajib diisi.'),
+    picId: picIdSchema,
 });
 
 const MIN_REASON = 5;
@@ -137,6 +139,7 @@ export const reQcHandoverSchema = z.object({
         .max(200, 'Maksimal 200 barang per surat jalan.')
         .refine((l) => new Set(l.map((i) => i.ticketId)).size === l.length, 'Ada barang yang tercatat dua kali.'),
     receiverId: z.string().min(1, 'Petugas QC penerima wajib dipilih.'),
+    picId: picIdSchema,
     notes: z.string().trim().max(500).optional().default(''),
 });
 
@@ -152,6 +155,7 @@ export const pickingMissingSchema = z.object({
 export const handToPackerSchema = z.object({
     ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
     packerId: z.string().min(1, 'Petugas Packer wajib dipilih.'),
+    picId: picIdSchema,
 });
 
 export interface ExecutionState {

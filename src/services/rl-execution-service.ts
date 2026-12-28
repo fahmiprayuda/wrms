@@ -22,6 +22,7 @@ import { openInvestigationWithinTx } from '@/services/investigation-service';
 import { positionInclude, positionOf } from '@/services/inventory-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
 import { ensureFirstArrival } from '@/services/qc-rejection-service';
+import { leaveStockControlWithinTx, relocateStayWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
 import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 import { SC_PACKER_NOTE } from '@/lib/surat-jalan';
 
@@ -51,7 +52,7 @@ function assertStep(ticket: Ticket, expected: NextStep) {
 }
 
 /** Pindahkan barang ke bin. */
-async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string) {
+async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string, picId: string) {
     const item = ticket.returnItem;
     const bin = await tx.inventoryBin.findFirst({ where: { code: { equals: binCode, mode: 'insensitive' } } });
     if (!bin) throw new Error(`Bin "${binCode}" tidak ditemukan.`);
@@ -64,6 +65,7 @@ async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string
     if (item.currentBinId) await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
 
     await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: bin.id } });
+    await relocateStayWithinTx(tx, item, bin, { picId, at: new Date() });
     await audit(tx, item.id, 'BIN_MOVED', { ticketNumber: ticket.ticketNumber, binCode: bin.code }, userId);
     return bin;
 }
@@ -110,7 +112,7 @@ export class RlExecutionService {
             if (command.binCode.toLowerCase() !== ticket.destinationBin?.code.toLowerCase()) {
                 throw new Error(`Bin tidak sesuai. Tiket ini meminta bin ${ticket.destinationBin?.code ?? '-'}.`);
             }
-            await moveToBin(tx, ticket, command.binCode, userId);
+            await moveToBin(tx, ticket, command.binCode, userId, await resolvePicWithinTx(tx, command.picId, userId));
             await closeTicket(tx, ticket, userId);
             return ticket.ticketNumber;
         });
@@ -119,7 +121,7 @@ export class RlExecutionService {
     /** Serahkan barang dari storage ke Packer dalam satu manifest. Tiket selesai saat Outbound melepas. */
     static async handToPacker(input: unknown, userId: string, role?: string | null) {
         if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
-        const { ticketIds, packerId } = handToPackerSchema.parse(input);
+        const { ticketIds, packerId, picId } = handToPackerSchema.parse(input);
 
         return await prisma.$transaction(async (tx) => {
             const tickets = [];
@@ -135,13 +137,18 @@ export class RlExecutionService {
             });
             if (count !== itemIds.length) throw new Error(STALE);
 
+            const now = new Date();
             const manifest = await createPackerHandoverWithinTx(
                 tx,
                 { receivedByPackerId: packerId, returnItemIds: itemIds, notes: SC_PACKER_NOTE },
                 userId,
                 itemIds,
-                new Date()
+                now
             );
+            const picOut = await resolvePicWithinTx(tx, picId, userId);
+            for (const t of tickets) {
+                await leaveStockControlWithinTx(tx, t.returnItemId, { reason: t.type, detail: t.destinationName, picId: picOut, at: now });
+            }
             return { id: manifest!.id, manifestNumber: manifest!.manifestNumber };
         }, { timeout: 30_000 });
     }
@@ -152,11 +159,12 @@ export class RlExecutionService {
      */
     static async handoverReQc(input: unknown, userId: string, role?: string | null) {
         if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
-        const { items: picks, receiverId, notes } = reQcHandoverSchema.parse(input);
+        const { items: picks, receiverId, notes, picId } = reQcHandoverSchema.parse(input);
 
         return await prisma.$transaction(async (tx) => {
             const receiver = await tx.user.findUnique({ where: { id: receiverId }, select: { isActive: true, role: true } });
             if (!receiver?.isActive || receiver.role !== 'QC_INSPECTOR') throw new Error('Penerima harus petugas QC yang aktif.');
+            const picOut = await resolvePicWithinTx(tx, picId, userId);
 
             await lockTicketOrders(tx, picks.map((p) => p.ticketId));
             const now = new Date();
@@ -196,6 +204,8 @@ export class RlExecutionService {
                     await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
                     await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
                 }
+
+                await leaveStockControlWithinTx(tx, item.id, { reason: 'RE_QC', picId: picOut, at: now });
 
                 const lastArrival = arrivalsOnly(shipments).at(-1)!;
                 const reQcSeq = Math.max(...shipments.map((s) => s.reQcSeq)) + 1;

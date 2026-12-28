@@ -421,3 +421,13 @@
   - **ADR:** aturan isi box, urutan RMA, dan sebutan box hanya ada di `src/lib/koli.ts`. Urutan dihitung dari seluruh isi box, bukan dari barang yang sedang tampil. Tujuan dan asal barang hanya disusun di `src/lib/ship-out.ts`.
   - **ADR:** pembuatan tiket RL dan konfirmasi terima Outbound mengunci RMA yang sama sebelum membaca statusnya. Tanpa kunci, keduanya bisa saling melewatkan dan barangnya tertinggal HOLD walaupun instruksinya sudah ada.
   - **Belum:** rekap SC di halaman Storage, penanda RMA yang masih satu box di storage, dan membongkar box yang sudah dikemas.
+
+- **[2026-12-29] Milestone: Rekap Stock Control di Halaman Storage (Issue #121)**:
+  - Storage punya tab Rekap dengan pilihan Available, Out, dan All, pengganti rekap Excel. Barang yang sudah keluar tetap tampil dengan tanggal keluar, PIC Out, dan Keterangan. Isinya bisa di-export ke Excel mengikuti filter di layar.
+  - Barang masuk rekap saat checklist SC cocok atau selisihnya selesai. Barang keluar saat diserahkan ke Packer, diserahkan ke QC untuk QC Ulang, dipindah storage, atau dinyatakan hilang saat picking.
+  - PIC In dan PIC Out default-nya akun yang login dan bisa diganti Operator atau Warehouse Lead lain. Yang menyerahkan barang ke SC tidak bisa menjadi PIC In. Audit log tetap mencatat akun yang login.
+  - **ADR:** tabel `stock_control_stays` berisi satu baris per periode di SC, bukan diturunkan dari audit log, karena PIC bisa berbeda dari akun yang login dan rekapnya perlu dicari per tanggal. `activeKey` yang unik menjamin satu barang hanya punya satu periode terbuka.
+  - **ADR:** qty, isi (pcs), dan storage disimpan sebagai salinan. Hasil QC Ulang dan bin yang dihapus tidak mengubah baris lama.
+  - **ADR:** tabel ini hanya ditulis lewat `src/services/stock-control-service.ts`, di transaksi yang sama dengan kejadiannya.
+  - Migrasi membuat satu baris per barang lama berisi periode terakhirnya di SC. Qty-nya memakai qty sekarang.
+  - **Belum:** penanda RMA yang masih satu box di storage, PIC tanpa akun WRMS, serta Order ID dan Order Item sebagai dua kolom.

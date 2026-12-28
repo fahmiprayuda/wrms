@@ -4,9 +4,11 @@ import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { PicSelect } from '@/components/ui/pic-select';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { deniedMessage } from '@/lib/permissions';
+import type { PicOption } from '@/lib/pic';
 import { formatKg } from '@/lib/surat-jalan';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { OWN_MANIFEST_MESSAGE } from '@/lib/sc-checklist';
@@ -18,10 +20,14 @@ const inputClass =
 
 function DiscrepancyCard({
     order,
+    pics,
+    currentUserId,
     lockedReason,
     onResolved,
 }: {
     order: ScDiscrepancyOrder;
+    pics: PicOption[];
+    currentUserId: string | null;
     /** Alasan user ini tidak boleh menyelesaikannya. */
     lockedReason: string | null;
     onResolved: (message: string) => void;
@@ -30,6 +36,7 @@ function DiscrepancyCard({
     const [pcs, setPcs] = useState('');
     const [weight, setWeight] = useState('');
     const [note, setNote] = useState('');
+    const [picId, setPicId] = useState(currentUserId ?? '');
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
@@ -47,6 +54,7 @@ function DiscrepancyCard({
                     ...(order.physicalPcs !== null ? { countedPcs: Number(pcs) } : {}),
                     ...(weight ? { reweighedKg: Number(weight) } : {}),
                     note,
+                    picId: picId || undefined,
                 }),
             });
             const json = await res.json();
@@ -125,6 +133,12 @@ function DiscrepancyCard({
                         onChange={(e) => setNote(e.target.value)}
                         className={clsx(inputClass, 'flex-1 min-w-48')}
                     />
+                    <PicSelect
+                        label="PIC In"
+                        options={pics.filter((p) => !order.handedOverByIds.includes(p.id))}
+                        value={picId}
+                        onChange={setPicId}
+                    />
                     <Button type="submit" isLoading={submitting} disabled={!note.trim()}>Selesaikan</Button>
                 </div>
             )}
@@ -135,10 +149,13 @@ function DiscrepancyCard({
 
 export function ScDiscrepancyTab({
     discrepancies,
+    pics,
     currentUserId,
     onDone,
 }: {
     discrepancies: ScDiscrepancyOrder[];
+    /** Pilihan PIC In. */
+    pics: PicOption[];
     currentUserId: string | null;
     onDone: () => void;
 }) {
@@ -164,6 +181,8 @@ export function ScDiscrepancyTab({
                 <DiscrepancyCard
                     key={order.orderId}
                     order={order}
+                    pics={pics}
+                    currentUserId={currentUserId}
                     lockedReason={lockedReason(order)}
                     onResolved={(text) => {
                         setMessage(text);

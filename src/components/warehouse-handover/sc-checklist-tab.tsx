@@ -7,9 +7,11 @@ import { matchScan } from '@/lib/sc-handover';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { PicSelect } from '@/components/ui/pic-select';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { deniedMessage } from '@/lib/permissions';
+import type { PicOption } from '@/lib/pic';
 import { formatKg } from '@/lib/surat-jalan';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
@@ -257,10 +259,14 @@ function MismatchForm({
 
 function Checklist({
     manifest,
+    pics,
+    currentUserId,
     lockedReason,
     onFinished,
 }: {
     manifest: ScChecklistManifest;
+    pics: PicOption[];
+    currentUserId: string | null;
     /** Alasan user ini hanya boleh melihat. */
     lockedReason: string | null;
     onFinished: (message: string) => void;
@@ -276,6 +282,7 @@ function Checklist({
     const [message, setMessage] = useState<Message | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const [picId, setPicId] = useState(currentUserId ?? '');
     const scanRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -351,6 +358,7 @@ function Checklist({
                     entries: Object.values(marks),
                     unlistedCodes: unlisted,
                     scNotes: Object.entries(notes).map(([orderId, note]) => ({ orderId, note })),
+                    picId: picId || undefined,
                 }),
             });
             const json = await res.json();
@@ -560,6 +568,12 @@ function Checklist({
             )}
 
             <div className={clsx('flex flex-wrap items-center justify-end gap-3 text-xs', readOnly && 'hidden')}>
+                <PicSelect
+                    label="PIC In"
+                    options={pics.filter((p) => p.id !== manifest.handedOverBy.id)}
+                    value={picId}
+                    onChange={setPicId}
+                />
                 {confirming ? (
                     <>
                         <span className="text-slate-700">
@@ -583,10 +597,13 @@ function Checklist({
 
 export function ScChecklistTab({
     manifests,
+    pics,
     currentUserId,
     onDone,
 }: {
     manifests: ScChecklistManifest[];
+    /** Pilihan PIC In. */
+    pics: PicOption[];
     currentUserId: string | null;
     onDone: () => void;
 }) {
@@ -628,6 +645,8 @@ export function ScChecklistTab({
                 <Checklist
                     key={selected.id}
                     manifest={selected}
+                    pics={pics}
+                    currentUserId={currentUserId}
                     lockedReason={!canAct ? deniedMessage('SC_CHECKLIST') : isOwn(selected) ? OWN_MANIFEST_MESSAGE : null}
                     onFinished={(text) => {
                         setFinished({ id: selected.id, text });

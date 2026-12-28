@@ -7,6 +7,7 @@ import { canHandleInstruction } from '@/lib/rl-instruction';
 import { PackerService } from '@/services/packer-service';
 import { PutawayService } from '@/services/putaway-service';
 import { RlInstructionService } from '@/services/rl-instruction-service';
+import { StockControlService } from '@/services/stock-control-service';
 import { ReQcPickingPanel } from '@/components/reverse-logistic/re-qc-picking-panel';
 import { TicketTable } from '@/components/reverse-logistic/ticket-table';
 import { withPageAccess } from '@/components/ui/page-access';
@@ -34,6 +35,7 @@ async function ScTicketsPage() {
     resolveAuthenticatedUserId(session),
     PutawayService.getAwbPackages(reQcTickets.flatMap((t) => t.awbs)),
   ]);
+  const pics = await StockControlService.getPicOptions(userId);
   const canAct = canHandleInstruction(session?.user?.role);
 
   return (
@@ -47,10 +49,11 @@ async function ScTicketsPage() {
           tickets={reQcTickets}
           awbPackages={awbPackages}
           officers={officers.map((o) => ({ id: o.id, name: o.name, presence: getPresence(o.lastSeenAt).label }))}
+          pics={pics}
           userId={userId ?? ''}
         />
       )}
-      <TicketTable tickets={tickets} mode="sc" canAct={canAct} packers={staff} />
+      <TicketTable tickets={tickets} mode="sc" canAct={canAct} packers={staff} pics={pics} userId={userId ?? ''} />
     </div>
   );
 }

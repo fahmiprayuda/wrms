@@ -1,0 +1,31 @@
+import type { Row } from 'write-excel-file/node';
+import { WIB_OFFSET_MS } from '@/lib/wib';
+import type { RecapRow } from '@/services/stock-control-service';
+
+export const RECAP_HEADERS = [
+    'No RMA', 'Order ID - Item', 'Nama Produk', 'Qty', 'Storage', 'Tanggal Masuk', 'PIC In', 'Tanggal Keluar', 'PIC Out', 'Keterangan',
+];
+export const RECAP_COLUMNS = [22, 28, 40, 8, 26, 18, 22, 18, 22, 40].map((width) => ({ width }));
+
+const text = (value: string | null) => ({ type: String, value: value ?? '' });
+/** Excel tidak mengenal zona waktu, jadi jamnya digeser supaya tampil sebagai WIB. */
+const time = (value: Date | null) =>
+    value && { type: Date, value: new Date(value.getTime() + WIB_OFFSET_MS), format: 'dd/mm/yyyy hh:mm' };
+
+export function buildRecapSheet(rows: RecapRow[]): Row[] {
+    return [
+        RECAP_HEADERS.map((value) => ({ value, fontWeight: 'bold' as const })),
+        ...rows.map((r): Row => [
+            text(r.rmaNumber),
+            text(r.orderItemId),
+            text(r.productName),
+            { type: Number, value: r.quantity },
+            text(r.storage),
+            time(r.enteredAt),
+            text(r.picIn),
+            time(r.exitedAt),
+            text(r.picOut),
+            text(r.note),
+        ]),
+    ];
+}

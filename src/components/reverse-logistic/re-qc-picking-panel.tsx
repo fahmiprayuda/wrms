@@ -10,6 +10,8 @@ import { PrintLink } from '@/components/surat-jalan/print-link';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { PicSelect } from '@/components/ui/pic-select';
+import type { PicOption } from '@/lib/pic';
 import {
   parsePickedItems,
   pickProblem,
@@ -50,10 +52,12 @@ async function post(url: string, body: object) {
 }
 
 /** SC mengambil barang QC ulang dari rak dengan scan, lalu menyerahkannya ke QC sekali di akhir (Issue #113). */
-export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers, userId }: {
+export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers, pics, userId }: {
   tickets: ReQcTicket[];
   awbPackages: AwbPackage[];
   officers: { id: string; name: string; presence: string }[];
+  /** Pilihan PIC Out. */
+  pics: PicOption[];
   userId: string;
 }) {
   const router = useRouter();
@@ -66,6 +70,7 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
   const [rowForm, setRowForm] = useState<RowForm | null>(null);
   const [receiverId, setReceiverId] = useState('');
+  const [picId, setPicId] = useState(userId);
   const [busy, setBusy] = useState(false);
   const [issued, setIssued] = useState<{ id: string; message: string } | null>(null);
   /** Hasil aksi yang baru tersimpan, dipakai sambil menunggu data server diperbarui. */
@@ -154,7 +159,7 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
   const submit = () =>
     run(async () => {
       const items = picked.map(({ ticketId, method, scannedCode, manualReason }) => ({ ticketId, method, scannedCode, manualReason }));
-      const json = await post('/api/re-qc-handover', { items, receiverId });
+      const json = await post('/api/re-qc-handover', { items, receiverId, picId: picId || undefined });
       const ids = items.map((i) => i.ticketId);
       patch(ids, { sentToQcAt: new Date() });
       remove(ids);
@@ -356,6 +361,7 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
             {picked.length > 0 && picked.length < toPick.length && (
               <p className="text-slate-600 mr-auto self-center">{toPick.length - picked.length} barang belum diambil dan tetap ada di daftar ini.</p>
             )}
+            <PicSelect label="PIC Out" options={pics} value={picId} onChange={setPicId} />
             <div className="space-y-1 min-w-56">
               <label htmlFor="re-qc-receiver" className="block font-semibold text-slate-700">
                 Petugas QC penerima<span className="text-rose-500 ml-0.5">*</span>

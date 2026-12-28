@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { isReQcRound, qcFormName } from '@/lib/qc-form-name';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { lockOrders } from '@/lib/row-lock';
+import { enterStockControlWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
 import { z } from 'zod';
@@ -584,7 +585,7 @@ export class WarehouseHandoverService {
    * RMA selisih atau tidak dicentang ditahan di Discrepancy tanpa menahan yang lain.
    */
   static async completeChecklist(input: unknown, scUserId: string) {
-    const { manifestId, entries, unlistedCodes, scNotes } = completeChecklistSchema.parse(input);
+    const { manifestId, entries, unlistedCodes, scNotes, picId } = completeChecklistSchema.parse(input);
     const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
@@ -592,6 +593,7 @@ export class WarehouseHandoverService {
       if (!manifest || manifest.entries.length === 0) throw new Error(STALE_CHECKLIST);
 
       if (manifest.handedOverBy.id === scUserId) throw new Error(OWN_MANIFEST_MESSAGE);
+      const picIn = await resolvePicWithinTx(tx, picId, scUserId, [manifest.handedOverBy.id]);
 
       const answers = new Map(entries.map((e) => [e.orderId, e]));
       const notes = new Map(scNotes.map((n) => [n.orderId, n.note]));
@@ -643,7 +645,10 @@ export class WarehouseHandoverService {
             performedById: scUserId,
           },
         });
-        if (matched) matchedCount += 1;
+        if (matched) {
+          await enterStockControlWithinTx(tx, row.items, { picId: picIn, at: now });
+          matchedCount += 1;
+        }
       }
 
       await tx.warehouseHandoverManifest.update({ where: { id: manifestId }, data: { scConfirmedAt: now } });
@@ -668,15 +673,17 @@ export class WarehouseHandoverService {
    * Berat hasil timbang ulang menjadi berat yang berlaku (lihat effectiveWeightKg).
    */
   static async resolveScDiscrepancy(input: unknown, scUserId: string) {
-    const { orderId, countedQty, countedPcs, reweighedKg, note } = resolveDiscrepancySchema.parse(input);
+    const { orderId, countedQty, countedPcs, reweighedKg, note, picId } = resolveDiscrepancySchema.parse(input);
     const now = new Date();
 
     return await prisma.$transaction(async (tx) => {
       const order = await tx.returnOrder.findUnique({ where: { id: orderId }, select: scDiscrepancySelect });
       if (!order) throw new Error(`RMA (${orderId}) tidak ditemukan.`);
-      if (discrepancyGiverIds(order).includes(scUserId)) throw new Error(OWN_MANIFEST_MESSAGE);
+      const giverIds = discrepancyGiverIds(order);
+      if (giverIds.includes(scUserId)) throw new Error(OWN_MANIFEST_MESSAGE);
+      const picIn = await resolvePicWithinTx(tx, picId, scUserId, giverIds);
 
-      const { quantity: expectedQty, physicalPcs: expectedPcs } = toScEntry(order, null, order.shipments);
+      const { quantity: expectedQty, physicalPcs: expectedPcs, items } = toScEntry(order, null, order.shipments);
       if (countedQty !== expectedQty) {
         throw new Error(`RMA ${order.rmaNumber}: qty fisik ${countedQty} masih beda dengan data ${expectedQty}.`);
       }
@@ -707,6 +714,7 @@ export class WarehouseHandoverService {
         data,
       });
       if (orders.count === 0) throw new Error(`RMA ${order.rmaNumber} sudah tidak berstatus selisih. Muat ulang halaman.`);
+      await enterStockControlWithinTx(tx, items, { picId: picIn, at: now });
 
       await tx.auditLog.create({
         data: {

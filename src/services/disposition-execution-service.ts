@@ -6,6 +6,7 @@ import { binProblem } from '@/lib/putaway';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
 import type { CreateDispositionInput } from '@/lib/validators/schemas';
+import { recordStayStorageWithinTx } from '@/services/stock-control-service';
 
 /**
  * Logic inti eksekusi disposisi untuk satu barang, dipanggil dari dalam transaksi
@@ -117,6 +118,8 @@ export async function executeDispositionWithinTx(
       currentBinId: destBin.id,
     },
   });
+
+  await recordStayStorageWithinTx(tx, item.id, destBin);
 
   // 7. RMA baru SETTLED bila semua barangnya selesai (Issue #55)
   await tx.returnOrder.update({

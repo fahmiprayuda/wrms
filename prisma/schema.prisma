@@ -248,6 +248,10 @@ model User {
   investigationsBacRecorded ItemInvestigation[] @relation("InvestigationBacRecordedByUser")
   investigationsResponsible ItemInvestigation[] @relation("InvestigationResponsibleUser")
 
+  // Rekap Stock Control (Issue #121)
+  stockControlStaysIn  StockControlStay[] @relation("StockControlPicIn")
+  stockControlStaysOut StockControlStay[] @relation("StockControlPicOut")
+
   @@map("users")
 }
 
@@ -587,6 +591,7 @@ model ReturnItem {
   koli                     Koli?                     @relation(fields: [packageCode], references: [code], onDelete: Restrict)
   outboundReleasedBy       User?                     @relation("ItemOutboundReleasedByUser", fields: [outboundReleasedById], references: [id], onDelete: SetNull)
   investigations           ItemInvestigation[]
+  stockControlStays        StockControlStay[]
 
   @@index([returnOrderId])
   @@index([sku])
@@ -783,6 +788,46 @@ model CourierHandoverManifest {
 
   @@index([createdAt])
   @@map("courier_handover_manifests")
+}
+
+enum StockControlExit {
+  SEND_TO_MERCHANT
+  SEND_TO_CUSTOMER
+  SEND_TO_SERVICE_CENTER
+  EXCHANGE_SUPPLIER
+  SEND_TO_WAREHOUSE_IR
+  RE_QC
+  RELOCATION
+  LOST
+}
+
+/// Satu periode barang di Stock Control (Issue #121). Pindah storage dan balik dari QC ulang membuat baris baru.
+model StockControlStay {
+  id           String            @id @default(cuid())
+  returnItemId String
+  activeKey    String?           @unique /// returnItemId selama barang masih di SC, NULL setelah keluar
+  quantity     Int /// Salinan saat masuk, supaya baris lama tidak ikut berubah setelah QC ulang
+  pcsPerQty    Int?
+  physicalPcs  Int?
+  binCode      String? /// Storage selama periode ini. NULL = belum putaway
+  binType      BinType?
+  enteredAt    DateTime
+  picInId      String?
+  exitedAt     DateTime?
+  picOutId     String?
+  exitReason   StockControlExit?
+  exitDetail   String? /// Nama tujuan, kode bin tujuan, atau nomor BAC
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  returnItem ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  picIn      User?      @relation("StockControlPicIn", fields: [picInId], references: [id], onDelete: SetNull)
+  picOut     User?      @relation("StockControlPicOut", fields: [picOutId], references: [id], onDelete: SetNull)
+
+  @@index([returnItemId])
+  @@index([enteredAt])
+  @@index([exitedAt])
+  @@map("stock_control_stays")
 }
 
 enum ReQcDirection {
