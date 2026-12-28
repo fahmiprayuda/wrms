@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { ageLabel } from '@/lib/age';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -102,13 +103,6 @@ const ROOT_CAUSE_LABELS: Record<string, string> = {
 function fmt(value: string | Date | null | undefined) {
     if (!value) return '—';
     return new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-function ageLabel(value: string | Date) {
-    const hours = Math.floor((Date.now() - new Date(value).getTime()) / 3_600_000);
-    if (hours < 1) return '< 1 jam';
-    if (hours < 24) return `${hours} jam`;
-    return `${Math.floor(hours / 24)} hari`;
 }
 
 export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigationTabProps) {

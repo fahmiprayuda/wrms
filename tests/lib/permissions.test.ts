@@ -33,7 +33,7 @@ describe('peran aksi operasional (Issue #105)', () => {
 });
 
 describe('akses halaman per peran (Issue #111)', () => {
-    const shared = ['/dashboard', '/storage', '/inventory', '/rma'];
+    const shared = ['/dashboard', '/tasks', '/storage', '/inventory', '/rma'];
     const adminOnly = ['/master-data', '/qc-settings', '/storage-config'];
     const opened = (role: string) => PAGE_PATHS.filter((path) => canOpenPage(role, path)).sort();
 

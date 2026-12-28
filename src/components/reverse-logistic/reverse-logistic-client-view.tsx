@@ -16,8 +16,17 @@ interface ImportPreview {
   errors: { row: number; rmaNumber: string; message: string }[];
 }
 
+interface WaitingList {
+  items: InstructionItemRow[];
+  total: number;
+}
+
+const WAITING_FILTERS = ['ALL', 'GRADED'] as const;
+type WaitingFilter = (typeof WAITING_FILTERS)[number];
+const WAITING_LABELS: Record<WaitingFilter, string> = { ALL: 'Semua', GRADED: 'Sudah dinilai QC' };
+
 interface Props {
-  waiting: { items: InstructionItemRow[]; total: number };
+  waiting: Record<WaitingFilter, WaitingList>;
   tickets: TicketRow[];
   bins: string[];
   canManage: boolean;
@@ -89,6 +98,7 @@ function ItemTable({
 export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }: Props) {
   const router = useRouter();
   const [tab, setTab] = useUrlTab('tab', canManage ? ['waiting', 'create', 'tickets'] : ['waiting', 'tickets'], 'waiting');
+  const [waitingFilter, setWaitingFilter] = useUrlTab<WaitingFilter>('qc', WAITING_FILTERS, 'ALL');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<InstructionItemRow[] | null>(null);
   const [selected, setSelected] = useState(new Map<string, InstructionItemRow>());
@@ -168,8 +178,9 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
   const submitSelected = (details: InstructionDetails) =>
     create([...selected.keys()].map((returnItemId) => ({ returnItemId, ...details })));
 
+  const shown = waiting[waitingFilter];
   const tabs = [
-    { key: 'waiting' as const, label: `Belum Ada Instruksi (${waiting.total})` },
+    { key: 'waiting' as const, label: `Belum Ada Instruksi (${waiting.ALL.total})` },
     ...(canManage ? [{ key: 'create' as const, label: 'Buat Instruksi' }] : []),
     { key: 'tickets' as const, label: `Daftar Tiket (${tickets.length})` },
   ];
@@ -208,11 +219,28 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
 
       {tab === 'waiting' && (
         <div className={card}>
-          {waiting.total > waiting.items.length && (
-            <p className="text-xs text-slate-500">Menampilkan {waiting.items.length} barang terlama dari {waiting.total}.</p>
+          <div role="group" aria-label="Filter barang" className="flex gap-1.5">
+            {WAITING_FILTERS.map((key) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={waitingFilter === key ? 'primary' : 'outline'}
+                aria-pressed={waitingFilter === key}
+                onClick={() => setWaitingFilter(key)}
+              >
+                {WAITING_LABELS[key]} ({waiting[key].total})
+              </Button>
+            ))}
+          </div>
+          {shown.total > shown.items.length && (
+            <p className="text-xs text-slate-500">Menampilkan {shown.items.length} barang terlama dari {shown.total}.</p>
           )}
-          <ItemTable items={waiting.items} selected={selected} onToggle={canManage ? toggle : undefined} showAge />
-          {waiting.items.length === 0 && <p className="text-xs text-slate-500">Semua barang sudah punya instruksi.</p>}
+          <ItemTable items={shown.items} selected={selected} onToggle={canManage ? toggle : undefined} showAge />
+          {shown.items.length === 0 && (
+            <p className="text-xs text-slate-500">
+              {waitingFilter === 'GRADED' ? 'Tidak ada barang yang sudah dinilai dan menunggu instruksi.' : 'Semua barang sudah punya instruksi.'}
+            </p>
+          )}
         </div>
       )}
 

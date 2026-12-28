@@ -401,3 +401,13 @@
   - **ADR:** surat jalan memakai qty dan isi saat barang diserahkan (`countAt` di `src/lib/surat-jalan.ts`), supaya cetak ulang tidak berubah setelah QC mengoreksi hasilnya.
   - **ADR:** centang "cocok" menyertakan isi yang dilihat SC. Paket susulan bisa mengubah isinya saat checklist masih terbuka, dan centang lama ditolak.
   - **Belum:** isi per qty dari master data atau Excel, rincian per box, dan halaman Task per peran.
+
+- **[2026-12-28] Milestone: Halaman Task (Issue #117)**:
+  - Setiap peran punya halaman `/tasks` berisi pekerjaan yang sedang menunggu perannya, dengan jumlah dan umur yang paling lama. Satu klik membuka tab tempat mengerjakannya. Warehouse Lead dan Super Admin melihat "Perlu keputusan" paling atas, lalu Task semua peran.
+  - **ADR:** Task tidak punya tabel sendiri dan tidak punya aturan antrean sendiri. `src/services/task-service.ts` membaca service yang dipakai halaman tujuannya, dan syarat "bisa dikerjakan" ditulis sekali di `src/lib/` untuk keduanya. Pekerjaan baru didaftarkan di `src/lib/tasks.ts`, lalu diberi sumber di service itu. Unit test gagal kalau sumbernya belum ada atau halamannya tertutup untuk perannya.
+  - **ADR:** aturan Pending QC Queue pindah dari komponen ke `src/lib/qc-queue.ts`. Hasil QC yang dibuka untuk revisi dari Investigasi sekarang ikut tampil di antrean itu, sebelumnya hanya bisa dicapai dari tab Investigasi.
+  - **ADR:** tiket RL hanya bisa dikerjakan kalau posisi barangnya "Tersimpan di rak" (`positionOf`), sama untuk Task, Antrean Tiket SC, dan pemeriksaan di server. Sebelumnya barang di bin transit atau yang menunggu putaway ulang masih bisa diserahkan ke Packer atau direlokasi.
+  - **ADR:** halaman dan angka di menu dimuat ulang tiap 30 detik selama tabnya terlihat. Tombol back menampilkan isi lama dari cache browser, jadi `AutoRefresh` memuat ulang isi yang sudah pernah tampil (`renderedAt`).
+  - Manifest Inbound → QC yang belum selesai, surat jalan yang belum dicetak, dan tiket RL yang masih aktif selalu dimuat di halamannya walaupun sudah lama. Daftar Manifest Masuk di Packer tidak lagi dibatasi 50.
+  - Tab Belum Ada Instruksi di Reverse Logistic punya filter Sudah dinilai QC.
+  - **Belum:** Task per orang, peran terpisah untuk SC, Packer, dan Outbound, Selisih di Task QC, serta pengingat jadwal pickup.

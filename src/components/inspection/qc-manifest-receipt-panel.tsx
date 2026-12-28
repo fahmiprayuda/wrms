@@ -11,6 +11,7 @@ import { ArrivalBadge } from '@/components/inspection/arrival-badge';
 import { ReportMissingButton } from '@/components/inspection/report-missing-button';
 import { CompleteHandoverBar } from '@/components/inspection/complete-handover-bar';
 import { canCompleteHandover } from '@/lib/qc-rejection';
+import { isAwaitingScan } from '@/lib/qc-receive';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import type { QtyWithPcs } from '@/lib/units';
 import { PcsNote } from '@/components/ui/pcs-note';
@@ -319,7 +320,7 @@ export function QcManifestReceiptPanel({
       return;
     }
 
-    const pendingRow = matchedRows.find((r) => !r.qcReceivedAt && !r.missing);
+    const pendingRow = matchedRows.find(isAwaitingScan);
     if (!pendingRow) {
       const first = matchedRows[0];
       setFeedback({
@@ -424,7 +425,7 @@ export function QcManifestReceiptPanel({
         </div>
       ) : (
         visibleManifests.map(({ manifest, rows, receivedCount }) => {
-          const pendingRows = rows.filter((r) => !r.qcReceivedAt && !r.missing);
+          const pendingRows = rows.filter(isAwaitingScan);
 
           return (
             <div

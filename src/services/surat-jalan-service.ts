@@ -4,6 +4,7 @@ import { boxLabel } from '@/constants/koli';
 import { groupByAwb } from '@/lib/shared-awb';
 import { printStatusLabel } from '@/lib/print-notification';
 import { prisma } from '@/lib/prisma';
+import { AWAITING_PRINT } from '@/services/surat-jalan-print-service';
 import {
     SC_PACKER_NOTE,
     SURAT_JALAN_TITLES,
@@ -446,9 +447,11 @@ export class SuratJalanService {
         const items = { select: { returnOrder: rma } };
         const ticketRma = { select: { returnItem: { select: { returnOrder: rma } } } };
 
-        const [courier, inbound, sc, scPending, toPacker, outbound, toCourier, reqc] = await Promise.all([
+        const inboundInclude = { handedOverBy: person, completedBy: person, printedBy: person, ...packages };
+        const [courier, recentInbound, unprinted, sc, scPending, toPacker, outbound, toCourier, reqc] = await Promise.all([
             prisma.handoverManifest.findMany({ ...recent, include: { receivedBy: person, ...packages } }),
-            prisma.qcHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, completedBy: person, printedBy: person, ...packages } }),
+            prisma.qcHandoverManifest.findMany({ ...recent, include: inboundInclude }),
+            prisma.qcHandoverManifest.findMany({ where: AWAITING_PRINT, orderBy: { createdAt: 'desc' }, include: inboundInclude }),
             prisma.warehouseHandoverManifest.findMany({
                 ...recent,
                 include: {
@@ -493,6 +496,8 @@ export class SuratJalanService {
         }
 
         const scPendingIds = new Set(scPending.map((m) => m.id));
+        // Yang belum dicetak selalu ikut walaupun sudah lama (Issue #117).
+        const inbound = [...new Map([...recentInbound, ...unprinted].map((m) => [m.id, m])).values()];
 
         return [
             ...courier.map((m) =>

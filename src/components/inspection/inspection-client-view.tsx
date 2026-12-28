@@ -4,7 +4,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import { koliLabel } from '@/constants/koli';
 import { isSameCode, rmasOfAwb } from '@/lib/shared-awb';
-import { isReQcRound, itemOfForm, recordOfForm } from '@/lib/qc-form-name';
+import { isReQcRound } from '@/lib/qc-form-name';
+import { pendingQcEntries } from '@/lib/qc-queue';
+import { awaitingScanRows, isAwaitingScan } from '@/lib/qc-receive';
 import { isArrivalInspected, matchMissingScan, missingReportBlock, type MissingPackage } from '@/lib/investigation';
 import { ArrivalBadge } from '@/components/inspection/arrival-badge';
 import { QueueActionMenu } from '@/components/inspection/queue-action-menu';
@@ -45,12 +47,24 @@ interface QueueEntry {
   order: QueueOrder;
   shipment: ShipmentWithInspection | null;
   item: ReturnItemWithInspection | undefined;
+  /** Hasil QC yang dibuka lagi dari Investigasi untuk direvisi. */
+  revision: boolean;
+  href: string;
   /** AWB yang boleh di-scan untuk baris ini. Barang QC ulang bisa membawa label kedatangan mana pun. */
   awbs: string[];
 }
 
 const packagesOf = (entries: { rmaNumber: string; awbs: string[] }[]) =>
   entries.flatMap(({ rmaNumber, awbs }) => awbs.map((trackingNumber) => ({ rmaNumber, trackingNumber })));
+
+/** Revisi menunjuk barangnya, karena form tanpa itemId membuka barang pertama. */
+function qcFormHref(rmaNumber: string, shipmentId?: string | null, itemId?: string | null) {
+  const params = new URLSearchParams();
+  if (shipmentId) params.set('shipmentId', shipmentId);
+  if (itemId) params.set('itemId', itemId);
+  const query = params.toString();
+  return `/inspection/${encodeURIComponent(rmaNumber)}${query ? `?${query}` : ''}`;
+}
 
 const reportManifest = ({ qcHandoverManifest: m }: ShipmentWithInspection) =>
   m ? { manifestNumber: m.manifestNumber, completedAt: m.completedAt ?? null } : null;
@@ -65,11 +79,7 @@ export function InspectionClientView({
   const orders = initialOrders;
   const manifests = initialManifests;
 
-  const pendingReceiptCount = manifests.reduce((acc, m) => {
-    const shPending = m.returnShipments.filter((s) => !s.qcReceivedAt && !s.missing).length;
-    const ordPending = m.returnOrders.filter((o) => !o.qcReceivedAt).length;
-    return acc + shPending + ordPending;
-  }, 0);
+  const pendingReceiptCount = manifests.reduce((total, m) => total + awaitingScanRows(m).length, 0);
 
   const [activeTab, setActiveTab] = useUrlTab('tab', ['MANIFEST', 'PENDING'], 'MANIFEST');
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,39 +95,19 @@ export function InspectionClientView({
     }
   }, [activeTab]);
 
-  // Flatten orders menjadi 1 baris per kedatangan fisik (ReturnShipment) yang sudah divalidasi masuk QC
-  const queueEntries: QueueEntry[] = orders.flatMap<QueueEntry>((order) => {
-    const shipments = order.shipments || [];
-    const receivedShipments = shipments.filter(
-      (sh) => Boolean(sh.qcHandoverAt) && Boolean(sh.qcReceivedAt)
-    );
-
-    if (shipments.length > 0) {
-      const locked = new Set(order.lockedShipmentIds);
-      return receivedShipments.flatMap((sh) => {
-        const item = itemOfForm(order.returnItems, sh);
-        const redo = order.needsReQc && !isReQcRound(sh) && !locked.has(sh.id);
-        if (recordOfForm(item, sh) && !redo) return [];
-        const awbs = isReQcRound(sh) ? [order.trackingNumber, ...shipments.map((s) => s.trackingNumber)] : [sh.trackingNumber];
-        return [{ entryKey: sh.id, order, shipment: sh, item, awbs }];
-      });
-    }
-
-    if (!order.qcReceivedAt) {
-      return [];
-    }
-
-    // Fallback untuk data lama yang belum memiliki ReturnShipment
-    const item = order.returnItems[0];
-    const done = Boolean(item?.inspectionRecords?.[0] || item?.currentGrade);
-    if (done && !order.needsReQc) return [];
-    return [{ entryKey: order.id, order, shipment: null, item, awbs: [order.trackingNumber] }];
-  });
-
-  const handleOpenQcForm = (rmaNumber: string, shipmentId?: string | null) => {
-    const base = `/inspection/${encodeURIComponent(rmaNumber)}`;
-    router.push(shipmentId ? `${base}?shipmentId=${encodeURIComponent(shipmentId)}` : base);
-  };
+  const queueEntries: QueueEntry[] = orders.flatMap((order) =>
+    pendingQcEntries(order).map(({ shipment, item, revision }) => ({
+      entryKey: `${order.id}-${shipment?.id ?? ''}-${item?.id ?? ''}`,
+      order,
+      shipment,
+      item,
+      revision,
+      href: qcFormHref(order.rmaNumber, shipment?.id, revision ? item?.id : null),
+      awbs: isReQcRound(shipment)
+        ? [order.trackingNumber, ...(order.shipments ?? []).map((s) => s.trackingNumber)]
+        : [shipment?.trackingNumber ?? order.trackingNumber],
+    }))
+  );
 
   /** Scan paket yang sedang dicari menutup kasusnya. `true` bila kodenya milik paket seperti itu. */
   const handleMissingScan = async (code: string): Promise<boolean> => {
@@ -126,7 +116,7 @@ export function InspectionClientView({
       ...queueEntries.map((e) => ({ rmaNumber: e.order.rmaNumber, awbs: e.awbs })),
       ...manifests.flatMap((m) =>
         m.returnShipments
-          .filter((s) => !s.qcReceivedAt && !s.missing)
+          .filter(isAwaitingScan)
           .map((s) => ({ rmaNumber: s.returnOrder.rmaNumber, awbs: s.awbs ?? [s.trackingNumber] }))
       ),
     ]);
@@ -182,7 +172,7 @@ export function InspectionClientView({
       if (target) {
         setNotFoundCode('');
         setScannedRma('');
-        handleOpenQcForm(target.order.rmaNumber, target.shipment?.id);
+        router.push(target.href);
       } else {
         setNotFoundCode(code);
         setScannedRma('');
@@ -399,15 +389,11 @@ export function InspectionClientView({
                     </tr>
                   ) : (
                     filteredEntries.map((entry) => {
-                      const { order, shipment, item } = entry;
+                      const { order, shipment, item, revision } = entry;
                       const qcValidatorName =
                         shipment?.qcReceivedBy?.name ||
                         order.qcReceivedBy?.name ||
                         '—';
-                      const targetHref = shipment
-                        ? `/inspection/${encodeURIComponent(order.rmaNumber)}?shipmentId=${encodeURIComponent(shipment.id)}`
-                        : `/inspection/${encodeURIComponent(order.rmaNumber)}`;
-
                       const inspected = isArrivalInspected(
                         order.returnItems.flatMap((it) => it.inspectionRecords ?? []),
                         shipment
@@ -427,6 +413,11 @@ export function InspectionClientView({
                               {order.needsReQc && (
                                 <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200">
                                   Re-QC
+                                </span>
+                              )}
+                              {revision && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                                  Revisi hasil QC
                                 </span>
                               )}
                             </div>
@@ -455,10 +446,10 @@ export function InspectionClientView({
                           </td>
                           <td className="py-3 px-4 text-right">
                             <QueueActionMenu
-                              inspectHref={targetHref}
-                              inspectLabel={item ? 'Inspect QC' : 'Lengkapi Data'}
+                              inspectHref={entry.href}
+                              inspectLabel={revision ? 'Revisi QC' : item ? 'Inspect QC' : 'Lengkapi Data'}
                               report={
-                                inspected
+                                inspected || revision
                                   ? null
                                   : {
                                       returnOrderId: order.id,

@@ -13,7 +13,7 @@ export const qcLockItemInclude = {
     investigations: {
         where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
         orderBy: { openedAt: 'desc' },
-        select: { status: true, rootCause: true, source: true },
+        select: { status: true, rootCause: true, source: true, updatedAt: true },
     },
 } satisfies Prisma.ReturnItemInclude;
 

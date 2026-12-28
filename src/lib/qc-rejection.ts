@@ -30,6 +30,10 @@ export function canCompleteHandover(
     return !manifest.receivedByQcId || manifest.receivedByQcId === user.id;
 }
 
+/** Kasusnya bisa diputuskan Lead sekarang. Paket yang diserahkan lagi menunggu hasil scan QC dulu. */
+export const isAwaitingDecision = (c: { status: string; shipment: { qcHandoverAt: Date | string | null } | null }) =>
+    c.status === 'OPEN' && !c.shipment?.qcHandoverAt;
+
 export const MIN_REJECT_REASON = 5;
 export const completeHandoverSchema = z.object({
     manifestId: z.string().min(1, 'Manifest wajib dipilih.'),

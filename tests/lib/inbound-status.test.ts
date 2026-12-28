@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { countByInboundStatus, getInboundStatus } from '@/lib/inbound-status';
+import { countByInboundStatus, getInboundStatus, isAwaitingQcHandover, isLegacyAwaitingQcHandover } from '@/lib/inbound-status';
 import { startOfWibDay } from '@/lib/wib';
 
 const at = new Date('2026-12-24T03:00:00Z');
@@ -33,5 +33,23 @@ describe('Status inbound', () => {
         const start = startOfWibDay(at);
         expect(new Date('2026-12-23T23:59:59+07:00') < start).toBe(true);
         expect(new Date('2026-12-24T00:00:00+07:00') < start).toBe(false);
+    });
+});
+
+describe('paket yang bisa diserahkan ke QC (Issue #117)', () => {
+    it('masih di Inbound, termasuk yang ditolak QC dan perlu dicari', () => {
+        expect(isAwaitingQcHandover({ qcHandoverAt: null, qcRejections: [] })).toBe(true);
+        expect(isAwaitingQcHandover({ qcHandoverAt: null, qcRejections: [{ arrivedShipmentId: null }] })).toBe(true);
+        expect(isAwaitingQcHandover({ qcHandoverAt: at, qcRejections: [] })).toBe(false);
+    });
+
+    it('yang sudah digantikan kedatangan baru tinggal menunggu keputusan Lead', () => {
+        expect(isAwaitingQcHandover({ qcHandoverAt: null, qcRejections: [{ arrivedShipmentId: 's2' }] })).toBe(false);
+    });
+
+    it('data lama hanya yang belum diproses sama sekali', () => {
+        expect(isLegacyAwaitingQcHandover({ qcHandoverAt: null, status: 'RECEIVED' })).toBe(true);
+        expect(isLegacyAwaitingQcHandover({ qcHandoverAt: null, status: 'GRADED' })).toBe(false);
+        expect(isLegacyAwaitingQcHandover({ qcHandoverAt: at, status: 'RECEIVED' })).toBe(false);
     });
 });

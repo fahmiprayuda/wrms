@@ -364,6 +364,14 @@ export class QcRejectionService {
         });
     }
 
+    /** Kasus yang masih terbuka, tanpa rinciannya. */
+    static async getOpenCases() {
+        return await prisma.qcRejection.findMany({
+            where: { status: 'OPEN' },
+            select: { status: true, rejectedAt: true, shipment: { select: { qcHandoverAt: true } } },
+        });
+    }
+
     /** Kasus terbuka di atas, lalu yang terbaru. */
     static async list() {
         return await prisma.qcRejection.findMany({

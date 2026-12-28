@@ -5,6 +5,7 @@ import {
     evaluateOutboundRelease,
     ineligibleReason,
     instructionInputSchema,
+    isTicketReady,
     nextExecutionStep,
     pickupDateProblem,
     reQcHandoverSchema,
@@ -132,6 +133,15 @@ describe('Eksekusi tiket oleh SC', () => {
         expect(nextExecutionStep({ ...t, type: 'SEND_TO_WAREHOUSE_IR' })).toBe('HAND_TO_PACKER');
         expect(nextExecutionStep({ ...t, type: 'RELOCATION', inStorage: false })).toBeNull();
         expect(nextExecutionStep({ ...t, type: 'RELOCATION', status: 'OPEN' })).toBeNull();
+    });
+
+    it('siap dikerjakan hanya bila sudah diterima dan barangnya ada di rak (Issue #117)', () => {
+        for (const type of ['RE_QC', 'RELOCATION', 'SEND_TO_MERCHANT'] as const) {
+            expect(isTicketReady({ ...t, type })).toBe(true);
+            expect(isTicketReady({ ...t, type, status: 'OPEN' })).toBe(false);
+            expect(isTicketReady({ ...t, type, inStorage: false })).toBe(false);
+        }
+        expect(isTicketReady({ ...t, sentToQcAt: new Date() })).toBe(false);
     });
 
     it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {

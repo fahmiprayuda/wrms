@@ -384,6 +384,14 @@ export class InvestigationService {
         return { active: active.map(enrich), closed: closed.map(enrich) };
     }
 
+    /** Kasus yang belum ditutup, tanpa riwayat dan data barangnya. */
+    static async getActiveCases() {
+        return await prisma.itemInvestigation.findMany({
+            where: { status: { in: [...ACTIVE_STATUSES] } },
+            select: { status: true, rootCause: true, source: true, openedAt: true, updatedAt: true },
+        });
+    }
+
     /** Paket dan barang QC ulang yang sedang dicari, untuk mencocokkan hasil scan di halaman QC (Issue #85, #113). */
     static async getMissingPackages(): Promise<MissingPackage[]> {
         const cases = await prisma.itemInvestigation.findMany({

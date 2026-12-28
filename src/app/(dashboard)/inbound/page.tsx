@@ -1,6 +1,7 @@
 import React from 'react';
 import { auth } from '@/lib/auth';
 import { getPresence } from '@/lib/presence';
+import { isAwaitingQcHandover, isLegacyAwaitingQcHandover } from '@/lib/inbound-status';
 import { prisma } from '@/lib/prisma';
 import { canResolveRejection } from '@/lib/qc-rejection';
 import { QcRejectionService } from '@/services/qc-rejection-service';
@@ -77,8 +78,7 @@ async function InboundPage() {
       boxIndex: sh.boxIndex,
       boxRmaCount: sh.boxRmaCount,
       status: sh.qcHandoverAt ? (sh.returnOrder.status === 'RECEIVED' ? 'UNDER_INSPECTION' : sh.returnOrder.status) : 'RECEIVED',
-      // Paket yang ditolak dan sudah digantikan kedatangan baru tinggal menunggu keputusan Lead.
-      isPendingQc: !sh.qcHandoverAt && !sh.qcRejections.some((r) => r.arrivedShipmentId),
+      isPendingQc: isAwaitingQcHandover(sh),
       isRejected: sh.qcRejections.length > 0,
       handoverAt: sh.handoverAt,
       qcHandoverAt: sh.qcHandoverAt,
@@ -95,7 +95,7 @@ async function InboundPage() {
       courierName: ord.courierName,
       koliCount: ord.koliCount,
       status: ord.status,
-      isPendingQc: !ord.qcHandoverAt && ord.status === 'RECEIVED',
+      isPendingQc: isLegacyAwaitingQcHandover(ord),
       handoverAt: ord.handoverAt,
       qcHandoverAt: ord.qcHandoverAt,
       handoverManifest: ord.handoverManifest,

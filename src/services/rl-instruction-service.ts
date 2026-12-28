@@ -1,3 +1,4 @@
+import { latestOf } from '@/lib/age';
 import { positionInclude, positionOf, type PositionedItem } from '@/services/inventory-service';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
@@ -62,6 +63,7 @@ function toItemRow(item: ItemWithContext) {
 }
 export type InstructionItemRow = ReturnType<typeof toItemRow>;
 
+/** Barang tanpa tiket aktif yang menunggu instruksi RL. */
 const waitingWhere: Prisma.ReturnItemWhereInput = {
     outboundReleasedAt: null,
     returnOrder: { isHandoverComplete: true, status: { not: 'CANCELLED' } },
@@ -70,13 +72,15 @@ const waitingWhere: Prisma.ReturnItemWhereInput = {
     NOT: packageMissingWhere,
 };
 
+/** Yang sudah dinilai QC, jadi RL sudah bisa memutuskan. */
+const gradedWaitingWhere = { ...waitingWhere, currentGrade: { not: null } } satisfies Prisma.ReturnItemWhereInput;
+
 const ticketInclude = {
     returnItem: {
         select: {
             sku: true,
             productName: true,
             ...qtySelect,
-            packingStatus: true,
             currentBin: { select: { code: true } },
             returnOrder: { select: { rmaNumber: true } },
         },
@@ -109,34 +113,80 @@ export class RlInstructionService {
     }
 
     /** Barang di gudang yang belum punya instruksi, paling lama mengendap di atas. */
-    static async getWaitingItems(take = 200) {
+    static async getWaitingItems({ gradedOnly = false, take = 200 } = {}) {
+        const where = gradedOnly ? gradedWaitingWhere : waitingWhere;
         const [items, total] = await Promise.all([
             prisma.returnItem.findMany({
-                where: waitingWhere,
+                where,
                 take,
                 orderBy: [{ returnOrder: { handoverAt: 'asc' } }, { createdAt: 'asc' }],
                 include: itemInclude,
             }),
-            prisma.returnItem.count({ where: waitingWhere }),
+            prisma.returnItem.count({ where }),
         ]);
         return { items: items.map(toItemRow), total };
     }
 
+    /** Barang yang sudah dinilai QC dan menunggu instruksi, untuk Task (Issue #117). */
+    static async getGradedWaiting() {
+        const items = await prisma.returnItem.findMany({
+            where: gradedWaitingWhere,
+            select: {
+                outboundReconciliationStatus: true,
+                outboundHoldAt: true,
+                inspectionRecords: { orderBy: { inspectedAt: 'desc' }, take: 1, select: { inspectedAt: true } },
+                instructions: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true, closedAt: true } },
+            },
+        });
+        return items.map((item) => {
+            const lastTicket = item.instructions[0];
+            const held = item.outboundReconciliationStatus.startsWith('HOLD');
+            return {
+                held,
+                rejectedBySc: lastTicket?.status === 'REJECTED',
+                since: latestOf(item.inspectionRecords[0]?.inspectedAt, lastTicket?.closedAt, held ? item.outboundHoldAt : null),
+            };
+        });
+    }
+
+    /** Tiket terbaru. Yang masih aktif selalu ikut walaupun sudah lama. */
     static async getTickets(take = 500) {
-        return await prisma.rlInstruction.findMany({ orderBy: { createdAt: 'desc' }, take, include: ticketInclude });
+        const [recent, active] = await Promise.all([
+            prisma.rlInstruction.findMany({ orderBy: { createdAt: 'desc' }, take, include: ticketInclude }),
+            prisma.rlInstruction.findMany({
+                where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+                orderBy: { createdAt: 'desc' },
+                include: ticketInclude,
+            }),
+        ]);
+        return [...new Map([...recent, ...active].map((t) => [t.id, t])).values()];
     }
 
     /**
      * Antrean kerja SC. Izin keluar untuk barang yang sudah di jalur Packer tidak butuh tugas SC.
      */
     static async getScQueue() {
-        return await prisma.rlInstruction.findMany({
+        const tickets = await prisma.rlInstruction.findMany({
             where: {
                 status: { in: ACTIVE_INSTRUCTION_STATUSES },
                 NOT: { type: { in: [...SHIPPING_TYPES] }, returnItem: { packingStatus: { not: 'NOT_APPLICABLE' } } },
             },
             orderBy: [{ scheduledDate: 'asc' }, { createdAt: 'asc' }],
             include: ticketInclude,
+        });
+        const items = await prisma.returnItem.findMany({
+            where: { id: { in: tickets.map((t) => t.returnItemId) } },
+            include: itemInclude,
+        });
+        const byId = new Map(items.map((i) => [i.id, i]));
+        return tickets.map((t) => {
+            const item = byId.get(t.returnItemId);
+            return {
+                ...t,
+                inStorage: item !== undefined && positionOf(item).stage === 'STORED',
+                /** Sejak kapan bisa dikerjakan, bila barangnya ada di rak. */
+                readySince: latestOf(t.handledAt, item?.dispositionActions[0]?.executedAt),
+            };
         });
     }
 

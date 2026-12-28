@@ -20,7 +20,7 @@ import { RmaStateMachine, DispositionService } from '@/services/rma-service';
 import type { DispositionResult } from '@/services/strategies/disposition-strategy';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { resolveShipOutDispositionFromQcAction } from '@/constants/rma';
-import { qcReceiveSchema, scannedCodeMatches, type QcReceiveInput } from '@/lib/qc-receive';
+import { isAwaitingScan, qcReceiveSchema, scannedCodeMatches, type QcReceiveInput } from '@/lib/qc-receive';
 import {
   completeReQcInvestigationWithinTx,
   getActiveInvestigationWithinTx,
@@ -34,6 +34,13 @@ export interface InspectionSubmissionResult {
   productName: string;
   autoExecutedToPacker: boolean;
 }
+
+/** Kasus yang dibuka untuk revisi hasil QC; padanan query dari `allowsReQc`. */
+const AWAITING_REVISION = { status: 'OPEN', rootCause: 'QC_INPUT_ERROR' } satisfies Prisma.ItemInvestigationWhereInput;
+
+/** Manifest untuk Manifest Receipt: yang belum selesai selalu ikut walaupun sudah lama, ditambah yang terbaru. */
+const RECENT_MANIFESTS = 50;
+const mergeById = <T extends { id: string }>(...lists: T[][]) => [...new Map(lists.flat().map((m) => [m.id, m])).values()];
 
 export class InspectionService {
   /**
@@ -396,29 +403,30 @@ export class InspectionService {
       },
     };
 
-    const andConditions: Prisma.ReturnOrderWhereInput[] = [
-      {
-        OR: [
-          { shipments: { some: { qcReceivedAt: { not: null } } } },
-          { shipments: { none: {} }, qcReceivedAt: { not: null } },
-        ],
-      },
-      // Yang sudah selesai dilihat di QC Result (Issue #69).
-      {
-        OR: [
-          { needsReQc: true },
-          {
-            shipments: {
-              some: {
-                qcReceivedAt: { not: null },
-                inspectionRecords: { none: {} },
-                investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
-              },
+    const received: Prisma.ReturnOrderWhereInput = {
+      OR: [
+        { shipments: { some: { qcReceivedAt: { not: null } } } },
+        { shipments: { none: {} }, qcReceivedAt: { not: null } },
+      ],
+    };
+    // Yang sudah selesai dilihat di QC Result (Issue #69).
+    const unfinished: Prisma.ReturnOrderWhereInput = {
+      OR: [
+        { needsReQc: true },
+        {
+          shipments: {
+            some: {
+              qcReceivedAt: { not: null },
+              inspectionRecords: { none: {} },
+              investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
             },
           },
-          { shipments: { none: {} }, returnItems: { some: { inspectionRecords: { none: {} } } } },
-        ],
-      },
+        },
+        { shipments: { none: {} }, returnItems: { some: { inspectionRecords: { none: {} } } } },
+      ],
+    };
+    const andConditions: Prisma.ReturnOrderWhereInput[] = [
+      { OR: [{ AND: [received, unfinished] }, { returnItems: { some: { investigations: { some: AWAITING_REVISION } } } }] },
     ];
 
     if (params?.search) {
@@ -581,13 +589,11 @@ export class InspectionService {
 
   /**
    * Ambil daftar manifest serah terima dari Admin Inbound ke Tim QC
-   * untuk proses validasi / cross-check penerimaan barang oleh petugas QC
+   * untuk proses validasi / cross-check penerimaan barang oleh petugas QC.
+   * `openOnly` hanya mengambil yang serah terimanya belum ditutup.
    */
-  static async getIncomingQcManifests() {
-    const manifests = await prisma.qcHandoverManifest.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: {
+  static async getIncomingQcManifests({ openOnly = false } = {}) {
+    const include = {
         handedOverBy: {
           select: { id: true, name: true, email: true },
         },
@@ -628,17 +634,19 @@ export class InspectionService {
             },
           },
         },
-      },
-    });
-
-    return manifests;
+    } satisfies Prisma.QcHandoverManifestInclude;
+    const [open, recent] = await Promise.all([
+      prisma.qcHandoverManifest.findMany({ where: { completedAt: null }, include }),
+      openOnly ? [] : prisma.qcHandoverManifest.findMany({ orderBy: { createdAt: 'desc' }, take: RECENT_MANIFESTS, include }),
+    ]);
+    return mergeById(open, recent);
   }
 
   /**
    * Surat jalan QC ulang dari Stock Control, dalam bentuk yang sama dengan manifest dari Inbound (Issue #113).
-   * Yang masih menunggu di-scan selalu ikut, walaupun sudah lama.
+   * `openOnly` hanya mengambil yang masih menunggu di-scan.
    */
-  static async getIncomingReQcManifests() {
+  static async getIncomingReQcManifests({ openOnly = false } = {}) {
     const include = {
       handedOverBy: { select: { id: true, name: true } },
       receivedBy: { select: { id: true, name: true } },
@@ -669,10 +677,10 @@ export class InspectionService {
         where: { ...toQc, sentTickets: { some: { activeKey: { not: null }, reQcShipment: { qcReceivedAt: null } } } },
         include,
       }),
-      prisma.reQcManifest.findMany({ where: toQc, orderBy: { createdAt: 'desc' }, take: 50, include }),
+      openOnly ? [] : prisma.reQcManifest.findMany({ where: toQc, orderBy: { createdAt: 'desc' }, take: RECENT_MANIFESTS, include }),
     ]);
 
-    return [...new Map([...waiting, ...recent].map((m) => [m.id, m])).values()].map((m) => {
+    return mergeById(waiting, recent).map((m) => {
       const returnShipments = m.sentTickets.flatMap(({ reQcShipment: round, returnItem: item }) =>
         round
           ? [
@@ -685,7 +693,7 @@ export class InspectionService {
             ]
           : []
       );
-      const waitingScan = returnShipments.some((s) => !s.qcReceivedAt && !s.missing);
+      const waitingScan = returnShipments.some(isAwaitingScan);
       return {
         id: m.id,
         reQc: true,

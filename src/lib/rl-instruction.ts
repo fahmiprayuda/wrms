@@ -158,7 +158,7 @@ export interface ExecutionState {
     type: InstructionType;
     status: InstructionStatus;
     sentToQcAt: Date | string | null;
-    /** Barang tersimpan di bin dan belum masuk jalur Packer. */
+    /** Barang ada di rak: tidak sedang di QC, menunggu putaway, dicari, atau di jalur Packer. */
     inStorage: boolean;
 }
 
@@ -171,6 +171,12 @@ export function nextExecutionStep(t: ExecutionState): NextStep {
     if (t.type === 'RE_QC') return t.sentToQcAt ? 'WAITING_QC' : 'PICK_FOR_QC';
     if (!t.inStorage) return null;
     return t.type === 'RELOCATION' ? 'RELOCATE' : 'HAND_TO_PACKER';
+}
+
+/** Tiket yang bisa dikerjakan SC sekarang. Tiket QC ulang tetap di daftar ambil walaupun barangnya belum ada di rak. */
+export function isTicketReady(t: ExecutionState): boolean {
+    const step = nextExecutionStep(t);
+    return t.inStorage && step !== null && step !== 'WAITING_QC';
 }
 
 /** Alasan barang tidak bisa diminta QC ulang, atau null. SC mengambilnya dari rak, jadi barangnya harus ada di sana. */

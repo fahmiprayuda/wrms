@@ -310,9 +310,11 @@ const STALE_CHECKLIST = 'Data checklist sudah berubah atau sudah diproses. Muat 
 const scDiscrepancySelect = {
   ...scOrderSelect,
   warehouseHandoverById: true,
+  scValidatedAt: true,
   shipments: {
     where: { scValidationStatus: 'DISCREPANCY' },
     select: {
+      scValidatedAt: true,
       trackingNumber: true,
       shipmentType: true,
       rlInstruction: ticketItem,
@@ -738,6 +740,8 @@ export class WarehouseHandoverService {
         reweighedKg: source.scActualWeightKg,
         discrepancyNotes: source.scDiscrepancyNotes,
         scNotes: source.scNotes,
+        /** Sejak kapan ditahan. */
+        heldAt: source.scValidatedAt,
       };
     });
   }

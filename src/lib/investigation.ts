@@ -106,6 +106,19 @@ export function allowsReQc(inv: InvestigationState): boolean {
     return inv.status === 'OPEN' && inv.rootCause === 'QC_INPUT_ERROR';
 }
 
+/**
+ * Siapa yang harus bergerak di sebuah kasus, atau null bila sudah selesai (Issue #117). Kasus yang dibuka untuk
+ * revisi dikerjakan di Pending QC Queue, bukan dicari lagi.
+ */
+export function investigationDesk(
+    inv: InvestigationState & { source?: InvestigationSource }
+): 'LEAD' | 'QC_QUEUE' | 'SC' | 'QC' | null {
+    if (inv.status === 'PENDING_BAC') return 'LEAD';
+    if (inv.status !== 'OPEN') return null;
+    if (allowsReQc(inv)) return 'QC_QUEUE';
+    return inv.source === 'PICKING' ? 'SC' : 'QC';
+}
+
 // ---------------------------------------------------------------------------
 // Hak akses
 // ---------------------------------------------------------------------------

@@ -14,16 +14,17 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 async function ReverseLogisticPage() {
-  const [session, waiting, tickets, bins] = await Promise.all([
+  const [session, waiting, graded, tickets, bins] = await Promise.all([
     auth(),
     RlInstructionService.getWaitingItems(),
+    RlInstructionService.getWaitingItems({ gradedOnly: true }),
     RlInstructionService.getTickets(),
     prisma.inventoryBin.findMany({ select: { code: true }, orderBy: { code: 'asc' } }),
   ]);
 
   return (
     <ReverseLogisticClientView
-      waiting={waiting}
+      waiting={{ ALL: waiting, GRADED: graded }}
       tickets={tickets}
       bins={bins.map((b) => b.code)}
       canManage={canManageInstruction(session?.user?.role)}

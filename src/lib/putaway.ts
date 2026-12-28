@@ -34,12 +34,17 @@ export interface PutawayState {
     blocked: boolean;
 }
 
+/** Kapan SC menerima barang ini, menurut kedatangan yang terakhir dinilai QC. */
+export function scReceivedAt(item: Pick<PutawayState, 'inspectionRecords' | 'returnOrder'>): Date | null {
+    const shipment = item.inspectionRecords[0]?.shipment;
+    return shipment ? shipment.warehouseReceivedAt : item.returnOrder.warehouseReceivedAt;
+}
+
 /** Sudah diterima SC, tetapi belum ditaruh di rak. */
 export function isWaitingPutaway(item: PutawayState): boolean {
     if (item.packingStatus !== 'NOT_APPLICABLE' || item.outboundReleasedAt || item.atReQc || item.blocked) return false;
 
-    const shipment = item.inspectionRecords[0]?.shipment;
-    const receivedAt = shipment ? shipment.warehouseReceivedAt : item.returnOrder.warehouseReceivedAt;
+    const receivedAt = scReceivedAt(item);
     if (!receivedAt) return false;
 
     const onRack = item.currentBin !== null && item.currentBin.binType !== 'INBOUND_STAGING';
