@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { canReceiveInWarehouse } from '@/lib/permissions';
+import { picIdSchema } from '@/lib/pic';
 import { isAlreadyStored, type SettlementItem } from '@/lib/order-settlement';
 
 /** Boleh dipilih sebagai penerima manifest yang diserahkan `handedOverById`. */
@@ -69,6 +70,8 @@ export const completeChecklistSchema = z.object({
         .array(z.object({ orderId, note: note('Catatan SC tidak boleh kosong.') }))
         .refine((list) => new Set(list.map((n) => n.orderId)).size === list.length, 'Ada catatan SC ganda untuk satu RMA.')
         .default([]),
+    /** PIC In di Rekap Stock Control. */
+    picId: picIdSchema,
 });
 
 export const resolveDiscrepancySchema = z.object({
@@ -77,6 +80,7 @@ export const resolveDiscrepancySchema = z.object({
     countedPcs: countedPcs.optional(),
     reweighedKg: reweighedKg.optional(),
     note: note('Catatan penyelesaian wajib diisi.'),
+    picId: picIdSchema,
 });
 
 export interface ChecklistOutcome {

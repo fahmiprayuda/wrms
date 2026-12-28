@@ -30,6 +30,7 @@ import { isReQcRound } from '@/lib/qc-form-name';
 import { lockOrders } from '@/lib/row-lock';
 import { awbsOf } from '@/lib/shared-awb';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
+import { leaveStockControlWithinTx } from '@/services/stock-control-service';
 import { createShipmentFromOrder } from '@/services/qc-rejection-service';
 import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 
@@ -652,6 +653,8 @@ async function closeLostReQc(tx: Tx, returnItemId: string, bacNumber: string, us
             },
         });
     }
+    // Yang hilang saat dicari di rak masih tercatat di SC; yang hilang di QC sudah keluar sebagai QC Ulang.
+    await leaveStockControlWithinTx(tx, returnItemId, { reason: 'LOST', detail: bacNumber, picId: userId, at: now });
     const { currentBinId, quantity } = await tx.returnItem.findUniqueOrThrow({
         where: { id: returnItemId },
         select: { currentBinId: true, quantity: true },

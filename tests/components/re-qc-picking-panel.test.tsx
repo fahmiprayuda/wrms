@@ -30,7 +30,7 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
 const tickets = [ticket(1), ticket(2), ticket(3)];
 
 const panel = (list = tickets) => (
-  <ReQcPickingPanel tickets={list} awbPackages={[]} officers={[{ id: 'qc1', name: 'Dewi', presence: 'Online' }]} userId="u1" />
+  <ReQcPickingPanel tickets={list} awbPackages={[]} officers={[{ id: 'qc1', name: 'Dewi', presence: 'Online' }]} pics={[{ id: 'u1', name: 'Budi' }, { id: 'u2', name: 'Sari' }]} userId="u1" />
 );
 const scan = (code: string) => {
   const input = screen.getByLabelText('Scan No RMA atau AWB saat mengambil barang');
@@ -64,6 +64,8 @@ describe('ReQcPickingPanel (Issue #113)', () => {
     fireEvent.submit(reason.closest('form')!);
     expect(sendButton(2)).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Petugas QC penerima/), { target: { value: 'qc1' } });
+    expect(screen.getByLabelText('PIC Out')).toHaveValue('u1');
+    fireEvent.change(screen.getByLabelText('PIC Out'), { target: { value: 'u2' } });
 
     fetchMock.mockResolvedValue(reply(true, { message: '2 barang diserahkan.', data: { id: 'm1' } }));
     fireEvent.click(sendButton(2));
@@ -71,6 +73,7 @@ describe('ReQcPickingPanel (Issue #113)', () => {
     expect(fetchMock.mock.lastCall![0]).toBe('/api/re-qc-handover');
     expect(lastBody()).toEqual({
       receiverId: 'qc1',
+      picId: 'u2',
       items: [
         { ticketId: 't1', method: 'SCAN', scannedCode: 'RMA1' },
         { ticketId: 't2', method: 'MANUAL', manualReason: 'label sobek' },

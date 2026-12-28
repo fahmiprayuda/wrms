@@ -29,10 +29,11 @@ const manifest = (physicalPcs: number | null): ScChecklistManifest => ({
         },
     ],
 });
+const pics = [{ id: 'sc-1', name: 'Budi' }, { id: 'sc-2', name: 'Sari' }, { id: 'qc-1', name: 'Dewi' }];
 const open = (physicalPcs: number | null) =>
     render(
         <RoleProvider role="OPERATOR">
-            <ScChecklistTab manifests={[manifest(physicalPcs)]} currentUserId="sc-1" onDone={() => {}} />
+            <ScChecklistTab manifests={[manifest(physicalPcs)]} pics={pics} currentUserId="sc-1" onDone={() => {}} />
         </RoleProvider>
     );
 const tick = () => screen.getByLabelText('RMA1 cocok');
@@ -90,5 +91,26 @@ describe('ScChecklistTab: isi per qty (Issue #115)', () => {
         cleanup();
         open(12);
         expect(tick()).not.toBeChecked();
+    });
+});
+
+describe('ScChecklistTab: PIC In (Issue #121)', () => {
+    const sentPic = () => JSON.parse(fetchMock.mock.lastCall![1].body).picId;
+
+    it('default-nya akun yang login', async () => {
+        open(null);
+        fireEvent.click(tick());
+        await finish();
+        expect(sentPic()).toBe('sc-1');
+    });
+
+    it('bisa diganti petugas lain, kecuali yang menyerahkan barangnya', async () => {
+        open(null);
+        const select = screen.getByLabelText('PIC In');
+        expect([...(select as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Budi', 'Sari']);
+        fireEvent.change(select, { target: { value: 'sc-2' } });
+        fireEvent.click(tick());
+        await finish();
+        expect(sentPic()).toBe('sc-2');
     });
 });

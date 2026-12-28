@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { AlertCircle, CheckCircle2, FileText, PackageCheck } from 'lucide-react';
 import type { ReadyScOrder, ScChecklistManifest, ScDiscrepancyOrder, WarehouseManifestView } from '@/types/views';
+import type { PicOption } from '@/lib/pic';
 import { useUrlTab } from '@/lib/use-url-tab';
 import { ScHandoverTab } from '@/components/warehouse-handover/sc-handover-tab';
 import { ScChecklistTab } from '@/components/warehouse-handover/sc-checklist-tab';
@@ -16,6 +17,8 @@ export interface QcScHandoverViewProps {
   manifests: WarehouseManifestView[];
   /** Yang boleh dipilih user ini sebagai penerima. */
   receivers: { id: string; name: string }[];
+  /** Pilihan PIC In. */
+  pics: PicOption[];
   checklists: ScChecklistManifest[];
   discrepancies: ScDiscrepancyOrder[];
   currentUserId: string | null;
@@ -26,6 +29,7 @@ export function QcScHandoverView({
   readyOrders,
   manifests,
   receivers,
+  pics,
   checklists,
   discrepancies,
   currentUserId,
@@ -63,9 +67,9 @@ export function QcScHandoverView({
       {tab === 'READY' ? (
         <ScHandoverTab entries={readyOrders} receivers={receivers} onDone={refresh} />
       ) : tab === 'VALIDATE' ? (
-        <ScChecklistTab manifests={checklists} currentUserId={currentUserId} onDone={refresh} />
+        <ScChecklistTab manifests={checklists} pics={pics} currentUserId={currentUserId} onDone={refresh} />
       ) : tab === 'DISCREPANCY' ? (
-        <ScDiscrepancyTab discrepancies={discrepancies} currentUserId={currentUserId} onDone={refresh} />
+        <ScDiscrepancyTab discrepancies={discrepancies} pics={pics} currentUserId={currentUserId} onDone={refresh} />
       ) : (
         <ScHistoryTab manifests={manifests} pendingIds={new Set(checklists.map((c) => c.id))} />
       )}

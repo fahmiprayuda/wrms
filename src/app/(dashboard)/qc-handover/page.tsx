@@ -2,6 +2,7 @@ import React from 'react';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PackerService } from '@/services/packer-service';
 import { InvestigationService } from '@/services/investigation-service';
+import { StockControlService } from '@/services/stock-control-service';
 import { auth } from '@/lib/auth';
 import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
 import { canReceiveForSc } from '@/lib/sc-checklist';
@@ -42,6 +43,7 @@ async function QcHandoverPage() {
   ]);
 
   const currentUserId = await resolveAuthenticatedUserId(session);
+  const pics = await StockControlService.getPicOptions(currentUserId);
 
   return (
     <QcHandoverLanes
@@ -49,6 +51,7 @@ async function QcHandoverPage() {
         readyOrders,
         manifests,
         receivers: staff.filter((u) => canReceiveForSc(u, currentUserId)).map(({ id, name }) => ({ id, name })),
+        pics,
         checklists,
         discrepancies,
         currentUserId,
