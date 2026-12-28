@@ -24,6 +24,8 @@ import { awbsOf } from '@/lib/shared-awb';
 import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
+import { releaseHoldWithinTx } from '@/services/outbound-handover-service';
+import { lockOrdersOfItems } from '@/lib/row-lock';
 
 const itemInclude = positionInclude;
 const CLOSED_TICKET_DAYS = 7;
@@ -225,7 +227,7 @@ export class RlInstructionService {
         }));
     }
 
-    /** Buat tiket. Semua berhasil atau semua batal. */
+    /** Buat tiket. Semua berhasil atau semua batal. Instruksi kirim sekaligus melepas barang yang HOLD di Outbound. */
     static async createInstructions(input: unknown, userId: string, role?: string | null) {
         if (!canManageInstruction(role)) throw new Error('Hanya tim Reverse Logistic yang dapat membuat instruksi.');
         const { instructions } = createInstructionsSchema.parse(input);
@@ -235,9 +237,12 @@ export class RlInstructionService {
 
         try {
             return await prisma.$transaction(async (tx) => {
+                // Status HOLD dibaca setelah terkunci, supaya konfirmasi terima yang sedang berjalan tidak terlewat.
+                await lockOrdersOfItems(tx, ids);
                 const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: itemInclude });
                 const byId = new Map(items.map((i) => [i.id, i]));
                 const created: string[] = [];
+                let releasedCount = 0;
 
                 for (const data of instructions) {
                     const item = byId.get(data.returnItemId);
@@ -281,9 +286,10 @@ export class RlInstructionService {
                             performedById: userId,
                         },
                     });
+                    if (await releaseHoldWithinTx(tx, item, ticket, userId)) releasedCount += 1;
                     created.push(ticket.ticketNumber);
                 }
-                return created;
+                return { tickets: created, releasedCount };
             }, { timeout: 60_000 });
         } catch (error) {
             if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

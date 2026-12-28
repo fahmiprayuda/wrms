@@ -1,6 +1,7 @@
 /** Menyusun isi surat jalan dan daftar arsipnya (Issue #49). Hanya membaca. */
 import type { Prisma } from '@prisma/client';
 import { boxLabel } from '@/constants/koli';
+import { boxContentsSelect, groupBoxes, type Box } from '@/lib/koli';
 import { groupByAwb } from '@/lib/shared-awb';
 import { printStatusLabel } from '@/lib/print-notification';
 import { prisma } from '@/lib/prisma';
@@ -230,40 +231,39 @@ async function packer(id: string) {
     };
 }
 
+/** Koli dan berat ditulis sekali per box, seperti di Inbound. Urutan RMA-nya di kolom sendiri (Issue #119). */
+const BOX_COLUMNS = ['Koli', 'Berat', 'Isi Box'];
+const boxCells = (box: Box<unknown>, item: { boxOrder: string }) => [1, formatKg(box.weightKg), item.boxOrder];
+const boxMerge = (boxes: Box<unknown>[]) => ({ columns: [0, 1], keys: boxes.flatMap((b) => b.items.map(() => b.code)) });
+const boxTotals = (boxes: Box<unknown>[]) => [
+    `${boxes.length} koli`,
+    formatKg(boxes.reduce((n, b) => n + (b.weightKg ?? 0), 0)),
+];
+
 async function packerOutbound(id: string) {
     const m = await prisma.outboundHandoverManifest.findUnique({
         where: { id },
         include: {
             handedOverBy: person,
             returnItems: {
-                include: { returnOrder: { select: { rmaNumber: true } }, koli: true, inspectionRecords: countRecords },
-                orderBy: [{ packageCode: 'asc' }, { sku: 'asc' }],
+                include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect, inspectionRecords: countRecords },
+                orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
             },
         },
     });
     if (!m) return null;
     const items = m.returnItems.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
-    const kolis = new Map(items.map((i) => [i.packageCode, i.koli?.weightKg ?? null]));
+    const boxes = groupBoxes(items);
     return {
         number: m.manifestNumber,
         createdAt: m.createdAt,
         from: { role: 'Packer', name: m.handedOverBy.name },
         to: { role: 'Outbound', name: m.receivedByOutboundName ?? '' },
         meta: [] as [string, string][],
-        columns: ['Koli', 'Berat', ...ITEM_COLUMNS],
-        rows: items.map((i, index) => {
-            const first = i.packageCode !== items[index - 1]?.packageCode;
-            return [
-                first ? (i.packageCode ?? '-') : '',
-                first ? formatKg(i.koli?.weightKg) : '',
-                ...itemCells(i.returnOrder.rmaNumber, i),
-            ];
-        }),
-        totals: [
-            `${kolis.size} koli`,
-            formatKg([...kolis.values()].reduce<number>((n, w) => n + (w ?? 0), 0)),
-            ...itemTotals(items),
-        ],
+        columns: [...BOX_COLUMNS, ...ITEM_COLUMNS],
+        rows: boxes.flatMap((b) => b.items.map((i) => [...boxCells(b, i), ...itemCells(i.returnOrder.rmaNumber, i)])),
+        merge: boxMerge(boxes),
+        totals: [...boxTotals(boxes), ...itemTotals(items)],
         notes: m.notes,
     };
 }
@@ -271,22 +271,16 @@ async function packerOutbound(id: string) {
 async function outboundCourier(id: string) {
     const m = await prisma.courierHandoverManifest.findUnique({
         where: { id },
-        include: {
-            handedOverBy: person,
-            kolis: {
-                orderBy: { code: 'asc' },
-                include: {
-                    items: {
-                        include: { returnOrder: { select: { rmaNumber: true } }, inspectionRecords: countRecords },
-                        orderBy: { sku: 'asc' },
-                    },
-                },
-            },
-        },
+        include: { handedOverBy: person },
     });
     if (!m) return null;
-    const kolis = m.kolis.map((k) => ({ ...k, items: k.items.map((i) => ({ ...i, ...countAt(i, m.createdAt) })) }));
-    const items = kolis.flatMap((k) => k.items);
+    const found = await prisma.returnItem.findMany({
+        where: { koli: { courierManifestId: m.id } },
+        include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect, inspectionRecords: countRecords },
+        orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
+    });
+    const items = found.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
+    const boxes = groupBoxes(items);
     return {
         number: m.manifestNumber,
         createdAt: m.createdAt,
@@ -296,20 +290,12 @@ async function outboundCourier(id: string) {
             ['Logistik', m.logisticsPartner],
             ['Kurir / Penerima', m.courierName],
         ] as [string, string][],
-        columns: ['Koli', 'Berat', 'No AWB', ...ITEM_COLUMNS],
-        rows: kolis.flatMap((k) =>
-            k.items.map((i, index) => [
-                index === 0 ? k.code : '',
-                index === 0 ? formatKg(k.weightKg) : '',
-                i.outboundAwb ?? '-',
-                ...itemCells(i.returnOrder.rmaNumber, i),
-            ])
+        columns: [...BOX_COLUMNS, 'No AWB', ...ITEM_COLUMNS],
+        rows: boxes.flatMap((b) =>
+            b.items.map((i) => [...boxCells(b, i), i.outboundAwb ?? '-', ...itemCells(i.returnOrder.rmaNumber, i)])
         ),
-        totals: [
-            `${m.kolis.length} koli`,
-            formatKg(m.kolis.reduce((n, k) => n + (k.weightKg ?? 0), 0)),
-            ...itemTotals(items),
-        ],
+        merge: boxMerge(boxes),
+        totals: [...boxTotals(boxes), ...itemTotals(items)],
         notes: null,
     };
 }
@@ -377,7 +363,7 @@ export interface ManifestEntry {
     from: string;
     to: string;
     summary: string;
-    /** Semua kata kunci pencarian: nomor, nama, RMA, AWB, koli. */
+    /** Semua kata kunci pencarian: nomor, nama, RMA, AWB, dan nomor PKG yang tercetak di surat jalan lama. */
     keywords: string;
     /** Alasan belum bisa dicetak. */
     pendingLabel: string | null;
@@ -462,7 +448,7 @@ export class SuratJalanService {
             }),
             WarehouseHandoverService.getPendingChecklists(),
             prisma.packerHandoverManifest.findMany({ ...recent, include: { handedOverBy: person } }),
-            prisma.outboundHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, returnItems: items } }),
+            prisma.outboundHandoverManifest.findMany({ ...recent, include: { handedOverBy: person, returnItems: { select: { ...items.select, packageCode: true } } } }),
             prisma.courierHandoverManifest.findMany({
                 ...recent,
                 include: {
@@ -516,7 +502,7 @@ export class SuratJalanService {
                 entry('packer', m, m.handedOverBy.name, m.receivedByPackerName ?? '-', `${m.totalItems} barang`, rmasByManifest.get(m.manifestNumber) ?? [])
             ),
             ...outbound.map((m) =>
-                entry('packer-outbound', m, m.handedOverBy.name, m.receivedByOutboundName ?? '-', `${m.totalPackages} koli · ${m.totalItems} barang`, m.returnItems.map((i) => i.returnOrder.rmaNumber))
+                entry('packer-outbound', m, m.handedOverBy.name, m.receivedByOutboundName ?? '-', `${m.totalPackages} koli · ${m.totalItems} barang`, m.returnItems.flatMap((i) => [i.returnOrder.rmaNumber, i.packageCode]))
             ),
             ...toCourier.map((m) =>
                 entry('outbound-kurir', m, m.handedOverBy.name, `${m.courierName} (${m.logisticsPartner})`, `${m.kolis.length} koli`, m.kolis.flatMap((k) => [k.code, ...k.items.flatMap((i) => [i.returnOrder.rmaNumber, i.outboundAwb])]))

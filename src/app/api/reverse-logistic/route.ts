@@ -20,8 +20,9 @@ export async function POST(req: NextRequest) {
   if ('response' in user) return user.response;
 
   try {
-    const tickets = await RlInstructionService.createInstructions(await req.json(), user.userId, user.role);
-    return NextResponse.json({ message: `${tickets.length} tiket instruksi dibuat.`, data: tickets }, { status: 201 });
+    const { tickets, releasedCount } = await RlInstructionService.createInstructions(await req.json(), user.userId, user.role);
+    const released = releasedCount > 0 ? ` ${releasedCount} barang yang HOLD di Outbound sekarang Siap Kirim.` : '';
+    return NextResponse.json({ message: `${tickets.length} tiket instruksi dibuat.${released}`, data: tickets }, { status: 201 });
   } catch (error) {
     console.error('Error creating RL instructions:', error);
     return errorResponse(error, 'Gagal membuat instruksi.');

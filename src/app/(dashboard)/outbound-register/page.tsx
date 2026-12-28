@@ -102,7 +102,7 @@ async function OutboundRegisterPage({
                 <td className="py-2.5 px-4 whitespace-nowrap">{dateTime.format(r.sentAt)}</td>
                 <td className="py-2.5 px-4 font-mono">{r.rmaNumber}</td>
                 <td className="py-2.5 px-4 font-mono">{r.awb || '-'}</td>
-                <td className="py-2.5 px-4 font-mono">{r.koliCode}</td>
+                <td className="py-2.5 px-4 font-mono">{r.boxOrder}</td>
                 <td className="py-2.5 px-4">{r.weightKg ?? ''}</td>
                 <td className="py-2.5 px-4">{r.logistics}</td>
                 <td className="py-2.5 px-4">{r.courierName}</td>

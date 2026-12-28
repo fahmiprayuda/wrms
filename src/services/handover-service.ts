@@ -8,7 +8,7 @@ import { lockOrders } from '@/lib/row-lock';
 import { MasterDataService } from '@/services/master-data-service';
 import { QcRejectionService } from '@/services/qc-rejection-service';
 import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
-import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
+import { COMEBACK_SHIPMENT_TYPES, UNKNOWN_SENDER } from '@/constants/rma';
 import { assignBoxes, findKoliProblem } from '@/lib/shared-awb';
 import { z } from 'zod';
 
@@ -456,7 +456,7 @@ export class HandoverService {
               orderItemId: master?.orderItemId || null,
               trackingNumber: finalAwb,
               courierName: finalCourier,
-              senderName: master?.senderName || 'Customer Retur',
+              senderName: master?.senderName || UNKNOWN_SENDER,
               senderContact: master?.senderContact || '',
               tradeType: master?.tradeType || 'TD',
               koliCount: item.koliCount,

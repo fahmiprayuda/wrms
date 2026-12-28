@@ -7,8 +7,9 @@ import { latestOf } from '@/lib/age';
 import { prisma } from '@/lib/prisma';
 import { generateHandoverManifestNumber } from '@/constants/rma';
 import { startOfWibDay } from '@/lib/wib';
-import { koliMixReason, resolveAwbs, sameText, type KoliItem } from '@/lib/koli';
+import { boxName, koliMixReason, orderBox, resolveAwbs, rmasOf, sameText } from '@/lib/koli';
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
+import { shipOutInclude, toKoliItem } from '@/lib/ship-out';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 
 
@@ -23,24 +24,23 @@ export const courierHandoverSchema = z.object({
 const koliInclude = {
     items: {
         include: {
-            returnOrder: { select: { rmaNumber: true } },
-            instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
+            returnOrder: { select: { rmaNumber: true, senderName: true } },
+            ...shipOutInclude,
             outboundHandoverManifest: { select: { outboundConfirmedAt: true } },
         },
     },
 } satisfies Prisma.KoliInclude;
 type Koli = Prisma.KoliGetPayload<{ include: typeof koliInclude }>;
 
-const toKoliItem = (item: Koli['items'][number]): KoliItem => ({
-    rmaNumber: item.returnOrder.rmaNumber,
-    instruction: item.instructions[0] ?? null,
-});
+/** RMA dalam koli yang masih HOLD. Satu saja sudah menahan seluruh box. */
+export const heldRmas = (koli: Koli) => rmasOf(koli.items.filter((i) => i.outboundReconciliationStatus.startsWith('HOLD')));
 
 /** Alasan koli belum boleh diserahkan ke kurir, atau null bila siap. */
 export function koliBlockReason(koli: Koli): string | null {
     if (koli.courierManifestId) return 'Sudah diserahkan ke kurir.';
     if (koli.weightKg === null) return 'Belum ditimbang.';
-    if (koli.items.some((i) => i.outboundReconciliationStatus.startsWith('HOLD'))) return 'Ada barang yang HOLD.';
+    const held = heldRmas(koli);
+    if (held.length > 0) return `Masih HOLD: ${held.join(', ')}.`;
     const notReceived = koli.items.some(
         (i) =>
             i.packingStatus !== 'HANDED_TO_OUTBOUND' ||
@@ -48,9 +48,8 @@ export function koliBlockReason(koli: Koli): string | null {
             i.outboundReleasedAt
     );
     if (notReceived) return 'Belum dikonfirmasi diterima Outbound.';
-    if (koli.items.some((i) => !i.instructions[0] || !isShippingType(i.instructions[0].type))) {
-        return 'Ada barang tanpa instruksi pengiriman aktif dari RL.';
-    }
+    const uninstructed = rmasOf(koli.items.filter((i) => !i.instructions[0] || !isShippingType(i.instructions[0].type)));
+    if (uninstructed.length > 0) return `Belum ada instruksi pengiriman aktif dari RL: ${uninstructed.join(', ')}.`;
     return koliMixReason(koli.items.map(toKoliItem));
 }
 
@@ -75,11 +74,13 @@ export class CourierHandoverService {
             code: koli.code,
             weightKg: koli.weightKg,
             blockReason: koliBlockReason(koli),
+            held: heldRmas(koli).length > 0,
             /** Kapan Outbound menerima koli ini dari Packer. */
             receivedAt: latestOf(...koli.items.map((i) => i.outboundHandoverManifest?.outboundConfirmedAt)),
-            items: koli.items.map((i) => ({
+            items: orderBox(koli.items).map((i) => ({
                 id: i.id,
                 rmaNumber: i.returnOrder.rmaNumber,
+                boxOrder: i.boxOrder,
                 productName: i.productName,
                 quantity: i.quantity,
                 pcsPerQty: i.pcsPerQty,
@@ -103,7 +104,7 @@ export class CourierHandoverService {
 
             for (const koli of kolis) {
                 const reason = koliBlockReason(koli);
-                if (reason) throw new Error(`Koli ${koli.code}: ${reason}`);
+                if (reason) throw new Error(`${boxName(rmasOf(koli.items))}: ${reason}`);
             }
 
             const items = kolis.flatMap((k) => k.items);

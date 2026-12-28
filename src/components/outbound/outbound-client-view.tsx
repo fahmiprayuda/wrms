@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
-import { AWB_OPTIONAL_TYPES, sameText } from '@/lib/koli';
+import { AWB_OPTIONAL_TYPES, boxName, findBoxes, groupBoxes, type BoxedItem } from '@/lib/koli';
 import { INSTRUCTION_TYPE_LABELS, type InstructionType } from '@/lib/rl-instruction';
 import { qtyText, type QtyWithPcs } from '@/lib/units';
 
@@ -17,21 +17,20 @@ export interface PendingManifest {
   manifestNumber: string;
   receivedByOutboundName: string | null;
   handedOverBy: { name: string };
-  returnItems: (QtyWithPcs & {
-    id: string;
-    productName: string;
-    packageCode: string | null;
-    returnOrder: { rmaNumber: string };
-  })[];
+  returnItems: (QtyWithPcs & BoxedItem & { id: string; productName: string })[];
 }
 
 export interface OutboundKoli {
+  /** Kunci internal, tidak untuk ditampilkan. */
   code: string;
   weightKg: number | null;
   blockReason: string | null;
+  /** Ada RMA di dalamnya yang masih HOLD. */
+  held: boolean;
   items: (QtyWithPcs & {
     id: string;
     rmaNumber: string;
+    boxOrder: string;
     productName: string;
     type: InstructionType | null;
     destinationName: string | null;
@@ -43,6 +42,7 @@ export interface OutboundKoli {
 const inputClass =
   'h-9 px-3 bg-slate-50 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:border-[#0A66C2]';
 const card = 'rounded-lg bg-white border border-slate-200 shadow-2xs';
+const nameOf = (koli: OutboundKoli) => boxName(koli.items.map((i) => i.rmaNumber));
 
 export function OutboundClientView({ manifests, kolis }: { manifests: PendingManifest[]; kolis: OutboundKoli[] }) {
   const router = useRouter();
@@ -93,9 +93,15 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
 
   function submitScan(e: React.FormEvent) {
     e.preventDefault();
-    const koli = kolis.find((k) => sameText(k.code, scan));
-    if (!koli) return setNotice({ ok: false, text: `Koli "${scan}" tidak ada di Outbound.` });
-    if (koli.blockReason) return setNotice({ ok: false, text: `Koli ${koli.code}: ${koli.blockReason}` });
+    const code = scan.trim();
+    if (!code) return;
+    const [koli, ...others] = findBoxes(kolis, code);
+    if (!koli) return setNotice({ ok: false, text: `"${code}" tidak ada di box yang sudah diterima Outbound.` });
+    // Isinya tidak bisa dibedakan dari hasil scan, jadi petugas yang memilih.
+    if (others.length > 0) {
+      return setNotice({ ok: false, text: `"${code}" ada di ${others.length + 1} box. Centang box yang isinya sesuai.` });
+    }
+    if (koli.blockReason) return setNotice({ ok: false, text: `${nameOf(koli)}: ${koli.blockReason}` });
     setPicked((p) => (p.includes(koli.code) ? p : [...p, koli.code]));
     setScan('');
     setNotice(null);
@@ -176,9 +182,13 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                 </span>
               </div>
               <ul className="divide-y divide-slate-100 text-slate-800">
-                {m.returnItems.map((i) => (
-                  <li key={i.id} className="py-1.5">
-                    <span className="font-mono">{i.packageCode} · {i.returnOrder.rmaNumber}</span> · {i.productName} · {qtyText(i)}
+                {groupBoxes(m.returnItems).map((box) => (
+                  <li key={box.code} className="py-1.5 space-y-1">
+                    {box.items.map((i) => (
+                      <div key={i.id}>
+                        <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.returnOrder.rmaNumber}</span> · {i.productName} · {qtyText(i)}
+                      </div>
+                    ))}
                   </li>
                 ))}
               </ul>
@@ -194,9 +204,9 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
               <input
                 value={scan}
                 onChange={(e) => setScan(e.target.value)}
-                aria-label="Scan kode koli"
-                placeholder="Scan / ketik kode koli lalu Enter"
-                className={clsx(inputClass, 'w-72')}
+                aria-label="Scan No RMA atau AWB"
+                placeholder="Scan / ketik No RMA atau AWB lalu Enter"
+                className={clsx(inputClass, 'w-80')}
               />
             </form>
             {kolis.length === 0 && <p className="text-xs text-slate-500">Belum ada koli di Outbound.</p>}
@@ -207,27 +217,29 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
               >
                 <input
                   type="checkbox"
+                  aria-label={`Pilih ${nameOf(k)}`}
                   disabled={Boolean(k.blockReason)}
                   checked={picked.includes(k.code) && !k.blockReason}
                   onChange={() => toggle(k.code)}
                 />
                 <div className="space-y-1">
                   <div>
-                    <strong className="font-mono">{k.code}</strong>
+                    <strong>Box isi {new Set(k.items.map((i) => i.rmaNumber)).size} RMA</strong>
                     <span className="text-slate-500"> · {k.weightKg ?? '-'} kg</span>
                     {k.blockReason && <span className="ml-2 font-semibold text-rose-700">{k.blockReason}</span>}
                   </div>
                   {k.items.map((i) => (
                     <div key={i.id} className="text-slate-700">
-                      <span className="font-mono">{i.rmaNumber}</span> · {i.productName} · {qtyText(i)}
+                      <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.rmaNumber}</span> · {i.productName} · {qtyText(i)}
                       {i.type && ` · ${INSTRUCTION_TYPE_LABELS[i.type]} → ${i.destinationName ?? '-'}`}
                       {i.logisticsPartner && ` · ${i.logisticsPartner}`}
+                      {i.outboundAwb && ` · AWB ${i.outboundAwb}`}
                     </div>
                   ))}
                 </div>
               </label>
             ))}
-            {kolis.some((k) => k.blockReason === 'Ada barang yang HOLD.') && (
+            {kolis.some((k) => k.held) && (
               <Link href="/outbound-holds" className="text-xs font-semibold text-[#0A66C2]">Lihat Outbound Holds</Link>
             )}
           </div>

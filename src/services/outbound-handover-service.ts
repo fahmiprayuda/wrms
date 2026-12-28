@@ -1,5 +1,7 @@
 import { lockSequence } from '@/lib/sequence-lock';
-import { ACTIVE_INSTRUCTION_STATUSES, evaluateOutboundRelease } from '@/lib/rl-instruction';
+import { ACTIVE_INSTRUCTION_STATUSES, evaluateOutboundRelease, releasesHold, type InstructionType } from '@/lib/rl-instruction';
+import { boxContentsSelect, boxName, rmasOf } from '@/lib/koli';
+import { lockOrdersOfItems } from '@/lib/row-lock';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
@@ -7,39 +9,19 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { generateHandoverManifestNumber } from '@/constants/rma';
 
-/**
- * Cek reconciliation 1 ReturnItem terhadap jadwal RL (OutboundSchedule), dan
- * tulis hasilnya (MATCHED/RELEASED atau HOLD_UNSCHEDULED/HOLD_MISMATCH) ke DB.
- * Diekstrak jadi function bersama (Issue #22 ADR-010) supaya dipakai ulang oleh
- * confirmOutboundReceipt (pertama kali) dan resolveOutboundHold (setelah RL susul jadwal).
- *
- * `released` menandakan apakah ini pelepasan pertama kali (confirmOutboundReceipt)
- * atau resolusi dari HOLD (resolveOutboundHold) — keduanya pakai status MATCHED/RELEASED
- * yang sama sesuai ADR-011, hanya actor & titik panggilnya beda.
- */
-async function checkReconciliation(
-    tx: Prisma.TransactionClient,
-    item: { id: string; sku: string },
-    successStatus: 'MATCHED' | 'RELEASED',
-    manifestNumberForContext?: string
-) {
-    const now = new Date();
-
-    const ticket = await tx.rlInstruction.findUnique({
-        where: { activeKey: item.id },
-    });
+/** Bandingkan barang yang diterima Outbound dengan instruksi RL. Tanpa instruksi pengiriman, barangnya di-HOLD. */
+async function checkReconciliation(tx: Prisma.TransactionClient, item: { id: string }, manifestNumber: string) {
+    const ticket = await tx.rlInstruction.findUnique({ where: { activeKey: item.id } });
     const decision = evaluateOutboundRelease(ticket?.type ?? null);
 
     if (decision.outcome !== 'OK') {
-        const reason = manifestNumberForContext
-            ? `${decision.reason} (manifest ${manifestNumberForContext})`
-            : decision.reason;
+        const reason = `${decision.reason} (manifest ${manifestNumber})`;
         await tx.returnItem.update({
             where: { id: item.id },
             data: {
                 outboundReconciliationStatus: decision.outcome,
                 outboundHoldReason: reason,
-                outboundHoldAt: now,
+                outboundHoldAt: new Date(),
             },
         });
         return { returnItemId: item.id, outcome: decision.outcome, reason };
@@ -48,12 +30,37 @@ async function checkReconciliation(
     // Cocok = siap kirim. Barang baru keluar (bin, tiket, status RMA) saat diserahkan ke kurir.
     await tx.returnItem.update({
         where: { id: item.id },
+        data: { outboundReconciliationStatus: 'MATCHED', outboundHoldReason: null },
+    });
+    return { returnItemId: item.id, outcome: 'MATCHED' as const, reason: null as string | null };
+}
+
+/**
+ * Barang HOLD menjadi Siap Kirim bila tiketnya instruksi pengiriman (Issue #119). Mengembalikan false bila
+ * barangnya tidak HOLD atau tiketnya bukan pengiriman. RMA-nya harus sudah dikunci oleh pemanggil.
+ */
+export async function releaseHoldWithinTx(
+    tx: Prisma.TransactionClient,
+    item: { id: string; outboundReconciliationStatus: string; outboundHoldReason: string | null },
+    ticket: { ticketNumber: string; type: InstructionType },
+    userId: string
+): Promise<boolean> {
+    if (!releasesHold(item.outboundReconciliationStatus, ticket.type)) return false;
+    await tx.returnItem.update({
+        where: { id: item.id },
+        data: { outboundReconciliationStatus: 'RELEASED', outboundHoldReason: null },
+    });
+    await tx.auditLog.create({
         data: {
-            outboundReconciliationStatus: successStatus,
-            outboundHoldReason: null,
+            entityType: 'ReturnItem',
+            entityId: item.id,
+            action: 'OUTBOUND_HOLD_RESOLVED',
+            previousState: { outcome: item.outboundReconciliationStatus, reason: item.outboundHoldReason },
+            newState: { outcome: 'RELEASED', ticketNumber: ticket.ticketNumber },
+            performedById: userId,
         },
     });
-    return { returnItemId: item.id, outcome: successStatus, reason: null as string | null };
+    return true;
 }
 
 export const createOutboundHandoverSchema = z.object({
@@ -125,12 +132,13 @@ export class OutboundHandoverService {
             // Koli adalah box fisik: harus diserahkan utuh dan sudah ditimbang.
             const kolis = await tx.koli.findMany({
                 where: { code: { in: [...distinctPackageCodes] } },
-                include: { items: { select: { id: true } } },
+                include: { items: { select: { id: true, returnOrder: { select: { rmaNumber: true } } } } },
             });
             for (const koli of kolis) {
-                if (koli.weightKg === null) throw new Error(`Koli ${koli.code} belum ditimbang.`);
+                const name = boxName(rmasOf(koli.items));
+                if (koli.weightKg === null) throw new Error(`${name} belum ditimbang.`);
                 if (koli.items.some((i) => !validated.returnItemIds.includes(i.id))) {
-                    throw new Error(`Koli ${koli.code} harus diserahkan utuh, masih ada isinya yang belum dipilih.`);
+                    throw new Error(`${name} harus diserahkan utuh, masih ada isinya yang belum dipilih.`);
                 }
             }
 
@@ -187,15 +195,18 @@ export class OutboundHandoverService {
             orderBy: { createdAt: 'asc' },
             include: {
                 handedOverBy: { select: { name: true } },
-                returnItems: { include: { returnOrder: { select: { rmaNumber: true } } } },
+                returnItems: {
+                    include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect },
+                    orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
+                },
             },
         });
     }
 
     /**
-     * Konfirmasi fisik diterima tim Outbound SEKALIGUS reconciliation penuh terhadap
-     * jadwal RL (Issue #22, ADR-010). Item tanpa jadwal -> HOLD_UNSCHEDULED. Item dengan
-     * jadwal tapi destinationType tidak cocok disposisi -> HOLD_MISMATCH. Item yang cocok -> MATCHED.
+     * Konfirmasi fisik diterima tim Outbound SEKALIGUS perbandingan dengan instruksi RL (Issue #22, ADR-010).
+     * Tanpa instruksi -> HOLD_UNSCHEDULED. Instruksinya bukan pengiriman -> HOLD_MISMATCH. Cocok -> MATCHED.
+     * HOLD lepas saat RL membuat instruksi kirim (`releaseHoldWithinTx`).
      */
     static async confirmOutboundReceipt(manifestId: string, outboundUserId: string) {
         const now = new Date();
@@ -213,10 +224,11 @@ export class OutboundHandoverService {
             });
             if (count === 0) throw new Error(`Manifest ${manifest.manifestNumber} sudah dikonfirmasi.`);
 
+            // Tiket yang dibuat RL di saat yang sama harus terbaca di sini, atau melepas HOLD-nya setelah ini (Issue #119).
+            await lockOrdersOfItems(tx, manifest.returnItems.map((i) => i.id));
             const results = [];
             for (const item of manifest.returnItems) {
-                const result = await checkReconciliation(tx, item, 'MATCHED', manifest.manifestNumber);
-                results.push(result);
+                results.push(await checkReconciliation(tx, item, manifest.manifestNumber));
             }
 
             await tx.auditLog.create({
@@ -230,16 +242,16 @@ export class OutboundHandoverService {
             });
 
             return { manifestId: manifest.id, confirmedAt: now.toISOString(), results };
-        });
+        }, { timeout: 30_000 }); // Bisa menunggu upload instruksi RL yang sedang mengunci RMA yang sama.
     }
 
     /**
-     * Resolusi item yang tadinya HOLD_UNSCHEDULED/HOLD_MISMATCH (misal setelah RL
-     * menyusulkan jadwal yang kelupaan). Kalau sekarang cocok -> RELEASED.
-     * Kalau MASIH tidak cocok -> throw Error, TETAP HOLD.
+     * Lepas manual untuk barang yang instruksi kirimnya sudah ada tetapi masih HOLD. Hanya terjadi pada barang
+     * yang di-HOLD sebelum Issue #119, karena sejak itu HOLD lepas saat instruksinya dibuat.
      */
     static async resolveOutboundHold(returnItemId: string, outboundUserId: string) {
         return await prisma.$transaction(async (tx) => {
+            await lockOrdersOfItems(tx, [returnItemId]);
             const item = await tx.returnItem.findUnique({ where: { id: returnItemId } });
             if (!item) {
                 throw new Error(`Barang retur dengan ID "${returnItemId}" tidak ditemukan.`);
@@ -251,25 +263,11 @@ export class OutboundHandoverService {
                 );
             }
 
-            const result = await checkReconciliation(tx, item, 'RELEASED');
-
-            if (result.outcome !== 'RELEASED') {
-                throw new Error(
-                    `Barang "${item.sku}" masih "${result.outcome}" — instruksi RL belum sesuai. Belum bisa dikirim.`
-                );
+            const ticket = await tx.rlInstruction.findUnique({ where: { activeKey: item.id } });
+            if (!ticket || !(await releaseHoldWithinTx(tx, item, ticket, outboundUserId))) {
+                throw new Error(`Barang "${item.sku}" masih HOLD: ${evaluateOutboundRelease(ticket?.type ?? null).reason}`);
             }
-
-            await tx.auditLog.create({
-                data: {
-                    entityType: 'ReturnItem',
-                    entityId: item.id,
-                    action: 'OUTBOUND_HOLD_RESOLVED',
-                    newState: { outcome: result.outcome },
-                    performedById: outboundUserId,
-                },
-            });
-
-            return result;
+            return { returnItemId: item.id, outcome: 'RELEASED' as const };
         });
     }
 

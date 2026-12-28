@@ -1,3 +1,4 @@
+import { boxOrders } from '@/lib/koli';
 import { prisma } from '@/lib/prisma';
 import { toUtcBounds, type RegisterRange } from '@/services/inbound-register-service';
 
@@ -6,7 +7,10 @@ export interface OutboundRegisterRow {
     sentAt: Date;
     rmaNumber: string;
     awb: string;
+    /** Kunci internal untuk menghitung jumlah koli, tidak ditampilkan. */
     koliCode: string;
+    /** Urutan RMA dalam box, misalnya "2/3". */
+    boxOrder: string;
     /** Hanya terisi di baris pertama tiap koli supaya total berat tidak dobel. */
     weightKg: number | null;
     logistics: string;
@@ -21,18 +25,21 @@ export interface OutboundRegisterSource {
     items: { rmaNumber: string; outboundAwb: string | null }[];
 }
 
-/** Satu baris per RMA per koli, urut waktu serah terima. */
+const firstRma = (koli: OutboundRegisterSource) => koli.items.map((i) => i.rmaNumber).sort()[0] ?? '';
+
+/** Satu baris per RMA per koli, urut waktu serah terima lalu No RMA. Baris satu box selalu berurutan. */
 export function buildRegisterRows(kolis: OutboundRegisterSource[]): OutboundRegisterRow[] {
     return [...kolis]
-        .sort((a, b) => a.manifest.createdAt.getTime() - b.manifest.createdAt.getTime() || a.code.localeCompare(b.code))
+        .sort((a, b) => a.manifest.createdAt.getTime() - b.manifest.createdAt.getTime() || (firstRma(a) < firstRma(b) ? -1 : 1))
         .flatMap((koli) => {
             const byRma = new Map(koli.items.map((i) => [i.rmaNumber, i.outboundAwb ?? '']));
-            return [...byRma].sort(([a], [b]) => a.localeCompare(b)).map(([rmaNumber, awb], index) => ({
+            return [...boxOrders([...byRma.keys()])].map(([rmaNumber, boxOrder], index) => ({
                 id: `${koli.code}:${rmaNumber}`,
                 sentAt: koli.manifest.createdAt,
                 rmaNumber,
-                awb,
+                awb: byRma.get(rmaNumber)!,
                 koliCode: koli.code,
+                boxOrder,
                 weightKg: index === 0 ? koli.weightKg : null,
                 logistics: koli.manifest.logisticsPartner,
                 courierName: koli.manifest.courierName,

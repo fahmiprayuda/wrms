@@ -10,6 +10,8 @@ import {
     pickupDateProblem,
     reQcHandoverSchema,
     reQcIneligibleReason,
+    releasesHold,
+    SHIPPING_TYPES,
 } from '@/lib/rl-instruction';
 import { detectRepeatShipmentContext } from '@/services/handover-service';
 import { IMPORT_HEADERS, matchImportRow, parseImportRows } from '@/lib/rl-instruction-xlsx';
@@ -171,5 +173,25 @@ describe('QC Ulang (Issue #113)', () => {
         expect(send()).toBe(false);
         expect(send(scanned, scanned)).toBe(false);
         expect(reQcHandoverSchema.safeParse({ receiverId: '', items: [scanned] }).success).toBe(false);
+    });
+});
+
+describe('releasesHold (Issue #119)', () => {
+    it('semua instruksi kirim melepas barang yang HOLD', () => {
+        for (const type of SHIPPING_TYPES) {
+            expect(releasesHold('HOLD_UNSCHEDULED', type)).toBe(true);
+            expect(releasesHold('HOLD_MISMATCH', type)).toBe(true);
+        }
+    });
+
+    it('Relokasi dan QC Ulang tidak melepas HOLD', () => {
+        expect(releasesHold('HOLD_UNSCHEDULED', 'RELOCATION')).toBe(false);
+        expect(releasesHold('HOLD_UNSCHEDULED', 'RE_QC')).toBe(false);
+    });
+
+    it('barang yang belum diterima Outbound atau sudah Siap Kirim tidak berubah', () => {
+        for (const status of ['NOT_APPLICABLE', 'PENDING_SCHEDULE_CHECK', 'MATCHED', 'RELEASED']) {
+            expect(releasesHold(status, 'SEND_TO_MERCHANT')).toBe(false);
+        }
     });
 });

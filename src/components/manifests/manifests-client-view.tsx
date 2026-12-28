@@ -38,7 +38,7 @@ export function ManifestsClientView({ entries }: { entries: ManifestEntry[] }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Cari manifest"
-          placeholder="Cari no. manifest, RMA, AWB, koli, atau nama..."
+          placeholder="Cari no. manifest, RMA, AWB, atau nama..."
           className="h-9 w-full max-w-md px-3 bg-slate-50 border border-slate-300 rounded-md text-xs focus:outline-none focus:border-[#0A66C2]"
         />
         <div className="flex flex-wrap gap-1">

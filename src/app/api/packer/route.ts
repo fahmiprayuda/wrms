@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse, requireAction } from '@/lib/api-session';
 import { auth } from '@/lib/auth';
+import { boxName } from '@/lib/koli';
 import { PackerService } from '@/services/packer-service';
 
 export async function GET(req: NextRequest) {
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
 
         if (body.action === 'weigh-koli') {
             const data = await PackerService.weighKoli(body, user.userId);
-            return NextResponse.json({ message: `Berat koli ${data.packageCode} disimpan.`, data });
+            return NextResponse.json({ message: `Berat ${boxName(data.rmaNumbers)} disimpan.`, data });
         }
 
         if (body.action !== 'record-packing') {
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json(
             {
-                message: `Packing berhasil dicatat dengan kode paket ${result.packageCode}.`,
+                message: `${boxName(result.rmaNumbers)} berhasil dikemas.`,
                 data: result,
             },
             { status: 201 }

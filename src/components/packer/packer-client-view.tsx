@@ -1,6 +1,5 @@
 'use client';
 
-import type { DispositionType } from '@/types/domain';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import React, { useMemo, useState } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
@@ -17,8 +16,9 @@ import {
 } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
-import { DispositionBadge } from '@/components/ui/badge';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { boxName, groupBoxes, type Box, type BoxedItem } from '@/lib/koli';
+import { destinationText, originText, type ShipOutItem } from '@/lib/ship-out';
 import type { QtyWithPcs } from '@/lib/units';
 
 interface StaffOption {
@@ -28,17 +28,15 @@ interface StaffOption {
     role: string;
 }
 
-interface ReturnItemRow extends QtyWithPcs {
+interface ReturnItemRow extends QtyWithPcs, ShipOutItem {
     id: string;
     sku: string;
     productName: string;
-    packageCode?: string | null;
-    koli?: { weightKg: number | null } | null;
     packingStatus?: string;
     packerReceivedAt?: string | Date | null;
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
-    dispositionActions?: Array<{ actionType: string }>;
 }
+type PackedItemRow = ReturnItemRow & BoxedItem;
 
 interface IncomingManifest {
     id: string;
@@ -55,7 +53,7 @@ interface PackerClientViewProps {
     currentUserId: string | null;
     canConfirmAny: boolean;
     initialReadyToPack: ReturnItemRow[];
-    initialPacked: ReturnItemRow[];
+    initialPacked: PackedItemRow[];
     outboundStaff: StaffOption[];
 }
 
@@ -120,21 +118,12 @@ export function PackerClientView({
         setPickedByManifest({});
     }
 
-    const currentList = tab === 'ready-to-pack' ? readyToPack : packed;
-    const filtered = useMemo(
-        () => currentList.filter((item) => matchesSearch(item, search)),
-        [currentList, search]
+    const filtered = useMemo(() => readyToPack.filter((item) => matchesSearch(item, search)), [readyToPack, search]);
+    // Box yang salah satu isinya cocok tampil utuh, karena dipilih dan diserahkan utuh.
+    const boxes = useMemo(
+        () => groupBoxes(packed).filter((box) => box.items.some((item) => matchesSearch(item, search))),
+        [packed, search]
     );
-
-    const packedGroups = useMemo(() => {
-        const groups = new Map<string, ReturnItemRow[]>();
-        for (const item of filtered) {
-            const key = item.packageCode || 'TANPA-KODE';
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key)!.push(item);
-        }
-        return Array.from(groups.entries());
-    }, [filtered]);
 
     function toggleSelect(id: string) {
         setSelected((prev) => {
@@ -259,7 +248,7 @@ export function PackerClientView({
             setSelected(new Set());
             setWeight('');
             router.refresh();
-            setMessage({ type: 'success', text: `Berhasil dikemas dengan kode paket ${json.data.packageCode}.` });
+            setMessage({ type: 'success', text: json.message });
         } catch (error: unknown) {
             setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Terjadi kesalahan.' });
         } finally {
@@ -300,8 +289,8 @@ export function PackerClientView({
         }
     }
 
-    async function handleWeighKoli(packageCode: string) {
-        const input = window.prompt(`Berat koli ${packageCode} (kg):`);
+    async function handleWeighKoli(box: Box<PackedItemRow>) {
+        const input = window.prompt(`Berat ${boxName(box.rmaNumbers)} (kg):`);
         if (!input) return;
         setIsSubmitting(true);
         setMessage(null);
@@ -309,7 +298,7 @@ export function PackerClientView({
             const res = await fetch('/api/packer', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'weigh-koli', packageCode, weightKg: input.replace(',', '.') }),
+                body: JSON.stringify({ action: 'weigh-koli', packageCode: box.code, weightKg: input.replace(',', '.') }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Gagal menyimpan berat');
@@ -322,9 +311,9 @@ export function PackerClientView({
         }
     }
 
-    // Koli adalah box fisik: dipilih utuh, termasuk isi yang tersembunyi oleh pencarian.
-    function toggleKoli(packageCode: string) {
-        const ids = packed.filter((i) => i.packageCode === packageCode).map((i) => i.id);
+    // Koli adalah box fisik, jadi dipilih utuh.
+    function toggleKoli(box: Box<PackedItemRow>) {
+        const ids = box.items.map((i) => i.id);
         setSelected((prev) => {
             const next = new Set(prev);
             const all = ids.every((id) => next.has(id));
@@ -443,12 +432,11 @@ export function PackerClientView({
                                         </p>
                                     )}
                                     <fieldset disabled={!canProcess} className="min-w-0">
-                                        <IncomingItemTable
+                                        <ItemTable
                                             items={m.returnItems}
-                                            picked={picked}
-                                            isPending={isPendingItem}
-                                            onToggle={(id) => togglePicked(m, id)}
-                                            onToggleAll={() => toggleAllPending(m)}
+                                            isPicked={(i) => picked.has(i.id)}
+                                            onToggle={(i) => togglePicked(m, i.id)}
+                                            receipt={{ isPending: isPendingItem, onToggleAll: () => toggleAllPending(m) }}
                                         />
                                         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-t border-slate-100 bg-slate-50/60">
                                             <Button
@@ -496,7 +484,9 @@ export function PackerClientView({
 
             {tab === 'ready-to-pack' && (
                 <fieldset disabled={!canAct} className="min-w-0 space-y-3">
-                    <ItemTable items={filtered} selected={selected} onToggle={toggleSelect} />
+                    <div className="border border-slate-200 rounded-md overflow-hidden">
+                        <ItemTable items={filtered} isPicked={(i) => selected.has(i.id)} onToggle={(i) => toggleSelect(i.id)} />
+                    </div>
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
                         <input
                             value={weight}
@@ -510,7 +500,8 @@ export function PackerClientView({
                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Selesai Dikemas (1 Box)'}
                         </Button>
                         <span className="text-[11px] text-slate-500">
-                            Centang semua barang yang masuk dalam 1 box yang sama, lalu klik tombol ini.
+                            Centang semua barang yang masuk dalam 1 box yang sama, lalu klik tombol ini. Beberapa RMA boleh satu box bila
+                            tujuannya sama.
                         </span>
                     </div>
                 </fieldset>
@@ -518,34 +509,37 @@ export function PackerClientView({
 
             {tab === 'packed' && (
                 <fieldset disabled={!canAct} className="min-w-0 space-y-4">
-                    {packedGroups.length === 0 && (
+                    {boxes.length === 0 && (
                         <p className="text-xs text-slate-500 py-6 text-center">Belum ada box yang siap diserahkan ke Outbound.</p>
                     )}
-                    {packedGroups.map(([packageCode, items]) => (
-                        <div key={packageCode} className="border border-slate-200 rounded-md overflow-hidden">
-                            <div className="bg-slate-50 px-3 py-2 text-xs font-mono font-semibold text-slate-700 flex items-center justify-between">
+                    {boxes.map((box) => (
+                        <div key={box.code} className="border border-slate-200 rounded-md overflow-hidden">
+                            <div className="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 flex items-center justify-between">
                                 <label className="flex items-center gap-2">
                                     <input
                                         type="checkbox"
-                                        checked={packed
-                                            .filter((i) => i.packageCode === packageCode)
-                                            .every((i) => selected.has(i.id))}
-                                        onChange={() => toggleKoli(packageCode)}
+                                        aria-label={`Pilih ${boxName(box.rmaNumbers)}`}
+                                        checked={box.items.every((i) => selected.has(i.id))}
+                                        onChange={() => toggleKoli(box)}
                                     />
-                                    📦 {packageCode}
+                                    📦 Box isi {box.rmaNumbers.length} RMA
                                 </label>
-                                <span className="flex items-center gap-2 text-[10px] text-slate-500">
-                                    {items.length} item ·{' '}
-                                    {items[0].koli?.weightKg != null ? (
-                                        `${items[0].koli.weightKg} kg`
+                                <span className="text-[11px] text-slate-600">
+                                    {box.weightKg !== null ? (
+                                        `${box.weightKg} kg`
                                     ) : (
-                                        <Button size="sm" variant="outline" disabled={isSubmitting} onClick={() => handleWeighKoli(packageCode)}>
+                                        <Button size="sm" variant="outline" disabled={isSubmitting} onClick={() => handleWeighKoli(box)}>
                                             Timbang
                                         </Button>
                                     )}
                                 </span>
                             </div>
-                            <ItemTable items={items} selected={selected} onToggle={() => toggleKoli(packageCode)} compact />
+                            <ItemTable
+                                items={box.items}
+                                isPicked={(i) => selected.has(i.id)}
+                                onToggle={() => toggleKoli(box)}
+                                boxOrder={(i) => i.boxOrder}
+                            />
                         </div>
                     ))}
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
@@ -571,144 +565,116 @@ export function PackerClientView({
     );
 }
 
-function IncomingItemTable({
-    items,
-    picked,
-    isPending,
-    onToggle,
-    onToggleAll,
-}: {
-    items: ReturnItemRow[];
-    picked: Set<string>;
-    isPending: (item: ReturnItemRow) => boolean;
-    onToggle: (id: string) => void;
-    onToggleAll: () => void;
-}) {
-    const pendingCount = items.filter(isPending).length;
+/** Lebar kolom ditetapkan di sini supaya tabel tiap manifest dan tiap box sejajar (Issue #119). */
+const COLUMN_WIDTHS = {
+    pick: 'w-10',
+    box: 'w-20',
+    rma: 'w-36',
+    product: undefined, // sisa lebar
+    qty: 'w-28',
+    destination: 'w-52',
+    origin: 'w-24',
+    status: 'w-28',
+};
+type ColumnKey = keyof typeof COLUMN_WIDTHS;
 
+function ItemTable<T extends ReturnItemRow>({
+    items,
+    isPicked,
+    onToggle,
+    boxOrder,
+    receipt,
+}: {
+    items: T[];
+    isPicked: (item: T) => boolean;
+    onToggle: (item: T) => void;
+    /** Menampilkan kolom Isi Box, misalnya "2/3". */
+    boxOrder?: (item: T) => string;
+    /** Menampilkan kolom Status dan centang semua, untuk penerimaan manifest. */
+    receipt?: { isPending: (item: T) => boolean; onToggleAll: () => void };
+}) {
     if (items.length === 0) {
-        return <p className="text-xs text-slate-500 py-6 text-center">Tidak ada barang pada manifest ini.</p>;
+        return <p className="text-xs text-slate-500 py-6 text-center">Tidak ada barang di daftar ini.</p>;
     }
 
+    const pending = receipt ? items.filter(receipt.isPending) : items;
+    const columns: { key: ColumnKey; header: React.ReactNode }[] = [
+        {
+            key: 'pick',
+            header: receipt && (
+                <input
+                    type="checkbox"
+                    aria-label="Pilih semua barang yang menunggu"
+                    disabled={pending.length === 0}
+                    checked={pending.length > 0 && pending.every(isPicked)}
+                    onChange={receipt.onToggleAll}
+                />
+            ),
+        },
+        ...(boxOrder ? [{ key: 'box' as const, header: 'Isi Box' }] : []),
+        { key: 'rma', header: 'RMA' },
+        { key: 'product', header: 'SKU / Produk' },
+        { key: 'qty', header: 'Qty' },
+        { key: 'destination', header: 'Tujuan' },
+        { key: 'origin', header: 'Asal' },
+        ...(receipt ? [{ key: 'status' as const, header: 'Status' }] : []),
+    ];
+
     return (
-        <div className="overflow-hidden">
-            <table className="w-full text-xs">
+        <div className="overflow-x-auto">
+            <table className="w-full min-w-[860px] table-fixed text-xs">
+                <colgroup>
+                    {columns.map((c) => (
+                        <col key={c.key} className={COLUMN_WIDTHS[c.key]} />
+                    ))}
+                </colgroup>
                 <thead className="bg-slate-50 text-slate-500 text-left">
                     <tr>
-                        <th className="py-2 px-3 w-8">
-                            <input
-                                type="checkbox"
-                                aria-label="Pilih semua barang yang menunggu"
-                                disabled={pendingCount === 0}
-                                checked={pendingCount > 0 && picked.size === pendingCount}
-                                onChange={onToggleAll}
-                            />
-                        </th>
-                        <th className="py-2 px-3">RMA</th>
-                        <th className="py-2 px-3">SKU / Produk</th>
-                        <th className="py-2 px-3">Qty</th>
-                        <th className="py-2 px-3">Disposisi</th>
-                        <th className="py-2 px-3">Status</th>
+                        {columns.map((c) => (
+                            <th key={c.key} className="py-2 px-3">{c.header}</th>
+                        ))}
                     </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                     {items.map((item) => {
-                        const pending = isPending(item);
+                        const waiting = !receipt || receipt.isPending(item);
                         return (
-                            <tr key={item.id} className={pending ? 'hover:bg-slate-50' : 'bg-slate-50/60 text-slate-500'}>
+                            <tr key={item.id} className={clsx('align-top', waiting ? 'hover:bg-slate-50' : 'bg-slate-50/60 text-slate-500')}>
                                 <td className="py-2 px-3">
                                     <input
                                         type="checkbox"
-                                        disabled={!pending}
-                                        checked={picked.has(item.id)}
-                                        onChange={() => onToggle(item.id)}
+                                        aria-label={`Pilih ${item.returnOrder.rmaNumber}`}
+                                        disabled={!waiting}
+                                        checked={isPicked(item)}
+                                        onChange={() => onToggle(item)}
                                     />
                                 </td>
-                                <td className="py-2 px-3 font-mono text-[11px]">{item.returnOrder.rmaNumber}</td>
-                                <td className="py-2 px-3">
+                                {boxOrder && <td className="py-2 px-3 font-mono font-semibold text-slate-700">{boxOrder(item)}</td>}
+                                <td className="py-2 px-3 font-mono text-[11px] break-words">{item.returnOrder.rmaNumber}</td>
+                                <td className="py-2 px-3 break-words">
                                     <div className="font-medium text-slate-800">{item.productName}</div>
                                     <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
                                 </td>
                                 <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
-                                <td className="py-2 px-3">
-                                    {item.dispositionActions?.[0] ? (
-                                        <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />
-                                    ) : (
-                                        <span className="text-slate-400">—</span>
-                                    )}
-                                </td>
-                                <td className="py-2 px-3">
-                                    {pending ? (
-                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
-                                            Menunggu
+                                <td className="py-2 px-3 break-words text-slate-800">{destinationText(item)}</td>
+                                <td className="py-2 px-3 whitespace-nowrap">{originText(item)}</td>
+                                {receipt && (
+                                    <td className="py-2 px-3">
+                                        <span
+                                            className={clsx(
+                                                'text-[11px] font-semibold px-2 py-0.5 rounded border',
+                                                waiting
+                                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            )}
+                                        >
+                                            {waiting ? 'Menunggu' : 'Diterima'}
                                         </span>
-                                    ) : (
-                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            Diterima
-                                        </span>
-                                    )}
-                                </td>
+                                    </td>
+                                )}
                             </tr>
                         );
                     })}
-                </tbody>
-            </table>
-        </div>
-    );
-}
-
-function ItemTable({
-    items,
-    selected,
-    onToggle,
-    compact = false,
-}: {
-    items: ReturnItemRow[];
-    selected: Set<string>;
-    onToggle: (id: string) => void;
-    compact?: boolean;
-}) {
-    if (items.length === 0 && !compact) {
-        return <p className="text-xs text-slate-500 py-6 text-center">Tidak ada barang di antrean ini.</p>;
-    }
-
-    return (
-        <div className="border border-slate-200 rounded-md overflow-hidden">
-            <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-500 text-left">
-                    <tr>
-                        <th className="py-2 px-3 w-8"></th>
-                        <th className="py-2 px-3">RMA</th>
-                        <th className="py-2 px-3">SKU / Produk</th>
-                        <th className="py-2 px-3">Qty</th>
-                        <th className="py-2 px-3">Disposisi</th>
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                    {items.map((item) => (
-                        <tr key={item.id} className="hover:bg-slate-50">
-                            <td className="py-2 px-3">
-                                <input
-                                    type="checkbox"
-                                    checked={selected.has(item.id)}
-                                    onChange={() => onToggle(item.id)}
-                                />
-                            </td>
-                            <td className="py-2 px-3 font-mono text-[11px]">{item.returnOrder.rmaNumber}</td>
-                            <td className="py-2 px-3">
-                                <div className="font-medium text-slate-800">{item.productName}</div>
-                                <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
-                            </td>
-                            <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
-                            <td className="py-2 px-3">
-                                {item.dispositionActions?.[0] ? (
-                                    <DispositionBadge action={item.dispositionActions[0].actionType as DispositionType} />
-                                ) : (
-                                    <span className="text-slate-400">—</span>
-                                )}
-                            </td>
-                        </tr>
-                    ))}
                 </tbody>
             </table>
         </div>

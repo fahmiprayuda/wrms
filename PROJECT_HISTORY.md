@@ -411,3 +411,13 @@
   - Manifest Inbound → QC yang belum selesai, surat jalan yang belum dicetak, dan tiket RL yang masih aktif selalu dimuat di halamannya walaupun sudah lama. Daftar Manifest Masuk di Packer tidak lagi dibatasi 50.
   - Tab Belum Ada Instruksi di Reverse Logistic punya filter Sudah dinilai QC.
   - **Belum:** Task per orang, peran terpisah untuk SC, Packer, dan Outbound, Selisih di Task QC, serta pengingat jadwal pickup.
+
+- **[2026-12-29] Milestone: Box Tanpa Nomor PKG, Tujuan di Packer, dan HOLD Lepas Otomatis (Issue #119)**:
+  - Box hasil packing dikenali dari No RMA isinya dengan urutan `1/3`, `2/3`, `3/3`. Nomor PKG tidak lagi tampil di halaman, pesan, export Excel, maupun surat jalan. Di Outbound, scan No RMA atau AWB keluar salah satu isinya memilih seluruh box.
+  - Tabel Packer menampilkan Tujuan dan Asal (Dari QC atau Dari SC) dengan lebar kolom tetap. Di surat jalan ke Outbound dan ke kurir, sel koli dan berat satu box digabung, dan urutannya ada di kolom Isi Box.
+  - Barang yang belum punya instruksi RL boleh satu box dengan RMA lain bila tujuannya sama menurut keputusan QC. Ini mengubah aturan koli dari #47.
+  - Barang yang HOLD di Outbound menjadi Siap Kirim saat RL membuat instruksi kirim, lewat form maupun upload. Tombol lepas manual tinggal untuk barang yang sudah HOLD sebelumnya.
+  - **ADR:** `packageCode` dan `Koli.code` tetap menjadi kunci internal, tanpa migrasi. Audit log baru mencatat `boxRmaNumbers`. Nomor PKG lama masih bisa dicari di Manifest History, termasuk untuk surat jalan Packer → Outbound yang sebelumnya tidak ikut terindeks.
+  - **ADR:** aturan isi box, urutan RMA, dan sebutan box hanya ada di `src/lib/koli.ts`. Urutan dihitung dari seluruh isi box, bukan dari barang yang sedang tampil. Tujuan dan asal barang hanya disusun di `src/lib/ship-out.ts`.
+  - **ADR:** pembuatan tiket RL dan konfirmasi terima Outbound mengunci RMA yang sama sebelum membaca statusnya. Tanpa kunci, keduanya bisa saling melewatkan dan barangnya tertinggal HOLD walaupun instruksinya sudah ada.
+  - **Belum:** rekap SC di halaman Storage, penanda RMA yang masih satu box di storage, dan membongkar box yang sudah dikemas.
