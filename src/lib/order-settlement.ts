@@ -13,7 +13,7 @@ export interface SettlementItem {
   dispositionActions: { actionType: string; executedAt: Date }[];
   inspectionRecords?: { inspectedAt: Date }[];
   investigations?: { status: string }[];
-  /** Tiket QC ulang terakhir yang selesai: barangnya disimpan kembali lewat tiket, tanpa disposisi baru. */
+  /** Tiket QC ulang terakhir dari sebelum Issue #113: barangnya disimpan kembali lewat tiket, tanpa disposisi baru. */
   instructions?: { closedAt: Date | null }[];
 }
 
@@ -51,7 +51,7 @@ export async function settleOrderIfComplete(
       status: true,
       needsReQc: true,
       shipments: {
-        orderBy: { shipmentSeq: 'asc' },
+        orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
         select: { shipmentType: true, investigations: { select: { status: true } } },
       },
       returnItems: {
@@ -69,7 +69,7 @@ export async function settleOrderIfComplete(
           inspectionRecords: { orderBy: { inspectedAt: 'desc' }, take: 1, select: { inspectedAt: true } },
           investigations: { select: { status: true } },
           instructions: {
-            where: { type: 'RE_QC', status: 'DONE' },
+            where: { type: 'RE_QC', status: 'DONE', reQcReturnManifestId: { not: null } },
             orderBy: { closedAt: 'desc' },
             take: 1,
             select: { closedAt: true },

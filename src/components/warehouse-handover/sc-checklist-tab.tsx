@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { deniedMessage } from '@/lib/permissions';
 import { formatKg } from '@/lib/surat-jalan';
+import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
     MAX_NOTE_LENGTH,
@@ -417,6 +418,7 @@ function Checklist({
                                                     </td>
                                                     <td rowSpan={entry.items.length} className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                                                         {entry.rmaNumber}
+                                                        {entry.isReQc && <ReQcTag />}
                                                     </td>
                                                 </>
                                             )}

@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ScanBarcode, Send } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import {
   HANDOVER_FILTERS,
   matchScan,
@@ -342,6 +343,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                       >
                         {entry.rmaNumber}
                       </Link>
+                      {entry.isReQc && <ReQcTag />}
                       {entry.arrivalCount > 1 && (
                         <div className="text-[10px] font-semibold text-amber-800">{entry.arrivalCount} kedatangan digabung</div>
                       )}

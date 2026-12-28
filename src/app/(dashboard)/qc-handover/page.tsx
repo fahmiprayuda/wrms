@@ -1,5 +1,4 @@
 import React from 'react';
-import { RlExecutionService } from '@/services/rl-execution-service';
 import { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import { PackerService } from '@/services/packer-service';
 import { InvestigationService } from '@/services/investigation-service';
@@ -29,7 +28,6 @@ async function QcHandoverPage() {
     packerManifests,
     investigations,
     session,
-    reQcTickets,
   ] = await Promise.all([
     WarehouseHandoverService.getReadyForScHandover(),
     WarehouseHandoverService.getWarehouseManifests(),
@@ -41,7 +39,6 @@ async function QcHandoverPage() {
     PackerService.getPackerManifestsForQc(),
     InvestigationService.getInvestigations(),
     auth(),
-    RlExecutionService.getReQcAwaitingReturn(),
   ]);
 
   const currentUserId = await resolveAuthenticatedUserId(session);
@@ -56,7 +53,6 @@ async function QcHandoverPage() {
         discrepancies,
         currentUserId,
       }}
-      staff={staff}
       packerPendingItems={packerPending}
       packerStaff={packerStaff}
       packerWaitingManifests={packerManifests.waiting}
@@ -64,7 +60,6 @@ async function QcHandoverPage() {
       investigationsActive={investigations.active}
       investigationsClosed={investigations.closed}
       currentRole={session?.user?.role ?? null}
-      reQcTickets={reQcTickets}
     />
   );
 }

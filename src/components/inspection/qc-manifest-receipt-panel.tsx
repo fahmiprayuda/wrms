@@ -1,11 +1,14 @@
 'use client';
 
 import { koliLabel } from '@/constants/koli';
-import { groupByAwb, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
+import type { ArrivalRef } from '@/lib/qc-form-name';
+import { groupByAwb, isSameCode, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import Link from 'next/link';
 import { PrintLink } from '@/components/surat-jalan/print-link';
+import { ArrivalBadge } from '@/components/inspection/arrival-badge';
+import { ReportMissingButton } from '@/components/inspection/report-missing-button';
 import { CompleteHandoverBar } from '@/components/inspection/complete-handover-bar';
 import { canCompleteHandover } from '@/lib/qc-rejection';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
@@ -49,11 +52,18 @@ export interface IncomingManifestShipment {
   boxRmaCount?: number | null;
   qcReceivedAt?: string | Date | null;
   qcReceivedBy?: { id: string; name: string; email?: string } | null;
+  reQcSeq: number;
+  /** Hanya untuk QC ulang: semua AWB RMA-nya, karena label di barang bisa yang mana pun. */
+  awbs?: string[];
+  /** Hanya untuk QC ulang: belum di-scan dan sedang dicari di Investigasi. */
+  missing?: boolean;
   returnOrder: IncomingManifestItemOrder;
 }
 
 export interface IncomingQcManifest {
   id: string;
+  /** Surat jalan QC ulang dari Stock Control (Issue #113), bukan manifest dari Inbound. */
+  reQc?: boolean;
   manifestNumber: string;
   totalKoli: number;
   totalPackages: number;
@@ -79,9 +89,11 @@ interface ManifestRow {
   boxId?: string | null;
   boxIndex?: number | null;
   boxRmaCount?: number | null;
-  isSupplementary: boolean;
-  shipmentType?: string;
-  shipmentSeq?: number;
+  /** Null untuk data lama tanpa baris kedatangan. */
+  arrival: ArrivalRef | null;
+  awbs: string[];
+  missing: boolean;
+  returnOrderId: string;
   /** Null bila RMA belum punya data barang. */
   productName: string | null;
   sku: string;
@@ -112,9 +124,10 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       boxId: sh.boxId,
       boxIndex: sh.boxIndex,
       boxRmaCount: sh.boxRmaCount,
-      isSupplementary: sh.shipmentType !== 'MAIN',
-      shipmentType: sh.shipmentType,
-      shipmentSeq: sh.shipmentSeq,
+      arrival: sh,
+      awbs: sh.awbs ?? [sh.trackingNumber],
+      missing: Boolean(sh.missing),
+      returnOrderId: sh.returnOrder.id,
       productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
       quantity: firstItem?.quantity ?? null,
@@ -133,7 +146,10 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       trackingNumber: ord.trackingNumber,
       courierName: ord.courierName,
       koliCount: ord.koliCount,
-      isSupplementary: false,
+      arrival: null,
+      awbs: [ord.trackingNumber],
+      missing: false,
+      returnOrderId: ord.id,
       productName: firstItem?.productName ?? null,
       sku: firstItem?.sku || '—',
       quantity: firstItem?.quantity ?? null,
@@ -170,8 +186,7 @@ export function QcManifestReceiptPanel({
   const enriched = manifests.map((m) => {
     const rows = mapManifestRows(m);
     const receivedCount = rows.filter((r) => Boolean(r.qcReceivedAt)).length;
-    const pendingCount = rows.length - receivedCount;
-    return { manifest: m, rows, receivedCount, pendingCount };
+    return { manifest: m, rows, receivedCount };
   });
 
   const visibleManifests = enriched
@@ -183,7 +198,7 @@ export function QcManifestReceiptPanel({
         const matchRow = entry.rows.some(
           (r) =>
             r.rmaNumber.toLowerCase().includes(q) ||
-            r.trackingNumber.toLowerCase().includes(q) ||
+            r.awbs.some((awb) => awb.toLowerCase().includes(q)) ||
             r.sku.toLowerCase().includes(q)
         );
         return matchManifest || matchRow;
@@ -282,8 +297,7 @@ export function QcManifestReceiptPanel({
     const allRows = enriched.flatMap((entry) => entry.rows);
     const matchedRows = allRows.filter(
       (r) =>
-        r.rmaNumber.toUpperCase() === code ||
-        r.trackingNumber.toUpperCase() === code
+        isSameCode(r.rmaNumber, code) || r.awbs.some((awb) => isSameCode(awb, code))
     );
 
     if (matchedRows.length === 0) {
@@ -294,14 +308,17 @@ export function QcManifestReceiptPanel({
       return;
     }
 
-    const awbRmas = rmasOfAwb(allRows, code);
+    const awbRmas = rmasOfAwb(
+      allRows.flatMap((r) => r.awbs.map((trackingNumber) => ({ rmaNumber: r.rmaNumber, trackingNumber }))),
+      code
+    );
     if (awbRmas.length > 1) {
       setFeedback({ type: 'warning', message: sharedAwbMessage(code, awbRmas) });
       setScanInput('');
       return;
     }
 
-    const pendingRow = matchedRows.find((r) => !r.qcReceivedAt);
+    const pendingRow = matchedRows.find((r) => !r.qcReceivedAt && !r.missing);
     if (!pendingRow) {
       const first = matchedRows[0];
       setFeedback({
@@ -401,12 +418,12 @@ export function QcManifestReceiptPanel({
       {visibleManifests.length === 0 ? (
         <div className="bg-white rounded-md border border-slate-200 p-10 text-center text-xs text-slate-400">
           {filterMode === 'PENDING'
-            ? 'All handover manifests from Inbound Admin have been validated into the QC queue.'
-            : 'No handover manifests from Inbound Admin to QC yet.'}
+            ? 'All handover manifests from Inbound and Stock Control have been validated into the QC queue.'
+            : 'No handover manifests to QC yet.'}
         </div>
       ) : (
         visibleManifests.map(({ manifest, rows, receivedCount }) => {
-          const pendingRows = rows.filter((r) => !r.qcReceivedAt);
+          const pendingRows = rows.filter((r) => !r.qcReceivedAt && !r.missing);
 
           return (
             <div
@@ -420,6 +437,11 @@ export function QcManifestReceiptPanel({
                     <FileText className="w-3.5 h-3.5" />
                     {manifest.manifestNumber}
                   </span>
+                  {manifest.reQc && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">
+                      QC Ulang
+                    </span>
+                  )}
                   <span
                     className={clsx(
                       'px-2 py-0.5 rounded text-[10px] font-semibold border',
@@ -457,10 +479,11 @@ export function QcManifestReceiptPanel({
                     Scan RMA / AWB tiap paket untuk menerima
                   </span>
                 )}
-                {manifest.completedAt && (
+                {/* Surat jalan QC ulang bisa dicetak sejak diserahkan, tanpa menunggu scan QC. */}
+                {(manifest.completedAt || manifest.reQc) && (
                   <span className="flex items-center gap-3 text-xs text-slate-600">
                     {manifest.completedBy && <span>Diterima oleh <strong>{manifest.completedBy.name}</strong></span>}
-                    <PrintLink type="inbound-qc" id={manifest.id} />
+                    <PrintLink type={manifest.reQc ? 'qc-ulang' : 'inbound-qc'} id={manifest.id} />
                   </span>
                 )}
               </div>
@@ -499,24 +522,7 @@ export function QcManifestReceiptPanel({
                               >
                                 {row.rmaNumber}
                               </Link>
-                              {row.isSupplementary && (
-                                <span
-                                  className={clsx(
-                                    'px-1.5 py-0.2 rounded text-[10px] font-semibold border',
-                                    row.shipmentType === 'RETURN_FROM_SC'
-                                      ? 'bg-purple-100 text-purple-800 border-purple-200'
-                                      : row.shipmentType === 'RETURN_FROM_MP'
-                                        ? 'bg-rose-100 text-rose-800 border-rose-200'
-                                        : 'bg-amber-100 text-amber-800 border-amber-200'
-                                  )}
-                                >
-                                  {row.shipmentType === 'RETURN_FROM_SC'
-                                    ? `Return from SC #${row.shipmentSeq}`
-                                    : row.shipmentType === 'RETURN_FROM_MP'
-                                      ? `Return from MP #${row.shipmentSeq}`
-                                      : `Follow-up #${row.shipmentSeq}`}
-                                </span>
-                              )}
+                              <ArrivalBadge shipment={row.arrival} />
                             </div>
                           </td>
                           <td className="py-2.5 px-4 max-w-xs">
@@ -535,13 +541,18 @@ export function QcManifestReceiptPanel({
                             {row.quantity ?? '—'}
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono whitespace-nowrap">
-                            {koliLabel(row)}
+                            {manifest.reQc ? '—' : koliLabel(row)}
                           </td>
                           <td className="py-2.5 px-4">
                             {isReceived ? (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">
                                 <UserCheck className="w-3.5 h-3.5" />
                                 Received by {row.qcReceivedByName || 'QC'}
+                              </span>
+                            ) : row.missing ? (
+                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-medium">
+                                <AlertCircle className="w-3.5 h-3.5" />
+                                Tidak ditemukan, sedang dicari
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium">
@@ -555,6 +566,8 @@ export function QcManifestReceiptPanel({
                               <span className="text-[11px] text-slate-400">
                                 In QC Queue
                               </span>
+                            ) : row.missing ? (
+                              <span className="text-[11px] text-slate-500">Scan barangnya kalau sudah ketemu</span>
                             ) : manualRowKey === row.rowKey ? (
                               <div className="flex flex-col items-end gap-1.5">
                                 <input
@@ -599,17 +612,32 @@ export function QcManifestReceiptPanel({
                                 </span>
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setManualRowKey(row.rowKey);
-                                  setManualReason('');
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-600 bg-white hover:bg-slate-50 text-xs font-medium transition-colors"
-                                title="Hanya jika barcode rusak / tidak terbaca"
-                              >
-                                <span>Barcode rusak?</span>
-                              </button>
+                              <div className="flex items-center justify-end gap-1.5">
+                                {manifest.reQc && (
+                                  <ReportMissingButton
+                                    returnOrderId={row.returnOrderId}
+                                    shipmentId={row.id}
+                                    rmaNumber={row.rmaNumber}
+                                    trackingNumber={row.trackingNumber}
+                                    blockedReason={null}
+                                    onReported={(message) => {
+                                      setFeedback({ type: 'success', message });
+                                      onValidated();
+                                    }}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setManualRowKey(row.rowKey);
+                                    setManualReason('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-600 bg-white hover:bg-slate-50 text-xs font-medium transition-colors"
+                                  title="Hanya jika barcode rusak / tidak terbaca"
+                                >
+                                  <span>Barcode rusak?</span>
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -618,7 +646,7 @@ export function QcManifestReceiptPanel({
                   </tbody>
                 </table>
               </div>
-              {manifest.completedAt
+              {manifest.completedAt || manifest.reQc
                 ? manifest.notes && <p className="px-4 py-3 border-t border-slate-200 text-xs text-slate-600">{manifest.notes}</p>
                 : (
                   <CompleteHandoverBar

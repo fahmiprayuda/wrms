@@ -4,10 +4,8 @@ import { getPresence } from '@/lib/presence';
 
 export interface FlowItem {
     stage: PositionStage;
-    /** Waktu QC menerima kedatangan yang membawa barang ini. */
+    /** Waktu QC menerima barang ini: dari kedatangannya, atau dari SC untuk QC ulang. */
     qcReceivedAt: Date | null;
-    /** Tiket QC ulang yang masih aktif. */
-    reQc: { sentToQcAt: Date | null; qcDoneAt: Date | null } | null;
     /** Jenis instruksi RL yang masih aktif. */
     instructionType: string | null;
     /** Keputusan disposisi terakhir. */
@@ -39,7 +37,7 @@ function shipOutTarget(item: FlowItem): ShipOutTarget {
 export function summarizeFlow(items: FlowItem[], startOfToday: Date) {
     const flow = {
         inQc: 0,
-        qc: { waitingReceipt: 0, pending: 0, carriedOver: 0, waitingReturn: 0 },
+        qc: { waitingReceipt: 0, pending: 0, carriedOver: 0 },
         waitingSc: 0,
         waitingPutaway: 0,
         shipOut: { merchant: 0, customer: 0, other: 0 },
@@ -47,12 +45,10 @@ export function summarizeFlow(items: FlowItem[], startOfToday: Date) {
     for (const item of items) {
         if (item.stage === 'QC') {
             flow.inQc++;
-            const receivedAt = item.reQc?.sentToQcAt ?? item.qcReceivedAt;
-            if (item.reQc?.sentToQcAt && item.reQc.qcDoneAt) flow.qc.waitingReturn++;
-            else if (!receivedAt) flow.qc.waitingReceipt++;
+            if (!item.qcReceivedAt) flow.qc.waitingReceipt++;
             else {
                 flow.qc.pending++;
-                if (receivedAt < startOfToday) flow.qc.carriedOver++;
+                if (item.qcReceivedAt < startOfToday) flow.qc.carriedOver++;
             }
         } else if (item.stage === 'WAITING_SC') flow.waitingSc++;
         else if (item.stage === 'WAITING_PUTAWAY') flow.waitingPutaway++;

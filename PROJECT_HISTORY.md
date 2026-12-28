@@ -381,3 +381,13 @@
   - **ADR:** halaman dashboard diekspor lewat `withPageAccess` (`src/components/ui/page-access.tsx`), bukan diperiksa di layout. Next.js tetap menjalankan halaman dan mengirim isinya ke browser walaupun layout tidak menampilkannya. Halaman yang tidak dibungkus membuat unit test gagal.
   - Tautan ke halaman yang mungkin tertutup memakai `PageLink` atau `useCanOpenPage` (`src/components/ui/action-gate.tsx`).
   - **Belum:** API yang hanya membaca data belum dibatasi per peran, dan tab di dalam halaman belum disembunyikan.
+
+- **[2026-12-28] Milestone: QC Ulang Mengikuti Proses Lapangan (Issue #113)**:
+  - RL hanya bisa meminta QC Ulang untuk barang yang sudah dinilai dan tersimpan di rak. SC mengambil barang per tiket dengan scan di Antrean Tiket SC, menyerahkannya ke satu petugas QC, dan surat jalannya langsung bisa dicetak tanpa kartu notifikasi. QC men-scan terima, mengisi form kosong bernama `Form QC n (QC Ulang)`, lalu barang keluar lewat QC → Stock Control atau QC → Packer seperti barang baru.
+  - Barang yang tidak ada di rak, tidak sampai ke QC, atau hilang di QC sebelum dinilai masuk Investigasi (`InvestigationSource`). Tiket lain tetap jalan.
+  - **ADR:** satu putaran QC ulang adalah satu baris `ReturnShipment` berjenis `RE_QC` dengan `reQcSeq` per RMA, dibuat saat SC menyerahkan barang. Penerimaan, hasil QC, dan serah terima ke SC-nya tercatat sendiri tanpa menimpa kedatangan sebelumnya. Query yang menghitung paket datang wajib mengecualikan jenis ini.
+  - **ADR:** tiket QC Ulang selesai saat QC pertama kali menyimpan hasilnya. Edit hasil tidak menambah nomor form, dan versi lama tetap tersimpan sebagai riwayat. Form yang sudah digantikan putaran berikutnya terkunci.
+  - **ADR:** nama form dan kedatangan hanya disusun di `src/lib/qc-form-name.ts`.
+  - Alur khusus QC → SC untuk QC ulang dihapus. `ReQcManifest` arah itu tinggal untuk cetak ulang arsip lama.
+  - Migrasi `20261228100100_re_qc_rounds_backfill` membuat putaran untuk tiket lama. Barang yang masih di tengah jalan bisa diselesaikan di alur baru.
+  - **Belum:** isi per qty (pcs) dan halaman Task per peran.

@@ -25,7 +25,8 @@ export interface PositionInput {
     /** Sudah diterima SC tetapi belum di rak. */
     waitingPutaway: boolean;
     investigationStatus: string | null;
-    reQc: { sentToQcAt: Date | null; qcDoneAt: Date | null; returnedByQc: boolean } | null;
+    /** Tiket QC ulang yang barangnya sudah diserahkan SC ke QC dan belum dinilai. */
+    reQcAtQc: { received: boolean } | null;
 }
 
 export interface ItemPosition {
@@ -50,11 +51,7 @@ export function getItemPosition(item: PositionInput): ItemPosition {
             return at('PACKER', 'Antrean Packer');
     }
 
-    if (item.reQc?.sentToQcAt) {
-        if (!item.reQc.qcDoneAt) return at('QC', 'QC (QC ulang)');
-        if (!item.reQc.returnedByQc) return at('QC', 'QC (menunggu diserahkan ke SC)');
-    }
-
+    if (item.reQcAtQc) return at('QC', item.reQcAtQc.received ? 'QC (QC ulang)' : 'QC (QC ulang, menunggu scan terima)');
     if (item.waitingPutaway) return at('WAITING_PUTAWAY');
 
     // Bin staging inbound bukan penyimpanan: posisinya tetap mengikuti tahap proses.

@@ -445,9 +445,9 @@ export class PackerService {
                 for (const item of toReturn) {
                     await openInvestigationWithinTx(tx, {
                         returnItemId: item.id,
-                        packerManifestId: manifest.id,
-                        manifestNumber: manifest.manifestNumber,
-                        packerNotes: validated.returnNotes as string,
+                        source: 'PACKER',
+                        packerManifest: manifest,
+                        notes: validated.returnNotes as string,
                         openedById: packerUserId,
                     });
                 }

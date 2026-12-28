@@ -311,7 +311,11 @@ async function reQc(id: string) {
     });
     if (!m) return null;
     const toQc = m.direction === 'SC_TO_QC';
-    const list = toQc ? m.sentTickets : m.returnedTickets;
+    const list = (toQc ? m.sentTickets : m.returnedTickets).map(({ returnItem, ...ticket }) => {
+        // Hasil QC dan qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
+        const result = returnItem.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
+        return { ...ticket, result, item: { ...returnItem, quantity: result?.physicalQuantity ?? returnItem.quantity } };
+    });
     const [from, to] = toQc ? ['Stock Control', 'Quality Control'] : ['Quality Control', 'Stock Control'];
     return {
         title: `QC ULANG: ${from.toUpperCase()} KE ${to.toUpperCase()}`,
@@ -321,17 +325,16 @@ async function reQc(id: string) {
         to: { role: to, name: m.receivedBy.name },
         meta: [] as [string, string][],
         columns: ['No Tiket', ...ITEM_COLUMNS, toQc ? 'Alasan' : 'Hasil QC'],
-        rows: list.map((t) => {
-            const result = t.returnItem.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
+        rows: list.map(({ item, result, ...t }) => {
             return [
                 t.ticketNumber,
-                ...itemCells(t.returnItem.returnOrder.rmaNumber, t.returnItem),
+                ...itemCells(item.returnOrder.rmaNumber, item),
                 toQc
                     ? (t.reason ?? '')
                     : [result?.grade.replace('_', ' '), result?.qcCategoryLabel, result?.qcActionLabel].filter(Boolean).join(' · '),
             ];
         }),
-        totals: itemTotals(list.map((t) => t.returnItem)),
+        totals: itemTotals(list.map((t) => t.item)),
         notes: m.notes,
     };
 }

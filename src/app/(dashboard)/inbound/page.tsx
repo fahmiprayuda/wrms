@@ -22,6 +22,7 @@ async function InboundPage() {
       select: { id: true, name: true, lastSeenAt: true },
     }),
     prisma.returnShipment.findMany({
+      where: { shipmentType: { not: 'RE_QC' } },
       orderBy: [{ handoverAt: 'desc' }, { createdAt: 'desc' }],
       include: {
         returnOrder: {

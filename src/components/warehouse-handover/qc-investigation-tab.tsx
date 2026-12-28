@@ -19,6 +19,8 @@ import { PageLink } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { INCOMPLETE_ITEM_LABEL } from '@/lib/item-completion';
 import {
+    INVESTIGATION_SOURCE_LABELS,
+    SCANNED_RECEIPT_ACTIONS,
     STAGE_LABELS,
     canPerformInvestigationAction,
     type CustodyStage,
@@ -45,7 +47,6 @@ export interface InvestigationRow {
     resolutionNotes: string | null;
     bacNumber: string | null;
     bacRecordedAt: string | Date | null;
-    /** Asal kasus: ditolak Packer, atau dilaporkan QC. */
     source: InvestigationSource;
     rmaNumber: string;
     trackingNumber: string;
@@ -75,6 +76,21 @@ interface QcInvestigationTabProps {
 }
 
 type Filter = 'OPEN' | 'PENDING_BAC' | 'CLOSED';
+
+const REPORTED_BY: Record<InvestigationSource, string> = {
+    PACKER: 'Dikembalikan Packer',
+    QC: 'Dilaporkan QC',
+    PICKING: 'Dilaporkan Stock Control',
+    RE_QC: 'Dilaporkan QC',
+};
+
+/** Tempat men-scan barang yang ketemu. Kasus dari Packer tidak butuh bukti scan. */
+const FOUND_AT: Record<InvestigationSource, { href: string; page: string } | null> = {
+    PACKER: null,
+    QC: { href: '/inspection', page: 'QC & Inspection' },
+    PICKING: { href: '/sc-tickets', page: 'Antrean Tiket SC' },
+    RE_QC: { href: '/inspection', page: 'QC & Inspection' },
+};
 
 const ROOT_CAUSE_LABELS: Record<string, string> = {
     MISSED_HANDOVER: 'Fisik ketinggalan di meja QC',
@@ -107,7 +123,6 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
     const pendingBac = active.filter((i) => i.status === 'PENDING_BAC');
     const list = filter === 'OPEN' ? open : filter === 'PENDING_BAC' ? pendingBac : closed;
 
-    const canResolve = canPerformInvestigationAction(currentRole, 'FOUND_AT_QC');
     const canBac = canPerformInvestigationAction(currentRole, 'RECORD_BAC');
 
     function toggle(id: string) {
@@ -154,9 +169,9 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
     return (
         <div className="space-y-4">
             <p className="text-xs text-slate-500">
-                Barang yang ditolak Packer karena fisiknya tidak diterima, dan paket yang tidak ditemukan QC sebelum
-                diperiksa. Selama investigasi, barangnya <strong>tidak bisa diproses</strong>. Penanggung jawab adalah
-                petugas terakhir yang menutup penerimaan barang.
+                Barang yang ditolak Packer karena fisiknya tidak diterima, paket yang tidak ditemukan QC, dan barang yang
+                tidak ada di rak saat diambil untuk QC ulang. Selama investigasi, barangnya <strong>tidak bisa diproses</strong>.
+                Penanggung jawab adalah petugas terakhir yang memegang barang.
             </p>
 
             <div className="inline-flex p-1 rounded-lg bg-slate-100 border border-slate-200 gap-1">
@@ -202,7 +217,8 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                     const isActive = inv.status === 'OPEN' || inv.status === 'PENDING_BAC';
                     const awaitingReQc = inv.status === 'OPEN' && inv.rootCause === 'QC_INPUT_ERROR';
                     const notesValue = notes[inv.id] ?? '';
-                    const fromQc = inv.source === 'QC';
+                    const foundAt = FOUND_AT[inv.source];
+                    const canResolve = canPerformInvestigationAction(currentRole, 'FOUND_AT_QC', inv.source);
 
                     return (
                         <div key={inv.id} className="border border-slate-200 rounded-md bg-white overflow-hidden">
@@ -212,20 +228,23 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                         <span className="font-mono font-bold text-slate-800">{inv.rmaNumber}</span>
                                         <span className="text-slate-500">
                                             {' '}· {inv.item ? `${inv.item.productName} (${inv.item.sku}) · qty ${inv.item.quantity}` : INCOMPLETE_ITEM_LABEL}
-                                            {fromQc && <> · AWB <span className="font-mono">{inv.trackingNumber}</span></>}
+                                            {foundAt && <> · AWB <span className="font-mono">{inv.trackingNumber}</span></>}
                                             {inv.shipment && inv.shipment.shipmentSeq > 1 && ` · kedatangan #${inv.shipment.shipmentSeq}`}
                                         </span>
                                     </div>
                                     <div className="text-slate-500">
-                                        {fromQc ? 'Dilaporkan QC' : 'Dikembalikan Packer'} oleh <strong>{inv.openedBy.name}</strong>
+                                        {REPORTED_BY[inv.source]} oleh <strong>{inv.openedBy.name}</strong>
                                         {inv.packerManifest ? ` dari manifest ${inv.packerManifest.manifestNumber}` : ''} ·{' '}
                                         {fmt(inv.openedAt)} · umur {ageLabel(inv.openedAt)}
                                     </div>
                                     <div className="text-slate-700">
-                                        {fromQc ? 'Catatan' : 'Alasan Packer'}: <em>{inv.packerNotes}</em>
+                                        {foundAt ? 'Catatan' : 'Alasan Packer'}: <em>{inv.packerNotes}</em>
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-300">
+                                        {INVESTIGATION_SOURCE_LABELS[inv.source]}
+                                    </span>
                                     {inv.rootCause && (
                                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
                                             {ROOT_CAUSE_LABELS[inv.rootCause]}
@@ -293,7 +312,7 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                             <span className="font-mono text-[10px] text-slate-400">{fmt(t.performedAt)}</span>
                                             <span className="text-slate-800">{t.label}</span>
                                             <span className="text-slate-500">oleh {t.performedByName || '—'}</span>
-                                            {t.action === 'QC_MANIFEST_RECEIVED' && (
+                                            {SCANNED_RECEIPT_ACTIONS.includes(t.action) && (
                                                 <span
                                                     className={clsx(
                                                         'text-[10px] font-semibold px-1.5 py-0.5 rounded border',
@@ -351,7 +370,7 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                             value={notesValue}
                                             onChange={(e) => setNotes((prev) => ({ ...prev, [inv.id]: e.target.value }))}
                                             placeholder={
-                                                fromQc
+                                                foundAt
                                                     ? 'Catatan pencarian, atau alasan barcode rusak (min. 5 karakter)'
                                                     : inv.status === 'OPEN'
                                                     ? 'Catatan investigasi (wajib untuk "Tidak ditemukan", min. 5 karakter)'
@@ -359,29 +378,29 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                             }
                                             className="w-full px-3 py-1.5 rounded-md border border-slate-300 text-xs"
                                         />
-                                        {fromQc && (
+                                        {foundAt && (
                                             <p className="text-xs text-slate-600">
                                                 Kalau ketemu, scan paketnya di{' '}
-                                                <Link href="/inspection" className="font-semibold text-[#0A66C2] underline">QC &amp; Inspection</Link>.
+                                                <Link href={foundAt.href} className="font-semibold text-[#0A66C2] underline">{foundAt.page}</Link>.
                                                 Tombol di bawah hanya untuk barcode rusak.
                                             </p>
                                         )}
                                         <div className="flex flex-wrap items-center gap-2">
                                             <Button
                                                 size="sm"
-                                                variant={fromQc ? 'outline' : 'primary'}
-                                                disabled={busy || (fromQc && notesValue.trim().length < 5)}
+                                                variant={foundAt ? 'outline' : 'primary'}
+                                                disabled={busy || (foundAt !== null && notesValue.trim().length < 5)}
                                                 onClick={() => run(inv, 'FOUND_AT_QC')}
                                             >
                                                 {busy ? (
                                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                ) : fromQc ? (
+                                                ) : foundAt ? (
                                                     'Ketemu — barcode rusak'
                                                 ) : (
                                                     'Ketemu — fisik di meja QC'
                                                 )}
                                             </Button>
-                                            {!awaitingReQc && !fromQc && (
+                                            {!awaitingReQc && !foundAt && (
                                                 <Button size="sm" variant="outline" disabled={busy} onClick={() => run(inv, 'REQUEST_REQC')}>
                                                     Salah input Action — revisi QC
                                                 </Button>

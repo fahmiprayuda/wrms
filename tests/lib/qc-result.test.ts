@@ -7,7 +7,6 @@ const base: QcEditState = {
     packerHandoverManifestId: null,
     outboundReleasedAt: null,
     investigation: null,
-    reQcAtQc: false,
     scHandover: { warehouseHandoverAt: null, warehouseReceivedAt: null, scValidationStatus: 'PENDING' },
 };
 const handed = { warehouseHandoverAt: at, warehouseReceivedAt: null, scValidationStatus: 'PENDING' };
@@ -39,11 +38,13 @@ describe('qcEditLock', () => {
         const investigation = { status: 'OPEN' as const, rootCause: null };
         expect(qcEditLock({ ...base, investigation })).toMatch(/diinvestigasi/);
         expect(qcEditLock({ ...base, scHandover: received, investigation: { ...investigation, rootCause: 'QC_INPUT_ERROR' } })).toBeNull();
-        expect(qcEditLock({ ...base, reQcAtQc: true, investigation: { status: 'CLOSED_LOST', rootCause: 'NOT_FOUND' } })).toMatch(/BAC/);
+        expect(qcEditLock({ ...base, investigation: { status: 'CLOSED_LOST', rootCause: 'NOT_FOUND' } })).toMatch(/BAC/);
     });
 
-    it('QC ulang membuka barang yang sudah pernah diterima SC', () => {
-        expect(qcEditLock({ ...base, scHandover: received, reQcAtQc: true })).toBeNull();
+    it('barang QC ulang yang sedang dicari terkunci', () => {
+        const investigation = { status: 'OPEN' as const, rootCause: null };
+        expect(qcEditLock({ ...base, investigation: { ...investigation, source: 'PICKING' } })).toMatch(/sedang dicari/);
+        expect(qcEditLock({ ...base, investigation: { ...investigation, source: 'RE_QC' } })).toMatch(/sedang dicari/);
     });
 });
 

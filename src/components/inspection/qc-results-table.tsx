@@ -19,7 +19,8 @@ import { useCanOpenPage } from '@/components/ui/action-gate';
 import { ActionMenu, actionMenuItemClass } from '@/components/ui/action-menu';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { describeChecks, destinationLabel } from '@/lib/qc-form';
-import { arrivalLabel as getShipmentLabel, formatInspectedAt as formatDateTime, printQcResultSlip } from '@/lib/qc-slip';
+import { arrivalLabel, qcFormName } from '@/lib/qc-form-name';
+import { formatInspectedAt as formatDateTime, printQcResultSlip } from '@/lib/qc-slip';
 
 const editHref = (rec: QcResultRecord) => {
   const params = new URLSearchParams({ itemId: rec.item.id, from: 'qc-results' });
@@ -129,7 +130,6 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
               ) : (
                 records.map((rec) => {
                   const { order, item } = rec;
-                  const arrivalLabel = getShipmentLabel(rec.shipment);
 
                   return (
                     <tr
@@ -144,9 +144,9 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
                         >
                           {order.rmaNumber || '—'}
                         </Link>
-                        {arrivalLabel !== 'Main' && (
+                        {arrivalLabel(rec.shipment) !== 'Main' && (
                           <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                            {arrivalLabel}
+                            {qcFormName(rec.shipment)}
                           </span>
                         )}
                       </td>
@@ -209,8 +209,7 @@ export function QcResultsTable({ records }: { records: QcResultRecord[] }) {
               <div className="flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  QC Result — {selectedRecord.order.rmaNumber} (
-                  {getShipmentLabel(selectedRecord.shipment)})
+                  QC Result — {selectedRecord.order.rmaNumber} · {qcFormName(selectedRecord.shipment)}
                 </h3>
               </div>
               <div className="flex items-center gap-2">

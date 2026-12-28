@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
+import { arrivalsOnly, isReQcRound, itemOfForm, recordOfForm } from '@/lib/qc-form-name';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
 import {
   ShipmentQcFormCard,
@@ -53,7 +54,6 @@ export function InspectionFormClientView({
   returnHref,
   userId,
 }: InspectionFormClientViewProps) {
-  const item = order.returnItems[0];
   const router = useRouter();
 
   const reportButton = (shipmentId: string | null) => {
@@ -63,10 +63,12 @@ export function InspectionFormClientView({
     );
   };
   const allShipments = order.shipments || [];
+  // Form baru saat QC ulang berjalan adalah form QC ulangnya, bukan kedatangan yang sudah terkunci.
+  const openReQc = allShipments.find((sh) => isReQcRound(sh) && !recordOfForm(itemOfForm(order.returnItems, sh), sh));
   const visibleShipments = focusedShipmentId
     ? allShipments.filter((sh) => sh.id === focusedShipmentId)
     : forceNewForm && allShipments.length > 0
-      ? [allShipments[allShipments.length - 1]]
+      ? openReQc ? [openReQc] : arrivalsOnly(allShipments).slice(-1)
       : allShipments;
   const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
 
@@ -118,11 +120,11 @@ export function InspectionFormClientView({
               <LockableForm lock={locks[sh.id]}>
                 <ShipmentQcFormCard
                   order={order}
-                  item={item}
+                  item={itemOfForm(order.returnItems, sh) ?? order.returnItems[0]}
                   shipment={sh}
                   qcCategories={qcCategories}
                   qcActions={qcActions}
-                  startBlank={startBlank}
+                  startBlank={startBlank && !isReQcRound(sh)}
                   returnHref={returnHref}
                   draftOwnerId={locks[sh.id] ? null : userId}
                 />
@@ -133,7 +135,7 @@ export function InspectionFormClientView({
           <LockableForm lock={locks['']}>
             <ShipmentQcFormCard
               order={order}
-              item={item}
+              item={order.returnItems[0]}
               shipment={null}
               qcCategories={qcCategories}
               qcActions={qcActions}

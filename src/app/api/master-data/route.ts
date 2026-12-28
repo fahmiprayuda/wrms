@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
               isHandoverComplete: true,
               handoverAt: true,
               needsReQc: true,
-              _count: { select: { shipments: true } },
+              _count: { select: { shipments: { where: { shipmentType: { not: 'RE_QC' } } } } },
             },
           })
         : [];

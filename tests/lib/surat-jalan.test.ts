@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { isSuratJalanType, mergedRowSpans, suratJalanHref, wasOnScRoute } from '@/lib/surat-jalan';
-import { canReturnFromQc, reQcHandoverSchema } from '@/lib/rl-instruction';
 
 const at = new Date('2026-12-24T05:00:00Z');
 const earlier = new Date('2026-12-24T04:00:00Z');
@@ -24,19 +23,6 @@ describe('surat jalan', () => {
         expect(isSuratJalanType('qc-ulang')).toBe(true);
         expect(isSuratJalanType('constructor')).toBe(false);
         expect(suratJalanHref('packer', 'abc')).toBe('/surat-jalan/packer/abc');
-    });
-});
-
-describe('serah terima QC ulang', () => {
-    it('menerima banyak tiket sekaligus dan menolak daftar kosong', () => {
-        const base = { direction: 'SC_TO_QC', receiverId: 'u1' };
-        expect(reQcHandoverSchema.safeParse({ ...base, ticketIds: ['a', 'b'] }).success).toBe(true);
-        expect(reQcHandoverSchema.safeParse({ ...base, ticketIds: [] }).success).toBe(false);
-    });
-
-    it('hanya tim QC yang menyerahkan kembali', () => {
-        expect(canReturnFromQc('QC_INSPECTOR')).toBe(true);
-        expect(canReturnFromQc('OPERATOR')).toBe(false);
     });
 });
 

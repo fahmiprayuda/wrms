@@ -1,15 +1,13 @@
 /** Aturan arsip dan perubahan hasil QC (Issue #69). Murni, aman di client. */
 import { z } from 'zod';
-import { allowsReQc, type InvestigationState } from '@/lib/investigation';
+import { allowsReQc, type InvestigationSource, type InvestigationState } from '@/lib/investigation';
 
 export interface QcEditState {
     packingStatus: string;
     packerHandoverManifestId: string | null;
     outboundReleasedAt: Date | null;
     /** Investigasi yang masih berjalan atau berakhir hilang. */
-    investigation: InvestigationState | null;
-    /** Tiket QC ulang aktif, barangnya sedang berada di QC. */
-    reQcAtQc: boolean;
+    investigation: (InvestigationState & { source?: InvestigationSource }) | null;
     /** Serah terima ke SC untuk kedatangan yang hasilnya diubah. */
     scHandover: {
         warehouseHandoverAt: Date | null;
@@ -21,6 +19,9 @@ export interface QcEditState {
 /** Alasan hasil QC tidak boleh diubah, atau null bila boleh. */
 export function qcEditLock(s: QcEditState): string | null {
     if (s.investigation?.status === 'CLOSED_LOST') return 'Barang sudah dinyatakan hilang (BAC).';
+    if (s.investigation && (s.investigation.source ?? 'PACKER') !== 'PACKER') {
+        return 'Barang sedang dicari karena tidak ditemukan. Kasusnya ada di QC Handover, tab Investigasi.';
+    }
     if (s.investigation) {
         return allowsReQc(s.investigation)
             ? null
@@ -28,12 +29,11 @@ export function qcEditLock(s: QcEditState): string | null {
     }
     if (s.outboundReleasedAt) return 'Barang sudah keluar gudang.';
     if (s.packingStatus !== 'NOT_APPLICABLE' && s.packerHandoverManifestId) return 'Barang sudah masuk manifest Packer.';
-    if (s.reQcAtQc) return null;
     // Ship-out yang belum masuk manifest Packer masih dipegang QC.
     if (s.packingStatus !== 'NOT_APPLICABLE' || !s.scHandover) return null;
 
     if (s.scHandover.scValidationStatus === 'DISCREPANCY') return null;
-    if (s.scHandover.warehouseReceivedAt) return 'Barang sudah diterima Stock Control. Gunakan tiket QC Ulang dari RL.';
+    if (s.scHandover.warehouseReceivedAt || s.scHandover.scValidationStatus === 'MATCHED') return 'Barang sudah diterima Stock Control. Gunakan tiket QC Ulang dari RL.';
     if (s.scHandover.warehouseHandoverAt) return 'Barang sudah diserahkan ke Stock Control dan menunggu checklist.';
     return null;
 }

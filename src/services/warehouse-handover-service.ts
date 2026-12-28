@@ -1,6 +1,8 @@
 import { lockSequence } from '@/lib/sequence-lock';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
 import { prisma } from '@/lib/prisma';
+import { isReQcRound, qcFormName } from '@/lib/qc-form-name';
+import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { lockOrders } from '@/lib/row-lock';
 import type { Prisma } from '@prisma/client';
 import { RmaStatus } from '@/types/domain';
@@ -20,7 +22,6 @@ import {
 } from '@/lib/sc-checklist';
 
 export const scHandoverItemSchema = z.object({
-  shipmentId: z.string().optional().nullable(),
   orderId: z.string().min(1, 'ID Order wajib diisi.'),
   /** Kosong bila barang tidak ditimbang. */
   weightKg: z
@@ -65,6 +66,10 @@ const scItemSelect = {
     },
   },
   investigations: { select: { status: true } },
+  instructions: {
+    where: { type: 'RE_QC', status: { in: ACTIVE_INSTRUCTION_STATUSES }, sentToQcAt: { not: null } },
+    select: { id: true },
+  },
 } satisfies Prisma.ReturnItemSelect;
 
 const scOrderSelect = {
@@ -80,22 +85,49 @@ const scOrderSelect = {
 
 type ScOrder = Prisma.ReturnOrderGetPayload<{ select: typeof scOrderSelect }>;
 
-/**
- * RMA harus punya barang yang memang dicek SC. Barang ship-out jalurnya QC -> Packer (ADR-015), dan manifest
- * tanpa barang untuk dicek tidak akan pernah bisa diselesaikan.
- */
-async function assertHasScItems(tx: Prisma.TransactionClient, orderId: string, rmaNumber: string) {
-  const items = await tx.returnItem.findMany({ where: { returnOrderId: orderId }, select: scItemSelect });
-  if (!items.some(isScPending)) {
-    throw new Error(`RMA ${rmaNumber} tidak punya barang untuk Stock Control. Barang ship-out diserahkan lewat QC → Packer.`);
-  }
+const ticketItem = { select: { returnItemId: true } } as const;
+
+const scArrivalSelect = {
+  id: true,
+  trackingNumber: true,
+  shipmentType: true,
+  shipmentSeq: true,
+  reQcSeq: true,
+  warehouseHandoverAt: true,
+  rlInstruction: ticketItem,
+  inspectionRecords: { select: { returnItemId: true } },
+} satisfies Prisma.ReturnShipmentSelect;
+
+/** Kedatangan atau putaran QC ulang yang diserahkan ke SC. */
+interface ScArrival {
+  trackingNumber: string;
+  shipmentType: string;
+  rlInstruction: { returnItemId: string } | null;
+}
+
+const isReQcOnly = (arrivals: { shipmentType: string }[]) => arrivals.length > 0 && arrivals.every(isReQcRound);
+
+/** Kedatangan membawa seluruh isi RMA, sedangkan putaran QC ulang hanya membawa barang di tiketnya (Issue #113). */
+const itemsOf = <T extends { id: string }>(items: T[], arrivals: Pick<ScArrival, 'shipmentType' | 'rlInstruction'>[]): T[] =>
+  isReQcOnly(arrivals) ? items.filter((i) => arrivals.some((a) => a.rlInstruction?.returnItemId === i.id)) : items;
+
+/** Barang yang sedang di QC untuk QC ulang belum ikut diserahkan, walaupun pernah dinilai sebelumnya. */
+const awaitsSc = ({ instructions: atReQc, ...item }: ScOrder['returnItems'][number]) => atReQc.length === 0 && isScPending(item);
+const pendingItems = (order: ScOrder) => order.returnItems.filter(awaitsSc);
+
+/** Kedatangan yang hasil QC-nya menunggu diserahkan ke SC. */
+function unhandedArrivals<
+  T extends ScArrival & { warehouseHandoverAt: Date | null; inspectionRecords: { returnItemId: string }[] }
+>(order: ScOrder & { shipments: T[] }): T[] {
+  const pending = new Set(pendingItems(order).map((i) => i.id));
+  return order.shipments.filter((s) => !s.warehouseHandoverAt && s.inspectionRecords.some((r) => pending.has(r.returnItemId)));
 }
 
 /** Belum dicek SC. Data sebelum Issue #21 berstatus PENDING walaupun sudah diterima. */
 const awaitingScCheck = { scValidationStatus: 'PENDING', warehouseReceivedAt: null } as const;
 
-function toScEntry(order: ScOrder, weightKg: number | null, awbs: string[]) {
-  const items = order.returnItems.filter(isScPending).map((item) => {
+function toScEntry(order: ScOrder, weightKg: number | null, arrivals: ScArrival[]) {
+  const items = itemsOf(pendingItems(order), arrivals).map((item) => {
     const qc = item.inspectionRecords[0];
     return {
       id: item.id,
@@ -109,7 +141,8 @@ function toScEntry(order: ScOrder, weightKg: number | null, awbs: string[]) {
   return {
     orderId: order.id,
     rmaNumber: order.rmaNumber,
-    awbs: [...new Set([order.trackingNumber, ...awbs])],
+    awbs: [...new Set([order.trackingNumber, ...arrivals.map((a) => a.trackingNumber)])],
+    isReQc: isReQcOnly(arrivals),
     weightKg,
     quantity: totalUnits(items),
     items,
@@ -140,7 +173,13 @@ async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: 
       returnShipments: {
         where: awaitingScCheck,
         orderBy: { shipmentSeq: 'asc' },
-        select: { trackingNumber: true, weightKg: true, returnOrder: { select: scOrderSelect } },
+        select: {
+          trackingNumber: true,
+          shipmentType: true,
+          rlInstruction: ticketItem,
+          weightKg: true,
+          returnOrder: { select: scOrderSelect },
+        },
       },
       returnOrders: {
         where: { ...awaitingScCheck, shipments: { none: {} } },
@@ -154,7 +193,7 @@ async function loadPendingChecklists(tx: Prisma.TransactionClient, manifestId?: 
     for (const s of returnShipments) byOrder.set(s.returnOrder.id, [...(byOrder.get(s.returnOrder.id) ?? []), s]);
     const entries = [
       ...[...byOrder.values()].map((list) =>
-        toScEntry(list[0].returnOrder, list[0].weightKg, list.map((s) => s.trackingNumber))
+        toScEntry(list[0].returnOrder, list[0].weightKg, list)
       ),
       ...returnOrders.map((o) => toScEntry(o, o.weightKg, [])),
     ];
@@ -171,6 +210,7 @@ const scManifestOrderSelect = {
   returnItems: {
     orderBy: { createdAt: 'asc' },
     select: {
+      id: true,
       sku: true,
       productName: true,
       quantity: true,
@@ -195,6 +235,8 @@ export const scManifestInclude = {
   returnShipments: {
     orderBy: { shipmentSeq: 'asc' },
     select: {
+      shipmentType: true,
+      rlInstruction: ticketItem,
       weightKg: true,
       scNotes: true,
       scValidationStatus: true,
@@ -220,13 +262,15 @@ export function scManifestRows(m: ScManifest) {
     ].map((row) => [row.returnOrder.id, row])
   );
   const sorted = [...orders.values()].sort((a, b) => byRmaNumber(a.returnOrder, b.returnOrder));
-  return sorted.flatMap((row) =>
-    row.returnOrder.returnItems
+  return sorted.flatMap((row) => {
+    const arrivals = m.returnShipments.filter((s) => s.returnOrder.id === row.returnOrder.id);
+    return itemsOf(row.returnOrder.returnItems, arrivals)
       .filter((i) => wasOnScRoute({ ...i, shipOutDecidedAt: i.dispositionActions.map((a) => a.executedAt) }, m.createdAt))
       .map((i, index) => {
         const qc = i.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
         return {
           rmaNumber: row.returnOrder.rmaNumber,
+          isReQc: isReQcOnly(arrivals),
           sku: i.sku,
           productName: i.productName,
           // Qty saat diserahkan, supaya cetak ulang tetap sama setelah QC mengoreksinya.
@@ -240,8 +284,8 @@ export function scManifestRows(m: ScManifest) {
           // Selisih yang sudah selesai berstatus RESOLVED, jadi tandanya tetap ada saat dicetak ulang.
           held: row.scValidationStatus === 'DISCREPANCY' || row.scValidationStatus === 'RESOLVED',
         };
-      })
-  );
+      });
+  });
 }
 
 /** Petugas yang menyelesaikan checklist, atau null bila belum. */
@@ -257,7 +301,16 @@ const scDiscrepancySelect = {
   warehouseHandoverById: true,
   shipments: {
     where: { scValidationStatus: 'DISCREPANCY' },
-    select: { weightKg: true, scActualWeightKg: true, scDiscrepancyNotes: true, scNotes: true, warehouseHandoverById: true },
+    select: {
+      trackingNumber: true,
+      shipmentType: true,
+      rlInstruction: ticketItem,
+      weightKg: true,
+      scActualWeightKg: true,
+      scDiscrepancyNotes: true,
+      scNotes: true,
+      warehouseHandoverById: true,
+    },
   },
 } satisfies Prisma.ReturnOrderSelect;
 
@@ -270,10 +323,16 @@ function discrepancyGiverIds(order: Prisma.ReturnOrderGetPayload<{ select: typeo
 /**
  * Sesuaikan status selisih setelah hasil QC diubah (Issue #69). Selisih selesai bila semua barangnya
  * beralih ke ship-out, dan dibuka lagi bila barangnya kembali ke jalur SC tanpa pernah diterima.
+ * Hasil QC ulang hanya menyangkut putarannya sendiri, jadi serah terima sebelumnya tidak ikut berubah.
  */
-export async function syncDiscrepancyAfterQcEdit(tx: Prisma.TransactionClient, orderId: string, userId: string) {
+export async function syncDiscrepancyAfterQcEdit(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  userId: string,
+  reQcShipmentId?: string
+) {
   const order = await tx.returnOrder.findUniqueOrThrow({ where: { id: orderId }, select: scOrderSelect });
-  const hasScItems = order.returnItems.some(isScPending);
+  const hasScItems = order.returnItems.some(awaitsSc);
   const from = hasScItems
     ? { scValidationStatus: 'RESOLVED' as const, warehouseReceivedAt: null }
     : { scValidationStatus: 'DISCREPANCY' as const };
@@ -286,7 +345,10 @@ export async function syncDiscrepancyAfterQcEdit(tx: Prisma.TransactionClient, o
       }
     : { scValidationStatus: 'RESOLVED' as const, scResolvedAt: new Date(), scResolvedById: userId };
 
-  const shipments = await tx.returnShipment.updateMany({ where: { returnOrderId: orderId, ...from }, data });
+  const shipments = await tx.returnShipment.updateMany({
+    where: { returnOrderId: orderId, ...(reQcShipmentId ? { id: reQcShipmentId } : {}), ...from },
+    data,
+  });
   const orders = await tx.returnOrder.updateMany({
     where: { id: orderId, ...(shipments.count === 0 ? { ...from, shipments: { none: {} } } : {}) },
     data,
@@ -354,15 +416,16 @@ export class WarehouseHandoverService {
       },
       select: {
         ...scOrderSelect,
-        shipments: { select: { trackingNumber: true, warehouseHandoverAt: true } },
+        shipments: { select: scArrivalSelect },
       },
     });
 
     return orders
       .flatMap((order) => {
-        const entry = toScEntry(order, null, order.shipments.map((s) => s.trackingNumber));
-        const qc = order.returnItems
-          .filter(isScPending)
+        const arrivals = unhandedArrivals(order);
+        if (order.shipments.length > 0 && arrivals.length === 0) return [];
+        const entry = toScEntry(order, null, arrivals);
+        const qc = itemsOf(pendingItems(order), arrivals)
           .flatMap((i) => i.inspectionRecords)
           .sort((x, y) => y.inspectedAt.getTime() - x.inspectedAt.getTime())[0];
         if (!qc) return [];
@@ -370,7 +433,7 @@ export class WarehouseHandoverService {
           {
             ...entry,
             /** Kedatangan yang ikut diserahkan sekaligus. */
-            arrivalCount: order.shipments.filter((s) => !s.warehouseHandoverAt).length,
+            arrivalCount: arrivals.length,
             inspectedAt: qc.inspectedAt,
             inspectorName: qc.inspector.name,
           },
@@ -451,112 +514,47 @@ export class WarehouseHandoverService {
       });
 
       for (const item of validated.items) {
-        if (item.shipmentId) {
-          const sh = await tx.returnShipment.findUnique({
-            where: { id: item.shipmentId },
-            include: { returnOrder: true },
-          });
-          if (!sh) {
-            throw new Error(`Data kedatangan paket (${item.shipmentId}) tidak ditemukan.`);
-          }
-          if (sh.warehouseHandoverAt) {
-            throw new Error(
-              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah pernah diserahkan ke Stock Control.`
-            );
-          }
-          await assertHasScItems(tx, sh.returnOrderId, sh.returnOrder.rmaNumber);
-
-          await tx.returnShipment.update({
-            where: { id: sh.id },
-            data: {
-              weightKg: item.weightKg,
-              warehouseHandoverAt: now,
-              warehouseHandoverById: handedOverById,
-              warehouseHandoverManifestId: manifest.id,
-            },
-          });
-
-          await tx.returnOrder.update({
-            where: { id: sh.returnOrderId },
-            data: {
-              weightKg: item.weightKg,
-              warehouseHandoverAt: now,
-              warehouseHandoverById: handedOverById,
-              warehouseHandoverManifestId: manifest.id,
-            },
-          });
-
-          await tx.auditLog.create({
-            data: {
-              entityType: 'ReturnOrder',
-              entityId: sh.returnOrderId,
-              action: 'HANDOVER_TO_STOCK_CONTROL',
-              newState: {
-                manifestNumber,
-                shipmentId: sh.id,
-                shipmentSeq: sh.shipmentSeq,
-                weightKg: item.weightKg,
-                receivedByScName: scUser.name,
-              },
-              performedById: handedOverById,
-            },
-          });
-        } else {
-          const ord = await tx.returnOrder.findUnique({
-            where: { id: item.orderId },
-          });
-          if (!ord) {
-            throw new Error(`RMA (${item.orderId}) tidak ditemukan.`);
-          }
-          const unhandedShipmentCount = await tx.returnShipment.count({
-            where: { returnOrderId: ord.id, warehouseHandoverAt: null },
-          });
-          if (ord.warehouseHandoverAt && unhandedShipmentCount === 0) {
-            throw new Error(
-              `RMA ${ord.rmaNumber} sudah pernah diserahkan ke Stock Control.`
-            );
-          }
-          await assertHasScItems(tx, ord.id, ord.rmaNumber);
-
-          await tx.returnOrder.update({
-            where: { id: ord.id },
-            data: {
-              weightKg: item.weightKg,
-              warehouseHandoverAt: now,
-              warehouseHandoverById: handedOverById,
-              warehouseHandoverManifestId: manifest.id,
-            },
-          });
-
-          if (unhandedShipmentCount > 0) {
-            await tx.returnShipment.updateMany({
-              where: {
-                returnOrderId: ord.id,
-                warehouseHandoverAt: null,
-              },
-              data: {
-                weightKg: item.weightKg,
-                warehouseHandoverAt: now,
-                warehouseHandoverById: handedOverById,
-                warehouseHandoverManifestId: manifest.id,
-              },
-            });
-          }
-
-          await tx.auditLog.create({
-            data: {
-              entityType: 'ReturnOrder',
-              entityId: ord.id,
-              action: 'HANDOVER_TO_STOCK_CONTROL',
-              newState: {
-                manifestNumber,
-                weightKg: item.weightKg,
-                receivedByScName: scUser.name,
-              },
-              performedById: handedOverById,
-            },
-          });
+        const ord = await tx.returnOrder.findUnique({
+          where: { id: item.orderId },
+          select: { ...scOrderSelect, warehouseHandoverAt: true, shipments: { select: scArrivalSelect } },
+        });
+        if (!ord) {
+          throw new Error(`RMA (${item.orderId}) tidak ditemukan.`);
         }
+        const arrivals = unhandedArrivals(ord);
+        const hasArrivals = ord.shipments.length > 0;
+        if (hasArrivals ? arrivals.length === 0 : ord.warehouseHandoverAt) {
+          throw new Error(`RMA ${ord.rmaNumber} sudah diserahkan ke Stock Control atau belum punya hasil QC baru.`);
+        }
+        if (toScEntry(ord, null, arrivals).items.length === 0) {
+          throw new Error(
+            `RMA ${ord.rmaNumber} tidak punya barang untuk Stock Control. Barang ship-out diserahkan lewat QC → Packer.`
+          );
+        }
+
+        const handover = {
+          weightKg: item.weightKg,
+          warehouseHandoverAt: now,
+          warehouseHandoverById: handedOverById,
+          warehouseHandoverManifestId: manifest.id,
+        };
+        await tx.returnOrder.update({ where: { id: ord.id }, data: handover });
+        await tx.returnShipment.updateMany({ where: { id: { in: arrivals.map((s) => s.id) } }, data: handover });
+
+        await tx.auditLog.create({
+          data: {
+            entityType: 'ReturnOrder',
+            entityId: ord.id,
+            action: 'HANDOVER_TO_STOCK_CONTROL',
+            newState: {
+              manifestNumber,
+              weightKg: item.weightKg,
+              receivedByScName: scUser.name,
+              ...(isReQcOnly(arrivals) ? { form: arrivals.map(qcFormName).join(', ') } : {}),
+            },
+            performedById: handedOverById,
+          },
+        });
       }
 
       return { id: manifest.id, manifestNumber };
@@ -665,7 +663,7 @@ export class WarehouseHandoverService {
       if (!order) throw new Error(`RMA (${orderId}) tidak ditemukan.`);
       if (discrepancyGiverIds(order).includes(scUserId)) throw new Error(OWN_MANIFEST_MESSAGE);
 
-      const expectedQty = toScEntry(order, null, []).quantity;
+      const expectedQty = toScEntry(order, null, order.shipments).quantity;
       if (countedQty !== expectedQty) {
         throw new Error(`RMA ${order.rmaNumber}: qty fisik ${countedQty} masih beda dengan data ${expectedQty}.`);
       }
@@ -718,7 +716,7 @@ export class WarehouseHandoverService {
       const source = order.shipments[0] ?? order;
       return {
         handedOverByIds: discrepancyGiverIds(order),
-        ...toScEntry(order, source.weightKg, []),
+        ...toScEntry(order, source.weightKg, order.shipments),
         reweighedKg: source.scActualWeightKg,
         discrepancyNotes: source.scDiscrepancyNotes,
         scNotes: source.scNotes,

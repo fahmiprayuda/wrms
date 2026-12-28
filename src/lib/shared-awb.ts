@@ -10,6 +10,11 @@ type KoliPackage = AwbPackage & { koliCount: number };
 const normalize = (code: string) => code.trim().toUpperCase();
 export const isSameCode = (a: string, b: string) => normalize(a) === normalize(b);
 
+/** Semua AWB yang pernah membawa RMA ini. */
+export const awbsOf = (order: { trackingNumber: string; shipments: { trackingNumber: string }[] }): string[] => [
+    ...new Set([order.trackingNumber, ...order.shipments.map((s) => s.trackingNumber)]),
+];
+
 export const withAwb = <T extends { trackingNumber: string }>(items: T[], awb: string) =>
     items.filter((it) => isSameCode(it.trackingNumber, awb));
 

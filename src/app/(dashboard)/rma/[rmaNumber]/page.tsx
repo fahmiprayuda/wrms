@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
+import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { RmaDetailClientView } from '@/components/rma/rma-detail-client-view';
 import { withPageAccess } from '@/components/ui/page-access';
 
@@ -48,8 +49,11 @@ async function RmaDetailPage({
         },
       },
       shipments: {
-        orderBy: { shipmentSeq: 'asc' },
+        orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
         include: {
+          rlInstruction: {
+            select: { returnItemId: true, reason: true, reQcSentManifest: { select: { manifestNumber: true } } },
+          },
           receivedBy: { select: { name: true } },
           qcReceivedBy: { select: { name: true } },
           warehouseHandoverBy: { select: { name: true } },
@@ -78,6 +82,10 @@ async function RmaDetailPage({
       returnItems: {
         include: {
           currentBin: true,
+          instructions: {
+            where: { type: 'RE_QC', status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+            select: { reason: true, sentToQcAt: true },
+          },
           inspectionRecords: {
             orderBy: { inspectedAt: 'desc' },
             include: {

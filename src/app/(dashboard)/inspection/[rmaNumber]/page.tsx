@@ -9,6 +9,7 @@ import { InspectionService } from '@/services/inspection-service';
 import { getQcEditLock } from '@/services/qc-result-service';
 import { ItemCompletionForm } from '@/components/inspection/item-completion-form';
 import { itemCompletionBlock } from '@/lib/item-completion';
+import { isReQcRound, itemOfForm } from '@/lib/qc-form-name';
 import { isArrivalInspected, isPackageMissing, missingReportBlock, packageCaseStatus } from '@/lib/investigation';
 import type { MissingReport } from '@/components/inspection/report-missing-button';
 import { MasterDataService } from '@/services/master-data-service';
@@ -65,7 +66,12 @@ async function InspectionRmaPage({
   const records = order.returnItems.flatMap((i) => i.inspectionRecords);
   /** Paket yang belum dinilai bisa dilaporkan tidak ditemukan; yang sudah punya kasus menampilkan alasannya di form. */
   const reports: MissingReport[] = (order.shipments.length > 0 ? order.shipments : [null])
-    .filter((s) => (s?.qcReceivedAt ?? order.qcReceivedAt) && !isArrivalInspected(records, s) && !(s && isPackageMissing(s)))
+    .filter(
+      (s) =>
+        (isReQcRound(s) || (s?.qcReceivedAt ?? order.qcReceivedAt)) &&
+        !isArrivalInspected(records, s) &&
+        !(s && isPackageMissing(isReQcRound(s) ? { investigations: itemOfForm(order.returnItems, s)?.investigations } : s))
+    )
     .map((s) => ({
       returnOrderId: order.id,
       shipmentId: s?.id ?? null,
@@ -76,6 +82,7 @@ async function InspectionRmaPage({
         qcReceivedAt: s ? s.qcReceivedAt : order.qcReceivedAt,
         manifest: s?.qcHandoverManifest,
         inspected: false,
+        reQc: isReQcRound(s),
       }),
     }));
 
@@ -112,8 +119,9 @@ async function InspectionRmaPage({
   if (focused) order.returnItems = [focused, ...order.returnItems.filter((i) => i !== focused)];
   const item = order.returnItems[0];
   const mayInspect = canInspect(session?.user?.role);
-  const lockOf = (id: string | null) => (mayInspect ? getQcEditLock(item, order, id) : INSPECT_ROLE_MESSAGE);
-  const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s.id)])]);
+  const lockOf = (shipment: (typeof order.shipments)[number] | null) =>
+    mayInspect ? getQcEditLock(itemOfForm(order.returnItems, shipment) ?? item, order, shipment?.id) : INSPECT_ROLE_MESSAGE;
+  const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s)])]);
 
   const qcCategories = qcOptions.filter((o) => o.optionType === 'CATEGORY');
   const qcActions = qcOptions.filter((o) => o.optionType === 'ACTION');

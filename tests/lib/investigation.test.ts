@@ -222,7 +222,7 @@ describe('paket tidak ditemukan QC (Issue #85)', () => {
     });
 
     it('ketemu butuh scan yang cocok, atau alasan bila barcode rusak', () => {
-        const target = { rmaNumber: 'RMA1', trackingNumber: 'AWB1' };
+        const target = { rmaNumber: 'RMA1', awbs: ['AWB1'] };
         expect(foundEvidenceProblem({ scannedCode: 'awb1' }, target)).toBeNull();
         expect(foundEvidenceProblem({ scannedCode: 'RMA2', notes: 'barcode rusak' }, target)).toMatch(/tidak cocok/);
         expect(foundEvidenceProblem({}, target)).toMatch(/Scan paketnya/);
@@ -249,9 +249,9 @@ describe('paket tidak ditemukan QC (Issue #85)', () => {
 
     it('hasil QC lama tanpa ID kedatangan milik kedatangan pertama', () => {
         const legacy = [{ shipmentId: null }];
-        expect(isArrivalInspected(legacy, { id: 's1', shipmentSeq: 1 })).toBe(true);
-        expect(isArrivalInspected(legacy, { id: 's2', shipmentSeq: 2 })).toBe(false);
-        expect(isArrivalInspected([{ shipmentId: 's2' }], { id: 's1', shipmentSeq: 1 })).toBe(false);
+        expect(isArrivalInspected(legacy, { id: 's1', shipmentSeq: 1, shipmentType: 'MAIN' })).toBe(true);
+        expect(isArrivalInspected(legacy, { id: 's2', shipmentSeq: 2, shipmentType: 'SUPPLEMENTARY' })).toBe(false);
+        expect(isArrivalInspected([{ shipmentId: 's2' }], { id: 's1', shipmentSeq: 1, shipmentType: 'MAIN' })).toBe(false);
     });
 
     it('barang hanya tertahan bila semua paket yang membawanya tidak ada', () => {
@@ -274,11 +274,47 @@ describe('paket tidak ditemukan QC (Issue #85)', () => {
     });
 
     it('scan mencocokkan paket yang dicari dan menolak kode yang bisa berarti paket lain', () => {
-        const m = { investigationId: 'c1', rmaNumber: 'RMA1', trackingNumber: 'AWB1' };
+        const m = { investigationId: 'c1', rmaNumber: 'RMA1', awbs: ['AWB1'] };
         expect(matchMissingScan([m], [], 'rma1')).toEqual({ found: m });
         expect(matchMissingScan([m], [], 'RMA9')).toBeNull();
         expect(matchMissingScan([m], [{ rmaNumber: 'RMA1', trackingNumber: 'AWB2' }], 'RMA1')).toMatchObject({ problem: expect.stringContaining('Scan AWB') });
         expect(matchMissingScan([m], [{ rmaNumber: 'RMA1', trackingNumber: 'AWB2' }], 'AWB1')).toEqual({ found: m });
         expect(matchMissingScan([m], [{ rmaNumber: 'RMA2', trackingNumber: 'AWB1' }], 'AWB1')).toMatchObject({ problem: expect.stringContaining('Scan Kode RMA') });
+    });
+});
+
+describe('barang hilang selama QC ulang (Issue #113)', () => {
+    it('kasus rak diurus petugas gudang, kasus QC diurus QC, BAC tetap Warehouse Lead', () => {
+        expect(canPerformInvestigationAction('OPERATOR', 'FOUND_AT_QC', 'PICKING')).toBe(true);
+        expect(canPerformInvestigationAction('QC_INSPECTOR', 'FOUND_AT_QC', 'PICKING')).toBe(false);
+        expect(canPerformInvestigationAction('OPERATOR', 'FOUND_AT_QC', 'RE_QC')).toBe(false);
+        expect(canPerformInvestigationAction('QC_INSPECTOR', 'NOT_FOUND', 'RE_QC')).toBe(true);
+        expect(canPerformInvestigationAction('OPERATOR', 'RECORD_BAC', 'PICKING')).toBe(false);
+        expect(canPerformInvestigationAction('WAREHOUSE_LEAD', 'RECORD_BAC', 'PICKING')).toBe(true);
+    });
+
+    it('tidak ada hasil QC yang bisa direvisi', () => {
+        for (const source of ['PICKING', 'RE_QC'] as const) {
+            expect(() => resolveInvestigationTransition({ status: 'OPEN', rootCause: null }, 'REQUEST_REQC', source)).toThrow();
+        }
+    });
+
+    it('bisa dilaporkan sebelum di-scan terima, tapi tidak setelah dinilai', () => {
+        const p = { rmaNumber: 'RMA1', qcReceivedAt: null, manifest: null, inspected: false, reQc: true };
+        expect(missingReportBlock(p)).toBeNull();
+        expect(missingReportBlock({ ...p, inspected: true })).toMatch(/sudah dinilai/);
+    });
+
+    it('hasil QC lama tanpa ID kedatangan bukan milik putaran QC ulang', () => {
+        expect(isArrivalInspected([{ shipmentId: null }], { id: 'r1', shipmentSeq: 1, shipmentType: 'RE_QC' })).toBe(false);
+    });
+
+    it('penanggung jawab adalah petugas SC yang mengambilnya, lalu QC setelah scan terima', () => {
+        const at = (h: number) => new Date(`2026-12-28T0${h}:00:00Z`);
+        const oldReceipt: CustodyEvent = { action: 'QC_MANIFEST_RECEIVED', performedById: 'qc-lama', performedAt: at(1), receiveMethod: 'SCAN' };
+        const picked: CustodyEvent = { action: 'RE_QC_SENT_TO_QC', performedById: 'sc', performedAt: at(3), receiveMethod: 'MANUAL' };
+        expect(deriveResponsibleParty([oldReceipt, picked])).toMatchObject({ userId: 'sc', stage: 'SC_PICKING', lacksScanEvidence: true });
+        const received: CustodyEvent = { ...oldReceipt, performedById: 'qc', performedAt: at(4) };
+        expect(deriveResponsibleParty([oldReceipt, picked, received])).toMatchObject({ userId: 'qc', stage: 'QC_RECEIPT' });
     });
 });

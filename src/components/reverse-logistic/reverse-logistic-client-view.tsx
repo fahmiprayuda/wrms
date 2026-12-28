@@ -280,7 +280,13 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
             {[...selected.values()].slice(0, 8).map((i) => `${i.rmaNumber}/${i.sku}`).join(', ')}
             {selected.size > 8 && `, +${selected.size - 8} lagi`}
           </p>
-          <InstructionForm count={selected.size} bins={bins} busy={busy} onSubmit={submitSelected} />
+          <InstructionForm
+            items={[...selected.values()]}
+            bins={bins}
+            busy={busy}
+            onSubmit={submitSelected}
+            onRemove={(ids) => setSelected((prev) => new Map([...prev].filter(([id]) => !ids.includes(id))))}
+          />
         </div>
       )}
 

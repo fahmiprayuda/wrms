@@ -1,11 +1,9 @@
 'use client';
 
-import { canReturnFromQc } from '@/lib/rl-instruction';
 import React from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import { clsx } from 'clsx';
-import { Scale, PackageCheck, RotateCcw, SearchX } from 'lucide-react';
-import { ReQcReturnView, type ReQcReturnTicket } from '@/components/warehouse-handover/re-qc-return-view';
+import { Scale, PackageCheck, SearchX } from 'lucide-react';
 import { QcScHandoverView, type QcScHandoverViewProps } from '@/components/warehouse-handover/qc-handover-client-view';
 import {
     QcPackerHandoverView,
@@ -23,7 +21,6 @@ interface StaffOption {
 interface QcHandoverLanesProps {
     // Jalur QC -> Stock Control
     stockControl: QcScHandoverViewProps;
-    staff: StaffOption[];
     // Jalur QC -> Packer
     packerPendingItems: React.ComponentProps<typeof QcPackerHandoverView>['pendingItems'];
     packerStaff: StaffOption[];
@@ -32,20 +29,18 @@ interface QcHandoverLanesProps {
     investigationsActive: InvestigationRow[];
     investigationsClosed: InvestigationRow[];
     currentRole: string | null;
-    reQcTickets: ReQcReturnTicket[];
 }
 
-type Lane = 'SC' | 'PACKER' | 'REQC' | 'INVESTIGATION';
+type Lane = 'SC' | 'PACKER' | 'INVESTIGATION';
 
 /**
  * /qc-handover memuat jalur serah terima dari QC dan barang yang fisiknya sedang dicari:
- *  - QC -> Stock Control : barang non-ship-out (manifest + checklist SC).
+ *  - QC -> Stock Control : barang non-ship-out, termasuk QC ulang (manifest + checklist SC).
  *  - QC -> Packer        : barang ship-out (Return to MP / Customer), manifest + validasi Packer di /packer.
- *  - Investigasi         : ditolak Packer, atau tidak ditemukan QC sebelum dinilai.
+ *  - Investigasi         : ditolak Packer, tidak ditemukan QC, atau tidak ada di rak saat diambil untuk QC ulang.
  */
 export function QcHandoverLanes({
     stockControl,
-    staff,
     packerPendingItems,
     packerStaff,
     packerWaitingManifests,
@@ -53,14 +48,12 @@ export function QcHandoverLanes({
     investigationsActive,
     investigationsClosed,
     currentRole,
-    reQcTickets,
 }: QcHandoverLanesProps) {
-    const [lane, setLane] = useUrlTab<Lane>('lane', ['SC', 'PACKER', 'REQC', 'INVESTIGATION'], 'SC');
+    const [lane, setLane] = useUrlTab<Lane>('lane', ['SC', 'PACKER', 'INVESTIGATION'], 'SC');
 
     const lanes: Array<{ key: Lane; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = [
         { key: 'SC', label: 'QC → Stock Control', hint: 'Non-ship-out', icon: Scale },
         { key: 'PACKER', label: 'QC → Packer', hint: 'Ship-out', icon: PackageCheck },
-        { key: 'REQC', label: `QC Ulang → SC (${reQcTickets.length})`, hint: 'Balik ke storage', icon: RotateCcw },
         { key: 'INVESTIGATION', label: `Investigasi (${investigationsActive.length})`, hint: 'Barang tidak ditemukan', icon: SearchX },
     ];
 
@@ -100,10 +93,6 @@ export function QcHandoverLanes({
 
             {lane === 'SC' ? (
                 <QcScHandoverView {...stockControl} />
-            ) : lane === 'REQC' ? (
-                <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
-                    <ReQcReturnView tickets={reQcTickets} staff={staff} canAct={canReturnFromQc(currentRole)} />
-                </div>
             ) : lane === 'INVESTIGATION' ? (
                 <div className="px-6 pt-6 pb-6 max-w-7xl mx-auto">
                     <QcInvestigationTab active={investigationsActive} closed={investigationsClosed} currentRole={currentRole} />

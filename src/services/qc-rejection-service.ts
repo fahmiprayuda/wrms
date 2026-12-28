@@ -20,6 +20,8 @@ type Tx = Prisma.TransactionClient;
 type Shipment = Prisma.ReturnShipmentGetPayload<object>;
 
 const CASE_LIMIT = 300;
+/** Kedatangan paket saja, tanpa putaran QC ulang. */
+const notReQc = { shipmentType: { not: 'RE_QC' } } satisfies Prisma.ReturnShipmentWhereInput;
 const person = { select: { name: true } } as const;
 
 /** Kunci manifest supaya scan terima dan Selesai Terima berjalan bergantian. Selalu sebelum mengunci RMA. */
@@ -59,8 +61,37 @@ export function createShipmentFromOrder(tx: Tx, o: Prisma.ReturnOrderGetPayload<
             qcReceivedById: o.qcReceivedById,
             qcReceiveMethod: o.qcReceiveMethod,
             qcReceiveManualReason: o.qcReceiveManualReason,
+            weightKg: o.weightKg,
+            warehouseHandoverAt: o.warehouseHandoverAt,
+            warehouseHandoverById: o.warehouseHandoverById,
+            warehouseHandoverManifestId: o.warehouseHandoverManifestId,
+            warehouseReceivedAt: o.warehouseReceivedAt,
+            warehouseReceivedById: o.warehouseReceivedById,
+            scValidationStatus: o.scValidationStatus,
+            scActualWeightKg: o.scActualWeightKg,
+            scActualQty: o.scActualQty,
+            scDiscrepancyNotes: o.scDiscrepancyNotes,
+            scNotes: o.scNotes,
+            scValidatedAt: o.scValidatedAt,
+            scValidatedById: o.scValidatedById,
+            scResolvedAt: o.scResolvedAt,
+            scResolvedById: o.scResolvedById,
         },
     });
+}
+
+/**
+ * Kedatangan pertama RMA, dibuat dulu untuk RMA lama yang belum punya. Hasil QC lama tanpa kedatangan ditautkan
+ * ke sana, supaya serah terima QC ulang ke SC tidak ikut terhitung untuk hasil lama itu.
+ */
+export async function ensureFirstArrival(tx: Tx, orderId: string): Promise<Shipment> {
+    const existing = await tx.returnShipment.findFirst({ where: { returnOrderId: orderId, ...notReQc }, orderBy: { shipmentSeq: 'asc' } });
+    const first = existing ?? (await createShipmentFromOrder(tx, await tx.returnOrder.findUniqueOrThrow({ where: { id: orderId } })));
+    await tx.inspectionRecord.updateMany({
+        where: { shipmentId: null, returnItem: { returnOrderId: orderId } },
+        data: { shipmentId: first.id },
+    });
+    return first;
 }
 
 async function ensureShipments(tx: Tx, manifestId: string): Promise<void> {
@@ -80,7 +111,7 @@ async function rejectShipment(
     const order = await tx.returnOrder.findUniqueOrThrow({
         where: { id: shipment.returnOrderId },
         include: {
-            shipments: { where: { id: { not: shipment.id }, qcHandoverAt: { not: null } }, orderBy: { qcHandoverAt: 'desc' } },
+            shipments: { where: { ...notReQc, id: { not: shipment.id }, qcHandoverAt: { not: null } }, orderBy: { qcHandoverAt: 'desc' } },
             returnItems: { select: { _count: { select: { inspectionRecords: true } } } },
         },
     });
@@ -163,7 +194,7 @@ async function removeArrival(tx: Tx, rejection: { id: string; arrivedShipmentId:
     if (rejection.arrivedShipmentId) {
         await tx.returnShipment.update({ where: { id: rejection.arrivedShipmentId }, data: { shipmentSeq: shipment.shipmentSeq } });
     }
-    const first = await tx.returnShipment.findFirst({ where: { returnOrderId: shipment.returnOrderId }, orderBy: { shipmentSeq: 'asc' } });
+    const first = await tx.returnShipment.findFirst({ where: { returnOrderId: shipment.returnOrderId, ...notReQc }, orderBy: { shipmentSeq: 'asc' } });
     await tx.returnOrder.update({
         where: { id: shipment.returnOrderId },
         data: first
@@ -359,7 +390,11 @@ export class QcRejectionService {
                 orderBy: { rejectedAt: 'desc' },
                 include: { shipment: { select: { qcHandoverAt: true } }, inputBy: person, resolvedBy: person },
             }),
-            prisma.returnShipment.findFirst({ where: { returnOrderId: orderId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+            prisma.returnShipment.findFirst({
+                where: { returnOrderId: orderId, ...notReQc },
+                orderBy: { createdAt: 'desc' },
+                select: { createdAt: true },
+            }),
         ]);
         if (!rejection) return null;
         const kind = rejectionAlertKind(rejection, lastArrival?.createdAt ?? null);

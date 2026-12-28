@@ -1,8 +1,13 @@
 import React from 'react';
 import { auth } from '@/lib/auth';
+import { resolveAuthenticatedUserId } from '@/lib/auth-helper';
+import { getPresence } from '@/lib/presence';
+import { prisma } from '@/lib/prisma';
 import { canHandleInstruction } from '@/lib/rl-instruction';
 import { PackerService } from '@/services/packer-service';
+import { PutawayService } from '@/services/putaway-service';
 import { RlInstructionService } from '@/services/rl-instruction-service';
+import { ReQcPickingPanel } from '@/components/reverse-logistic/re-qc-picking-panel';
 import { TicketTable } from '@/components/reverse-logistic/ticket-table';
 import { withPageAccess } from '@/components/ui/page-access';
 
@@ -14,11 +19,22 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 async function ScTicketsPage() {
-  const [session, tickets, staff] = await Promise.all([
+  const [session, tickets, staff, reQcTickets, officers] = await Promise.all([
     auth(),
     RlInstructionService.getScQueue(),
     PackerService.getPackerStaff(),
+    RlInstructionService.getReQcTickets(),
+    prisma.user.findMany({
+      where: { role: 'QC_INSPECTOR', isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, lastSeenAt: true },
+    }),
   ]);
+  const [userId, awbPackages] = await Promise.all([
+    resolveAuthenticatedUserId(session),
+    PutawayService.getAwbPackages(reQcTickets.flatMap((t) => t.awbs)),
+  ]);
+  const canAct = canHandleInstruction(session?.user?.role);
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto">
@@ -26,7 +42,15 @@ async function ScTicketsPage() {
         <h1 className="text-xl font-bold tracking-tight text-slate-900">Antrean Tiket SC</h1>
         <p className="text-xs text-slate-500 mt-1">Instruksi dari tim Reverse Logistic. Terima untuk dikerjakan, atau tolak dengan alasan.</p>
       </div>
-      <TicketTable tickets={tickets} mode="sc" canAct={canHandleInstruction(session?.user?.role)} packers={staff} />
+      {canAct && (
+        <ReQcPickingPanel
+          tickets={reQcTickets}
+          awbPackages={awbPackages}
+          officers={officers.map((o) => ({ id: o.id, name: o.name, presence: getPresence(o.lastSeenAt).label }))}
+          userId={userId ?? ''}
+        />
+      )}
+      <TicketTable tickets={tickets} mode="sc" canAct={canAct} packers={staff} />
     </div>
   );
 }

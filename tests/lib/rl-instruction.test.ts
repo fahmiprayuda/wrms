@@ -7,6 +7,8 @@ import {
     instructionInputSchema,
     nextExecutionStep,
     pickupDateProblem,
+    reQcHandoverSchema,
+    reQcIneligibleReason,
 } from '@/lib/rl-instruction';
 import { detectRepeatShipmentContext } from '@/services/handover-service';
 import { IMPORT_HEADERS, matchImportRow, parseImportRows } from '@/lib/rl-instruction-xlsx';
@@ -116,14 +118,13 @@ describe('matchImportRow (Issue #109)', () => {
 });
 
 describe('Eksekusi tiket oleh SC', () => {
-    const t = { type: 'RE_QC', status: 'IN_PROGRESS', sentToQcAt: null, qcDoneAt: null, returnedByQc: false, inStorage: true } as const;
+    const t = { type: 'RE_QC', status: 'IN_PROGRESS', sentToQcAt: null, inStorage: true } as const;
 
-    it('QC ulang: serahkan, tunggu, lalu terima kembali', () => {
-        expect(nextExecutionStep(t)).toBe('SEND_TO_QC');
+    it('QC ulang: ambil dari rak, lalu tunggu QC menyimpan hasilnya', () => {
+        expect(nextExecutionStep(t)).toBe('PICK_FOR_QC');
+        expect(nextExecutionStep({ ...t, status: 'OPEN' })).toBeNull();
         expect(nextExecutionStep({ ...t, sentToQcAt: new Date(), inStorage: false })).toBe('WAITING_QC');
-        const done = { ...t, sentToQcAt: new Date(), qcDoneAt: new Date() };
-        expect(nextExecutionStep(done)).toBe('WAITING_RETURN');
-        expect(nextExecutionStep({ ...done, returnedByQc: true })).toBe('RECEIVE_FROM_QC');
+        expect(nextExecutionStep({ ...t, status: 'DONE', sentToQcAt: new Date() })).toBeNull();
     });
 
     it('relokasi dan pengiriman hanya untuk barang di storage dan tiket yang sudah diterima', () => {
@@ -136,5 +137,29 @@ describe('Eksekusi tiket oleh SC', () => {
     it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {
         const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ id: 'i1', previousItemId: null, instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
         expect(context.suggestedShipmentType).toBe('EXCHANGE_REPLACEMENT');
+    });
+});
+
+describe('QC Ulang (Issue #113)', () => {
+    const stored = { graded: true, bin: { binType: 'KEEP_WH' }, position: { stage: 'STORED', label: 'WH-01' } } as const;
+
+    it('hanya untuk barang yang tersimpan di rak dan pernah dinilai', () => {
+        expect(reQcIneligibleReason(stored)).toBeNull();
+        expect(reQcIneligibleReason({ ...stored, graded: false })).toMatch(/belum pernah dinilai/);
+        expect(reQcIneligibleReason({ ...stored, bin: null })).toMatch(/tersimpan di rak/);
+        expect(reQcIneligibleReason({ ...stored, bin: { binType: 'OUTBOUND_STAGING' } })).toMatch(/tersimpan di rak/);
+        expect(reQcIneligibleReason({ ...stored, position: { stage: 'WAITING_PUTAWAY', label: 'Menunggu Putaway' } })).toMatch(/Menunggu Putaway/);
+    });
+
+    it('serah terima butuh hasil scan, atau alasan bila barcode rusak', () => {
+        const send = (...items: object[]) => reQcHandoverSchema.safeParse({ receiverId: 'qc', items }).success;
+        const scanned = { ticketId: 't1', method: 'SCAN', scannedCode: 'RMA1' };
+        expect(send(scanned)).toBe(true);
+        expect(send({ ...scanned, scannedCode: undefined })).toBe(false);
+        expect(send({ ticketId: 't1', method: 'MANUAL', manualReason: ' abc ' })).toBe(false);
+        expect(send({ ticketId: 't1', method: 'MANUAL', manualReason: 'label sobek' })).toBe(true);
+        expect(send()).toBe(false);
+        expect(send(scanned, scanned)).toBe(false);
+        expect(reQcHandoverSchema.safeParse({ receiverId: '', items: [scanned] }).success).toBe(false);
     });
 });

@@ -4,6 +4,7 @@ import { effectiveWeightKg } from '@/lib/sc-checklist';
 import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder, RmaRejectionCase } from '@/types/views';
 import { CUSTODY_EVENT_LABELS, custodyDetail } from '@/lib/investigation';
+import { arrivalLabel, isReQcRound, itemOfForm, qcFormName, recordOfForm } from '@/lib/qc-form-name';
 import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import React, { useState } from 'react';
 import { koliLabel } from '@/constants/koli';
@@ -50,20 +51,11 @@ function formatDateTime(val?: string | Date | null) {
   });
 }
 
-function getShipmentLabel(shipmentType?: string, seq?: number) {
-  if (!shipmentType || shipmentType === 'MAIN') return 'Main';
-  if (shipmentType === 'RETURN_FROM_SC') return `Return from SC #${seq || 2}`;
-  if (shipmentType === 'RETURN_FROM_MP') return `Return from MP #${seq || 2}`;
-  if (shipmentType === 'EXCHANGE_REPLACEMENT') return `Exchange #${seq || 2}`;
-  return `Follow-up #${seq || 2}`;
-}
-
 export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: RmaDetailClientViewProps) {
   const router = useRouter();
   const canOpenQc = useCanOpenPage('/inspection');
   const [selectedQcModal, setSelectedQcModal] = useState<{
     formTitle: string;
-    shipmentLabel: string;
     record: RmaDetailOrder['returnItems'][number]['inspectionRecords'][number] | null;
     shipment: RmaDetailOrder['shipments'][number] | null;
   } | null>(null);
@@ -73,13 +65,9 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
   const dispositionActions = firstItem?.dispositionActions || [];
   const shipments = order.shipments || [];
 
-  const getRecordForShipment = (shipmentId?: string | null) => {
-    if (!shipmentId) return allInspectionRecords[0] || null;
-    return (
-      allInspectionRecords.find((r) => r.shipmentId === shipmentId) ||
-      (shipments.length === 1 ? allInspectionRecords[0] : null)
-    );
-  };
+  const recordFor = (sh: RmaDetailOrder['shipments'][number]) => recordOfForm(itemOfForm(order.returnItems, sh), sh);
+  const activeReQc = order.returnItems.flatMap((i) => i.instructions)[0];
+  const formItem = selectedQcModal ? (itemOfForm(order.returnItems, selectedQcModal.shipment) ?? firstItem) : firstItem;
 
   // Susun daftar checkpoint secara kronologis tanpa duplikasi
   interface TimelineStep {
@@ -98,11 +86,24 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
   const timelineSteps: TimelineStep[] = [];
 
   if (shipments.length > 0) {
-    shipments.forEach((sh, idx) => {
-      const seqLabel = getShipmentLabel(sh.shipmentType, sh.shipmentSeq || idx + 1);
-      const rec = getRecordForShipment(sh.id);
+    shipments.forEach((sh) => {
+      const seqLabel = arrivalLabel(sh);
+      const rec = recordFor(sh);
+      const isReQc = isReQcRound(sh);
 
-      timelineSteps.push({
+      timelineSteps.push(isReQc ? {
+        key: `re-qc-${sh.id}`,
+        title: `Diserahkan SC ke QC (${seqLabel})`,
+        timestamp: sh.handoverAt,
+        actorLabel: 'Diserahkan oleh',
+        actorName: sh.receivedBy?.name || 'Stock Control',
+        extra: [
+          sh.rlInstruction?.reQcSentManifest?.manifestNumber,
+          sh.rlInstruction?.reason && `Alasan RL: ${sh.rlInstruction.reason}`,
+        ].filter(Boolean).join(' • ') || undefined,
+        icon: <RotateCcw className="w-3.5 h-3.5 text-blue-600" />,
+        dotColor: 'border-blue-300 bg-blue-50',
+      } : {
         key: `wh-${sh.id}`,
         title: `Diterima WH Return (${seqLabel})`,
         timestamp: sh.handoverAt || order.receivedAt,
@@ -117,7 +118,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
         dotColor: 'border-amber-300 bg-amber-50',
       });
 
-      if (sh.qcHandoverAt) {
+      if (sh.qcHandoverAt && !isReQc) {
         timelineSteps.push({
           key: `qch-${sh.id}`,
           title: `Diserahkan ke QC (${seqLabel})`,
@@ -141,7 +142,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
           title: `Divalidasi Masuk QC (${seqLabel})`,
           timestamp: sh.qcReceivedAt,
           actorLabel: 'Diterima oleh',
-          actorName: sh.qcReceivedBy?.name || order.qcReceivedBy?.name || 'Petugas QC',
+          actorName: sh.qcReceivedBy?.name || (!isReQc && order.qcReceivedBy?.name) || 'Petugas QC',
           icon: <PackageCheck className="w-3.5 h-3.5 text-[#0A66C2]" />,
           dotColor: 'border-sky-300 bg-sky-50',
         });
@@ -408,12 +409,14 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
       </div>
 
       {/* Alert QC Ulang jika aktif */}
-      {order.needsReQc && (
+      {(order.needsReQc || activeReQc) && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
           <RotateCcw className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div>
-            <span className="font-bold">Re-QC Required: </span>
-            <span>{order.reQcReason || 'Flagged for re-inspection.'}</span>
+            <span className="font-bold">
+              {activeReQc ? `QC Ulang diminta RL, ${activeReQc.sentToQcAt ? 'barang di QC' : 'barang belum diserahkan SC'}: ` : 'Re-QC Required: '}
+            </span>
+            <span>{activeReQc?.reason || order.reQcReason || 'Flagged for re-inspection.'}</span>
           </div>
         </div>
       )}
@@ -486,50 +489,10 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
               </div>
               <dd className="space-y-1.5">
                 {(() => {
-                  // Gabungkan semua InspectionRecord (urut kronologis lama -> baru) + shipment yang belum di-QC
-                  const chronologicalRecords = [...allInspectionRecords].sort(
-                    (a, b) =>
-                      new Date(a.inspectedAt).getTime() - new Date(b.inspectedAt).getTime()
-                  );
-
-                  const recordEntries = chronologicalRecords.map((rec, idx) => {
-                    const matchedShipment = shipments.find((s) => s.id === rec.shipmentId) || null;
-                    const label = matchedShipment
-                      ? getShipmentLabel(matchedShipment.shipmentType, matchedShipment.shipmentSeq)
-                      : shipments.length <= 1
-                        ? 'Utama'
-                        : 'QC Ulang';
-                    return {
-                      key: `rec-${rec.id}`,
-                      formTitle: `Form QC ${idx + 1}`,
-                      shipmentLabel: label,
-                      record: rec,
-                      shipment: matchedShipment,
-                    };
-                  });
-
-                  const uninspectedShipments = shipments
-                    .filter((sh) => !getRecordForShipment(sh.id))
-                    .map((sh, idx) => ({
-                      key: `pending-${sh.id}`,
-                      formTitle: `Form QC ${recordEntries.length + idx + 1}`,
-                      shipmentLabel: getShipmentLabel(sh.shipmentType, sh.shipmentSeq),
-                      record: null,
-                      shipment: sh,
-                    }));
-
                   const entries =
-                    recordEntries.length > 0 || uninspectedShipments.length > 0
-                      ? [...recordEntries, ...uninspectedShipments]
-                      : [
-                          {
-                            key: 'pending-legacy',
-                            formTitle: 'Form QC 1',
-                            shipmentLabel: 'Utama',
-                            record: null,
-                            shipment: null,
-                          },
-                        ];
+                    shipments.length > 0
+                      ? shipments.map((sh) => ({ key: sh.id, formTitle: qcFormName(sh), record: recordFor(sh), shipment: sh }))
+                      : [{ key: 'legacy', formTitle: qcFormName(), record: allInspectionRecords[0] ?? null, shipment: null }];
 
                   return entries.map((entry) => (
                     <button
@@ -538,21 +501,13 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                       onClick={() =>
                         setSelectedQcModal({
                           formTitle: entry.formTitle,
-                          shipmentLabel: entry.shipmentLabel,
                           record: entry.record,
                           shipment: entry.shipment,
                         })
                       }
                       className="w-full text-left flex items-center justify-between gap-2 p-2 rounded border border-slate-200 hover:border-[#0A66C2] hover:bg-blue-50/40 transition-colors cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
-                        <span className="text-[#0A66C2] font-semibold">
-                          {entry.formTitle}
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          ({entry.shipmentLabel})
-                        </span>
-                      </span>
+                      <span className="font-semibold text-[#0A66C2]">{entry.formTitle}</span>
                       <span className="inline-flex items-center gap-1.5">
                         {entry.record ? (
                           entry.record.qcCategoryLabel || entry.record.qcActionLabel ? (
@@ -649,7 +604,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
               <div className="flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#0A66C2]" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  QC Result — {selectedQcModal.formTitle} ({selectedQcModal.shipmentLabel})
+                  QC Result — {selectedQcModal.formTitle}
                 </h3>
               </div>
               <button
@@ -679,19 +634,19 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Product Name</dt>
                   <dd className="col-span-2 font-semibold text-slate-900">
-                    {firstItem?.productName || '—'}
+                    {formItem?.productName || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Quantity</dt>
                   <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                    {firstItem?.quantity ?? '—'}
+                    {formItem?.quantity ?? '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">SKU</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
-                    {firstItem?.sku || '—'}
+                    {formItem?.sku || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
@@ -704,7 +659,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
 
               {!selectedQcModal.record ? (
                 <div className="p-6 text-center rounded-md border border-dashed border-slate-300 text-slate-500">
-                  This arrival has not been inspected by QC yet.
+                  This form has not been filled by QC yet.
                 </div>
               ) : (
                 <div className="space-y-4">

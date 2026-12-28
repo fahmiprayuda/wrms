@@ -54,7 +54,7 @@ async function DashboardPage() {
   const { today, arrivals, flow, qcProgress, storage } = await DashboardService.getDaily();
   const { merchant, customer, other } = flow.shipOut;
   const qcDone = qcProgress.reduce((n, p) => n + p.done, 0);
-  const { waitingReceipt, pending, carriedOver, waitingReturn } = flow.qc;
+  const { waitingReceipt, pending, carriedOver } = flow.qc;
   const qcTotal = qcDone + pending;
   const qcPercent = qcTotal > 0 ? Math.floor((qcDone / qcTotal) * 100) : 0;
   const dateLabel = new Date(`${today}T00:00:00Z`).toLocaleDateString('id-ID', { dateStyle: 'full', timeZone: 'UTC' });
@@ -96,7 +96,7 @@ async function DashboardPage() {
           title="Sedang di QC"
           value={flow.inQc}
           unit="barang"
-          detail={`Waiting Approve ${waitingReceipt} · Pending ${pending}${waitingReturn > 0 ? ` · Kembali ke SC ${waitingReturn}` : ''}`}
+          detail={`Waiting Approve ${waitingReceipt} · Pending ${pending}`}
           href="/inventory?stage=QC"
           icon={ClipboardCheck}
         />

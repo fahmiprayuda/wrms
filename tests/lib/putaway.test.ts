@@ -168,7 +168,7 @@ describe('isWaitingPutaway', () => {
         dispositionActions: [],
         inspectionRecords: [{ shipment: { warehouseReceivedAt: at(2) } }],
         returnOrder: { warehouseReceivedAt: at(2) },
-        activeReQc: false,
+        atReQc: false,
         blocked: false,
     };
     const rack = { binType: 'KEEP_LOG' };
@@ -195,7 +195,7 @@ describe('isWaitingPutaway', () => {
     it('melewatkan ship-out, sudah keluar, QC ulang, dan investigasi', () => {
         expect(isWaitingPutaway({ ...item, packingStatus: 'PENDING_PACKING' })).toBe(false);
         expect(isWaitingPutaway({ ...item, outboundReleasedAt: at(3) })).toBe(false);
-        expect(isWaitingPutaway({ ...item, activeReQc: true })).toBe(false);
+        expect(isWaitingPutaway({ ...item, atReQc: true })).toBe(false);
         expect(isWaitingPutaway({ ...item, blocked: true })).toBe(false);
     });
 });

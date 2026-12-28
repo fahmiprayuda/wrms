@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { deniedMessage } from '@/lib/permissions';
 import { formatKg } from '@/lib/surat-jalan';
@@ -58,7 +59,7 @@ function DiscrepancyCard({
     return (
         <form onSubmit={submit} className="bg-white rounded-lg border border-rose-200 p-4 space-y-3 text-xs">
             <div className="space-y-1">
-                <p className="font-mono font-bold text-slate-900">{order.rmaNumber}</p>
+                <p className="font-mono font-bold text-slate-900">{order.rmaNumber}{order.isReQc && <ReQcTag />}</p>
                 <p className="text-rose-800">{order.discrepancyNotes}</p>
                 <ScNote note={order.scNotes} />
                 <ul className="text-slate-700">
