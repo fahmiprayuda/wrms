@@ -82,7 +82,7 @@ it('status RMA hanya mundur bila belum dinilai dan tidak ada kedatangan lain di 
 it('barang yang ditolak QC berposisi Investigasi sampai diserahkan lagi', () => {
     const item = {
         packingStatus: 'NOT_APPLICABLE', reconciliationStatus: 'NOT_APPLICABLE', bin: null, graded: false,
-        waitingPutaway: false, investigationStatus: null, reQc: null, rejectedByQc: true,
+        waitingPutaway: false, investigationStatus: null, reQcAtQc: null, rejectedByQc: true,
     };
     expect(getItemPosition({ ...item, sentToQc: false }).stage).toBe('INVESTIGATION');
     expect(getItemPosition({ ...item, sentToQc: true }).stage).toBe('QC');

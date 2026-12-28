@@ -1,6 +1,7 @@
 /** Slip hasil QC yang tersimpan, dicetak dari QC Result dan form QC. */
 import { generateBarcodeSvgString } from '@/lib/barcode';
 import { describeChecks, destinationLabel, type StoredChecks } from '@/lib/qc-form';
+import { qcFormName, type ArrivalRef } from '@/lib/qc-form-name';
 
 export interface QcSlip extends StoredChecks {
   grade: string;
@@ -10,7 +11,7 @@ export interface QcSlip extends StoredChecks {
   notes?: string | null;
   inspectedAt: string | Date;
   inspector?: { name: string } | null;
-  shipment?: { shipmentType: string; shipmentSeq: number } | null;
+  shipment?: ArrivalRef | null;
   item: { sku: string; productName: string; quantity: number };
   order: { rmaNumber: string; orderItemId?: string | null; notes?: string | null };
 }
@@ -25,23 +26,6 @@ export function formatInspectedAt(val?: string | Date | null) {
     minute: '2-digit',
     timeZone: 'Asia/Jakarta',
   });
-}
-
-export function arrivalLabel(shipment?: { shipmentType: string; shipmentSeq: number } | null) {
-  if (!shipment) return 'Main';
-  if (shipment.shipmentType === 'RETURN_FROM_SC') {
-    return `Return from SC #${shipment.shipmentSeq}`;
-  }
-  if (shipment.shipmentType === 'RETURN_FROM_MP') {
-    return `Return from MP #${shipment.shipmentSeq}`;
-  }
-  if (shipment.shipmentType === 'EXCHANGE_REPLACEMENT') {
-    return `Exchange #${shipment.shipmentSeq}`;
-  }
-  if (shipment.shipmentType === 'SUPPLEMENTARY') {
-    return `Follow-up #${shipment.shipmentSeq}`;
-  }
-  return 'Main';
 }
 
 export function printQcResultSlip(record: QcSlip) {
@@ -59,7 +43,6 @@ export function printQcResultSlip(record: QcSlip) {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
-  const arrival = arrivalLabel(record.shipment);
   const inspectedAtText = formatInspectedAt(record.inspectedAt);
 
   const htmlContent = `
@@ -91,7 +74,7 @@ export function printQcResultSlip(record: QcSlip) {
       <div class="header">
         <div>
           <div class="title">Hasil Pemeriksaan QC (QC Result)</div>
-          <div class="subtitle">Kedatangan: ${escapeHtml(arrival)} • ${escapeHtml(inspectedAtText)}</div>
+          <div class="subtitle">${escapeHtml(qcFormName(record.shipment))} • ${escapeHtml(inspectedAtText)}</div>
         </div>
         <div>${barcodeSvg}</div>
       </div>

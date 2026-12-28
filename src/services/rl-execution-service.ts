@@ -1,5 +1,4 @@
-/** Eksekusi fisik tiket instruksi RL oleh Stock Control (Issue #45). */
-import { settleOrderIfComplete } from '@/lib/order-settlement';
+/** Eksekusi fisik tiket instruksi RL oleh Stock Control (Issue #45, #113). */
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -7,15 +6,23 @@ import {
     canHandleInstruction,
     executeInstructionSchema,
     handToPackerSchema,
+    pickingMissingSchema,
     reQcHandoverSchema,
-    canReturnFromQc,
     nextExecutionStep,
     type NextStep,
 } from '@/lib/rl-instruction';
 import { generateHandoverManifestNumber } from '@/constants/rma';
+import { arrivalsOnly } from '@/lib/qc-form-name';
+import { pickProblem } from '@/lib/re-qc-picking';
+import { lockOrdersOfItems } from '@/lib/row-lock';
+import { awbsOf, isSameCode } from '@/lib/shared-awb';
 import { startOfWibDay } from '@/lib/wib';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
+import { openInvestigationWithinTx } from '@/services/investigation-service';
+import { positionInclude, positionOf } from '@/services/inventory-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
+import { ensureFirstArrival } from '@/services/qc-rejection-service';
+import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 import { SC_PACKER_NOTE } from '@/lib/surat-jalan';
 
 type Tx = Prisma.TransactionClient;
@@ -38,8 +45,6 @@ function assertStep(ticket: Ticket, expected: NextStep) {
         type: ticket.type,
         status: ticket.status,
         sentToQcAt: ticket.sentToQcAt,
-        qcDoneAt: ticket.qcDoneAt,
-        returnedByQc: Boolean(ticket.reQcReturnManifestId),
         inStorage: Boolean(ticket.returnItem.currentBinId) && ticket.returnItem.packingStatus === 'NOT_APPLICABLE',
     });
     if (step !== expected) throw new Error(`${ticket.ticketNumber}: aksi ini tidak berlaku untuk tiket saat ini. ${STALE}`);
@@ -78,6 +83,22 @@ async function closeTicket(tx: Tx, ticket: Ticket, userId: string) {
     await audit(tx, ticket.returnItemId, 'RL_INSTRUCTION_DONE', { ticketNumber: ticket.ticketNumber }, userId);
 }
 
+/** Tiket beserta posisi barangnya, dibaca ulang setelah RMA terkunci. */
+async function loadPick(tx: Tx, ticketId: string) {
+    const ticket = await tx.rlInstruction.findUnique({ where: { id: ticketId }, include: { returnItem: { include: positionInclude } } });
+    if (!ticket) throw new Error('Tiket tidak ditemukan.');
+    const { returnItem: item } = ticket;
+    const problem = pickProblem({ ...ticket, position: positionOf(item) });
+    if (problem) throw new Error(`${item.returnOrder.rmaNumber}: ${problem}`);
+    return { ticket, item, rmaNumber: item.returnOrder.rmaNumber };
+}
+
+/** Kunci RMA dari tiket-tiket ini. Urutannya tetap, jadi dua petugas yang menyerahkan bersamaan berjalan bergantian. */
+async function lockTicketOrders(tx: Tx, ticketIds: string[]) {
+    const tickets = await tx.rlInstruction.findMany({ where: { id: { in: ticketIds } }, select: { returnItemId: true } });
+    await lockOrdersOfItems(tx, tickets.map((t) => t.returnItemId));
+}
+
 export class RlExecutionService {
     static async execute(ticketId: string, input: unknown, userId: string, role?: string | null) {
         if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
@@ -85,21 +106,12 @@ export class RlExecutionService {
 
         return await prisma.$transaction(async (tx) => {
             const ticket = await loadTicket(tx, ticketId);
-            const item = ticket.returnItem;
-
-            if (command.action === 'RELOCATE') {
-                assertStep(ticket, 'RELOCATE');
-                if (command.binCode.toLowerCase() !== ticket.destinationBin?.code.toLowerCase()) {
-                    throw new Error(`Bin tidak sesuai. Tiket ini meminta bin ${ticket.destinationBin?.code ?? '-'}.`);
-                }
-                await moveToBin(tx, ticket, command.binCode, userId);
-                await closeTicket(tx, ticket, userId);
-            } else {
-                assertStep(ticket, 'RECEIVE_FROM_QC');
-                await moveToBin(tx, ticket, command.binCode, userId);
-                await closeTicket(tx, ticket, userId);
-                await settleOrderIfComplete(tx, item.returnOrderId, userId, 'QC ulang selesai dan barang tersimpan');
+            assertStep(ticket, 'RELOCATE');
+            if (command.binCode.toLowerCase() !== ticket.destinationBin?.code.toLowerCase()) {
+                throw new Error(`Bin tidak sesuai. Tiket ini meminta bin ${ticket.destinationBin?.code ?? '-'}.`);
             }
+            await moveToBin(tx, ticket, command.binCode, userId);
+            await closeTicket(tx, ticket, userId);
             return ticket.ticketNumber;
         });
     }
@@ -134,98 +146,103 @@ export class RlExecutionService {
         }, { timeout: 30_000 });
     }
 
-    /** QC ulang dua arah: SC menyerahkan ke QC, atau QC mengembalikan ke SC. */
+    /**
+     * SC menyerahkan barang QC ulang yang sudah diambil dari rak ke QC (Issue #113). Setiap barang membuka satu
+     * putaran QC ulang; sejak itu alurnya sama dengan paket yang baru datang.
+     */
     static async handoverReQc(input: unknown, userId: string, role?: string | null) {
-        const data = reQcHandoverSchema.parse(input);
-        const toQc = data.direction === 'SC_TO_QC';
-        if (toQc ? !canHandleInstruction(role) : !canReturnFromQc(role)) {
-            throw new Error(toQc ? FORBIDDEN : 'Hanya tim QC yang dapat menyerahkan hasil QC ulang.');
-        }
-        const now = new Date();
+        if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
+        const { items: picks, receiverId, notes } = reQcHandoverSchema.parse(input);
 
         return await prisma.$transaction(async (tx) => {
-            const receiver = await tx.user.findUnique({ where: { id: data.receiverId }, select: { isActive: true } });
-            if (!receiver?.isActive) throw new Error('Petugas penerima tidak ditemukan atau tidak aktif.');
+            const receiver = await tx.user.findUnique({ where: { id: receiverId }, select: { isActive: true, role: true } });
+            if (!receiver?.isActive || receiver.role !== 'QC_INSPECTOR') throw new Error('Penerima harus petugas QC yang aktif.');
 
-            const tickets: Ticket[] = [];
-            for (const id of new Set(data.ticketIds)) {
-                const ticket = await loadTicket(tx, id);
-                assertStep(ticket, toQc ? 'SEND_TO_QC' : 'WAITING_RETURN');
-                tickets.push(ticket);
-            }
-
+            await lockTicketOrders(tx, picks.map((p) => p.ticketId));
+            const now = new Date();
             await lockSequence(tx, 'RQC');
             const countToday = await tx.reQcManifest.count({ where: { createdAt: { gte: startOfWibDay(now) } } });
             const manifest = await tx.reQcManifest.create({
                 data: {
                     manifestNumber: generateHandoverManifestNumber('RQC', countToday),
-                    direction: data.direction,
+                    direction: 'SC_TO_QC',
                     handedOverById: userId,
-                    receivedById: data.receiverId,
-                    notes: data.notes || null,
+                    receivedById: receiverId,
+                    notes: notes || null,
                 },
             });
 
-            for (const ticket of tickets) {
-                const item = ticket.returnItem;
-                if (toQc) {
-                    if (!item.currentGrade) {
-                        throw new Error(`${ticket.ticketNumber}: barang belum pernah di-QC, jadi belum bisa QC ulang.`);
-                    }
-                    if (item.packerHandoverManifestId) {
-                        throw new Error(`${ticket.ticketNumber}: barang sudah diserahkan ke Packer.`);
-                    }
-                }
-                // Syarat di klausa update supaya satu tiket tidak diserahkan dua kali.
-                const { count } = await tx.rlInstruction.updateMany({
-                    where: {
-                        id: ticket.id,
-                        status: 'IN_PROGRESS',
-                        ...(toQc ? { sentToQcAt: null } : { reQcReturnManifestId: null }),
-                    },
-                    data: toQc
-                        ? { sentToQcAt: now, reQcSentManifestId: manifest.id }
-                        : { reQcReturnManifestId: manifest.id },
-                });
-                if (count === 0) throw new Error(STALE);
+            for (const pick of picks) {
+                const { ticket, item, rmaNumber } = await loadPick(tx, pick.ticketId);
+                const { returnOrderId } = item;
+                await ensureFirstArrival(tx, returnOrderId);
+                const shipments = await tx.returnShipment.findMany({ where: { returnOrderId }, orderBy: { shipmentSeq: 'asc' } });
 
-                if (toQc) {
-                    if (item.currentBinId) {
-                        await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
-                        await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
+                if (pick.method === 'SCAN') {
+                    if (![rmaNumber, ...awbsOf(item.returnOrder)].some((code) => isSameCode(code, pick.scannedCode!))) {
+                        throw new Error(`Kode scan "${pick.scannedCode}" tidak cocok dengan ${rmaNumber}.`);
                     }
-                    await tx.returnOrder.update({
-                        where: { id: item.returnOrderId },
-                        data: { needsReQc: true, reQcReason: `${ticket.ticketNumber}: ${ticket.reason ?? 'QC ulang dari RL'}` },
-                    });
+                    await assertNotSharedAwb(tx, pick.scannedCode!, rmaNumber);
                 }
+
+                // Syarat di klausa update supaya tiket yang baru dibatalkan RL tidak ikut terserahkan.
+                const { count } = await tx.rlInstruction.updateMany({
+                    where: { id: ticket.id, status: 'IN_PROGRESS', sentToQcAt: null },
+                    data: { sentToQcAt: now, reQcSentManifestId: manifest.id },
+                });
+                if (count === 0) throw new Error(`${rmaNumber}: ${STALE}`);
+
+                if (item.currentBinId) {
+                    await releaseBinWithinTx(tx, item.currentBinId, item.quantity);
+                    await tx.returnItem.update({ where: { id: item.id }, data: { currentBinId: null } });
+                }
+
+                const lastArrival = arrivalsOnly(shipments).at(-1)!;
+                const reQcSeq = Math.max(...shipments.map((s) => s.reQcSeq)) + 1;
+                await tx.returnShipment.create({
+                    data: {
+                        returnOrderId,
+                        shipmentType: 'RE_QC',
+                        shipmentSeq: lastArrival.shipmentSeq,
+                        reQcSeq,
+                        rlInstructionId: ticket.id,
+                        trackingNumber: lastArrival.trackingNumber,
+                        courierName: lastArrival.courierName,
+                        handoverAt: now,
+                        qcHandoverAt: now,
+                        receivedById: userId,
+                    },
+                });
                 await audit(
                     tx,
                     item.id,
-                    toQc ? 'RE_QC_SENT_TO_QC' : 'RE_QC_RETURNED_TO_SC',
-                    { ticketNumber: ticket.ticketNumber, manifestNumber: manifest.manifestNumber },
+                    'RE_QC_SENT_TO_QC',
+                    {
+                        ticketNumber: ticket.ticketNumber,
+                        manifestNumber: manifest.manifestNumber,
+                        reQcSeq,
+                        binCode: item.currentBin?.code ?? null,
+                        receiveMethod: pick.method,
+                        scannedCode: pick.method === 'SCAN' ? pick.scannedCode! : null,
+                        manualReason: pick.method === 'MANUAL' ? pick.manualReason! : null,
+                    },
                     userId
                 );
             }
-            return { id: manifest.id, manifestNumber: manifest.manifestNumber };
-        }, { timeout: 30_000 });
+            return { id: manifest.id, manifestNumber: manifest.manifestNumber, count: picks.length };
+        }, { timeout: 60_000 });
     }
 
-    /** Barang yang selesai QC ulang dan menunggu diserahkan QC ke Stock Control. */
-    static async getReQcAwaitingReturn() {
-        return await prisma.rlInstruction.findMany({
-            where: { type: 'RE_QC', status: 'IN_PROGRESS', qcDoneAt: { not: null }, reQcReturnManifestId: null },
-            orderBy: { qcDoneAt: 'asc' },
-            include: {
-                returnItem: {
-                    select: {
-                        sku: true,
-                        productName: true,
-                        quantity: true,
-                        returnOrder: { select: { rmaNumber: true } },
-                    },
-                },
-            },
+    /** Barang tidak ada di rak saat mau diambil. Tiketnya menunggu hasil pencarian, barang lain tetap jalan. */
+    static async reportMissingAtPicking(ticketId: string, input: unknown, userId: string, role?: string | null) {
+        if (!canHandleInstruction(role)) throw new Error(FORBIDDEN);
+        const { notes } = pickingMissingSchema.parse(input);
+
+        return await prisma.$transaction(async (tx) => {
+            await lockTicketOrders(tx, [ticketId]);
+            const { item, rmaNumber } = await loadPick(tx, ticketId);
+            await openInvestigationWithinTx(tx, { returnItemId: item.id, source: 'PICKING', notes, openedById: userId });
+            return { rmaNumber };
         });
     }
 }

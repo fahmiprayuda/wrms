@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { clsx } from 'clsx';
 import { PrintLink } from '@/components/surat-jalan/print-link';
+import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { formatKg } from '@/lib/surat-jalan';
 import type { WarehouseManifestView } from '@/types/views';
@@ -65,6 +66,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                         <Link href={`/rma/${encodeURIComponent(r.rmaNumber)}`} className="font-mono font-bold text-[#0A66C2] hover:underline">
                           {r.rmaNumber}
                         </Link>
+                        {r.isReQc && <ReQcTag />}
                         {r.held && <span className="ml-2 font-semibold text-rose-700">Ditahan saat checklist</span>}
                       </td>
                       <td className="py-2 px-4">

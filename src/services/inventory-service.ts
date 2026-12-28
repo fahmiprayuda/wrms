@@ -23,7 +23,9 @@ export const positionInclude = {
             qcReceivedAt: true,
             warehouseReceivedAt: true,
             qcRejections: { where: { status: 'OPEN' }, select: { id: true } },
+            // Putaran QC ulang bukan paket yang datang; posisinya dibaca dari tiketnya.
             shipments: {
+                where: { shipmentType: { not: 'RE_QC' } },
                 orderBy: { shipmentSeq: 'asc' },
                 select: {
                     trackingNumber: true,
@@ -43,10 +45,10 @@ export const positionInclude = {
         select: { shipment: { select: { warehouseReceivedAt: true } } },
     },
     dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true, actionType: true } },
-    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true } },
+    investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true, source: true } },
     instructions: {
         where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
-        select: { type: true, ticketNumber: true, sentToQcAt: true, qcDoneAt: true, reQcReturnManifestId: true },
+        select: { type: true, ticketNumber: true, sentToQcAt: true, reQcShipment: { select: { qcReceivedAt: true } } },
     },
 } satisfies Prisma.ReturnItemInclude;
 
@@ -62,8 +64,11 @@ function arrivalOf(item: PositionedItem) {
     };
 }
 
+/** Tiket QC ulang yang barangnya sudah diserahkan ke QC dan belum dinilai. */
+const reQcAtQcOf = (item: PositionedItem) => item.instructions.find((t) => t.type === 'RE_QC' && t.sentToQcAt);
+
 export function positionOf(item: PositionedItem) {
-    const ticket = item.instructions[0];
+    const atQc = reQcAtQcOf(item);
     return getItemPosition({
         packingStatus: item.packingStatus,
         reconciliationStatus: item.outboundReconciliationStatus,
@@ -73,14 +78,11 @@ export function positionOf(item: PositionedItem) {
         rejectedByQc: item.returnOrder.qcRejections.length > 0,
         waitingPutaway: isWaitingPutaway({
             ...item,
-            activeReQc: ticket?.type === 'RE_QC',
+            atReQc: Boolean(atQc),
             blocked: item.investigations.length > 0,
         }),
         investigationStatus: item.investigations[0]?.status ?? packageCaseStatus(item, item.returnOrder.shipments),
-        reQc:
-            ticket?.type === 'RE_QC'
-                ? { sentToQcAt: ticket.sentToQcAt, qcDoneAt: ticket.qcDoneAt, returnedByQc: Boolean(ticket.reQcReturnManifestId) }
-                : null,
+        reQcAtQc: atQc ? { received: Boolean(atQc.reQcShipment?.qcReceivedAt) } : null,
     });
 }
 
@@ -135,17 +137,18 @@ export class InventoryService {
             }),
         ]);
         return [
-            ...items.map((item) => ({
-                stage: positionOf(item).stage,
-                qcReceivedAt: arrivalOf(item).qcReceivedAt,
-                reQc: item.instructions[0]?.type === 'RE_QC' ? item.instructions[0] : null,
-                instructionType: item.instructions[0]?.type ?? null,
-                dispositionType: item.dispositionActions[0]?.actionType ?? null,
-            })),
+            ...items.map((item) => {
+                const atQc = reQcAtQcOf(item);
+                return {
+                    stage: positionOf(item).stage,
+                    qcReceivedAt: atQc ? (atQc.reQcShipment?.qcReceivedAt ?? null) : arrivalOf(item).qcReceivedAt,
+                    instructionType: item.instructions[0]?.type ?? null,
+                    dispositionType: item.dispositionActions[0]?.actionType ?? null,
+                };
+            }),
             ...ordersWithoutItems.map((order) => ({
                 stage: stageWithoutItems(order),
                 qcReceivedAt: order.qcReceivedAt,
-                reQc: null,
                 instructionType: null,
                 dispositionType: null,
             })),

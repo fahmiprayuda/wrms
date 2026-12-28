@@ -77,6 +77,9 @@ const pendingWhere = (now?: Date) => ({
     qcReceivedAt: null,
 });
 
+/** Putaran QC ulang bukan paket yang datang dari kurir (Issue #113). */
+const arrivalWhere = { shipmentType: { not: 'RE_QC' as const } };
+
 const legacyWhere = { isHandoverComplete: true, shipments: { none: {} } };
 
 /** Batas query [gte, lt) dalam UTC untuk rentang tanggal WIB yang inklusif. */
@@ -101,7 +104,7 @@ export class InboundRegisterService {
     static async countPending(now?: Date): Promise<number> {
         const where = pendingWhere(now);
         const [shipments, legacy] = await Promise.all([
-            prisma.returnShipment.count({ where: { ...where, ...notRejected } }),
+            prisma.returnShipment.count({ where: { ...where, ...arrivalWhere, ...notRejected } }),
             prisma.returnOrder.count({ where: { ...where, ...legacyWhere, status: 'RECEIVED' } }),
         ]);
         return shipments + legacy;
@@ -118,7 +121,7 @@ export class InboundRegisterService {
 
         const [shipments, legacyOrders, removed] = await Promise.all([
             prisma.returnShipment.findMany({
-                where: shipmentWhere,
+                where: { ...shipmentWhere, ...arrivalWhere },
                 include: {
                     returnOrder: { select: { rmaNumber: true } },
                     handoverManifest: manifestSelect,

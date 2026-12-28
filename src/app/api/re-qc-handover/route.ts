@@ -8,7 +8,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const data = await RlExecutionService.handoverReQc(await req.json(), user.userId, user.role);
-    return NextResponse.json({ message: `Manifest ${data.manifestNumber} dibuat.`, data }, { status: 201 });
+    return NextResponse.json({ message: `${data.count} barang diserahkan ke QC, surat jalan ${data.manifestNumber}.`, data }, { status: 201 });
   } catch (error) {
     console.error('Error creating re-QC handover:', error);
     return errorResponse(error, 'Gagal membuat serah terima QC ulang.');

@@ -23,6 +23,8 @@ interface FormProps {
     owner?: string | null;
     shipmentSeq?: number;
     categories?: string[];
+    /** Isi form sebagai putaran QC ulang pertama. */
+    reQc?: boolean;
 }
 
 function renderForm(props: FormProps = {}) {
@@ -40,10 +42,11 @@ function renderForm(props: FormProps = {}) {
             }}
             item={item}
             shipment={
-                props.shipmentSeq
+                props.shipmentSeq || props.reQc
                     ? {
-                          id: `s${props.shipmentSeq}`, shipmentSeq: props.shipmentSeq, shipmentType: 'MAIN', trackingNumber: 'JNE1',
-                          courierName: 'JNE', koliCount: 1, handoverAt: new Date(),
+                          id: props.reQc ? 'round1' : `s${props.shipmentSeq}`, shipmentSeq: props.shipmentSeq ?? 1, reQcSeq: props.reQc ? 1 : 0,
+                          shipmentType: props.reQc ? 'RE_QC' : 'MAIN', trackingNumber: 'JNE1', courierName: 'JNE', koliCount: 1, handoverAt: new Date(),
+                          rlInstruction: props.reQc ? { ticketNumber: 'TKT-1', returnItemId: 'i1', reason: 'Merchant minta cek fungsi' } : null,
                       }
                     : null
             }
@@ -104,6 +107,18 @@ describe('ShipmentQcFormCard', () => {
         expect(screen.getByRole('progressbar', { name: 'Kelengkapan QC' })).toHaveAttribute('aria-valuenow', '8');
         expect(screen.getByText('Belum terisi: Catatan, Foto, Tujuan barang.')).toBeInTheDocument();
         expect(saveButton()).toBeDisabled();
+    });
+
+    it('QC ulang dibuka kosong, dengan alasan RL dan hasil QC terakhir sebagai pembanding', () => {
+        renderForm({ reQc: true, records: [{ ...record, inspectedAt: new Date('2026-12-01T03:00:00Z') }] });
+        expect(screen.getByText('Form QC 1 (QC Ulang)')).toBeInTheDocument();
+        expect(screen.getByLabelText('Qty fisik')).toHaveValue(null);
+        const comparison = within(screen.getByRole('region', { name: 'Pembanding QC ulang' }));
+        expect(comparison.getByText('Merchant minta cek fungsi')).toBeInTheDocument();
+        expect(comparison.getByText(/Hasil QC terakhir: Keep WH/)).toBeInTheDocument();
+        expect(comparison.getByText('Charger tidak ada.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Simpan hasil QC/ })).toBeDisabled();
+        expect(screen.queryByText('Jumlah Koli')).toBeNull();
     });
 
     it('Ringkasan Paket memuat data yang dicocokkan QC', () => {

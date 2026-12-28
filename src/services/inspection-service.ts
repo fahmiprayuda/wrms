@@ -4,10 +4,12 @@ import { completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completi
 import { canInspect, createInspectionSchema, gradeFromChecks, systemQuantityOf } from '@/lib/qc-form';
 import { MasterDataService } from '@/services/master-data-service';
 import { canReceiveForQc } from '@/lib/qc-rejection';
+import { awbsOf } from '@/lib/shared-awb';
 import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { isPackageMissing, packageCaseStatus } from '@/lib/investigation';
 import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
+import { arrivalLabel, isReQcRound, itemOfForm, qcFormName } from '@/lib/qc-form-name';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
@@ -68,9 +70,15 @@ export class InspectionService {
       const lock = getQcEditLock(item, order, validated.shipmentId);
       if (lock) throw new Error(`Hasil QC ${order.rmaNumber} (${item.sku}) terkunci. ${lock}`);
 
-      const received = validated.shipmentId
-        ? order.shipments.find((s) => s.id === validated.shipmentId)?.qcReceivedAt
-        : order.qcReceivedAt;
+      const shipment = order.shipments.find((s) => s.id === validated.shipmentId);
+      const isReQcForm = isReQcRound(shipment);
+      if (!shipment && order.shipments.some(isReQcRound)) {
+        throw new Error(`${order.rmaNumber} punya beberapa form QC. Pilih form yang mau disimpan.`);
+      }
+      if (isReQcForm && shipment?.rlInstruction?.returnItemId !== item.id) {
+        throw new Error(`${qcFormName(shipment)} bukan untuk barang ${item.sku}.`);
+      }
+      const received = shipment ? shipment.qcReceivedAt : order.qcReceivedAt;
       // Data lama yang sudah pernah dinilai bisa tidak punya catatan penerimaan.
       if (!received && item.inspectionRecords.length === 0) {
         throw new Error(`Paket ${order.rmaNumber} belum di-scan terima QC, jadi belum bisa dinilai.`);
@@ -99,7 +107,7 @@ export class InspectionService {
       const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
 
       // 2. Transisi status RMA via State Machine
-      const isReQc = order.needsReQc;
+      const isReQc = isReQcForm || order.needsReQc;
       const nextOrderStatus = RmaStateMachine.statusAfterInspection(order.status as RmaStatus, {
         isReQc,
         hasArrival: Boolean(validated.shipmentId),
@@ -152,13 +160,12 @@ export class InspectionService {
         await releaseBinWithinTx(tx, item.currentBinId, -quantityChange);
       }
 
-      // 6. Update status order induk & reset flag needsReQc
+      // 6. Update status order induk. Penanda needsReQc milik barang yang datang kembali, bukan QC ulang dari RL.
       await tx.returnOrder.update({
         where: { id: order.id },
         data: {
           status: nextOrderStatus,
-          needsReQc: false,
-          reQcReason: null,
+          ...(isReQcForm ? {} : { needsReQc: false, reQcReason: null }),
         },
       });
 
@@ -175,20 +182,21 @@ export class InspectionService {
         });
       }
 
-      // Tiket QC ulang dari RL: ship-out langsung selesai, selain itu menunggu SC menyimpan kembali.
-      const reQcTicket = await tx.rlInstruction.findUnique({ where: { activeKey: item.id } });
-      if (
-        reQcTicket?.type === 'RE_QC' &&
-        reQcTicket.sentToQcAt &&
-        !reQcTicket.reQcReturnManifestId &&
-        (!reQcTicket.qcDoneAt || shipOutAction)
-      ) {
+      // Tiket QC ulang selesai saat hasilnya pertama kali disimpan. Barangnya lanjut lewat SC atau Packer (Issue #113).
+      const ticket = isReQcForm ? shipment?.rlInstruction : null;
+      if (ticket && !ticket.qcDoneAt) {
         const now = new Date();
         await tx.rlInstruction.update({
-          where: { id: reQcTicket.id },
+          where: { id: ticket.id },
+          data: { qcDoneAt: now, status: 'DONE', activeKey: null, closedById: inspectorId, closedAt: now },
+        });
+        await tx.auditLog.create({
           data: {
-            qcDoneAt: now,
-            ...(shipOutAction ? { status: 'DONE', activeKey: null, closedById: inspectorId, closedAt: now } : {}),
+            entityType: 'ReturnItem',
+            entityId: item.id,
+            action: 'RL_INSTRUCTION_DONE',
+            newState: { ticketNumber: ticket.ticketNumber },
+            performedById: inspectorId,
           },
         });
       }
@@ -271,7 +279,7 @@ export class InspectionService {
       }
 
       // 6d. Jalur barang bisa berubah, jadi status selisih SC ikut disesuaikan.
-      await syncDiscrepancyAfterQcEdit(tx, order.id, inspectorId);
+      await syncDiscrepancyAfterQcEdit(tx, order.id, inspectorId, isReQcForm ? shipment?.id : undefined);
 
       // 7. Catat Audit Log (Immutable Audit Trail)
       await tx.auditLog.create({
@@ -289,6 +297,7 @@ export class InspectionService {
             quantity: checks.physicalQuantity,
             systemQuantity,
             ...target,
+            form: qcFormName(shipment),
             rmaStatus: nextOrderStatus,
             shipOut: autoExecutedToPacker,
             dispositionRecommendation: {
@@ -459,10 +468,12 @@ export class InspectionService {
           select: { name: true, email: true },
         },
         shipments: {
-          orderBy: { shipmentSeq: 'asc' },
+          orderBy: qcLockOrderSelect.shipments.orderBy,
           include: {
             handoverManifest: { select: { manifestNumber: true } },
             investigations: qcLockOrderSelect.shipments.select.investigations,
+            rlInstruction: qcLockOrderSelect.shipments.select.rlInstruction,
+            _count: qcLockOrderSelect.shipments.select._count,
             qcHandoverManifest: {
               select: {
                 manifestNumber: true,
@@ -492,10 +503,15 @@ export class InspectionService {
       return {
         ...order,
         returnItems,
-        shipments: order.shipments.filter((s) => !isPackageMissing(s)),
+        shipments: order.shipments.filter(
+          (s) => !isPackageMissing(isReQcRound(s) ? { investigations: itemOfForm(returnItems, s)?.investigations } : s)
+        ),
         /** Kedatangan lama yang hasil QC-nya terkunci, jadi tidak ikut QC ulang. */
         lockedShipmentIds: order.shipments
-          .filter((s) => returnItems[0] && getQcEditLock(returnItems[0], order, s.id))
+          .filter((s) => {
+            const item = itemOfForm(returnItems, s);
+            return item && getQcEditLock(item, order, s.id);
+          })
           .map((s) => s.id),
       };
     });
@@ -539,10 +555,12 @@ export class InspectionService {
           },
         },
         shipments: {
-          orderBy: { shipmentSeq: 'asc' },
+          orderBy: qcLockOrderSelect.shipments.orderBy,
           include: {
             handoverManifest: { select: { manifestNumber: true } },
             investigations: qcLockOrderSelect.shipments.select.investigations,
+            rlInstruction: qcLockOrderSelect.shipments.select.rlInstruction,
+            _count: qcLockOrderSelect.shipments.select._count,
             qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
           },
         },
@@ -610,6 +628,77 @@ export class InspectionService {
   }
 
   /**
+   * Surat jalan QC ulang dari Stock Control, dalam bentuk yang sama dengan manifest dari Inbound (Issue #113).
+   * Yang masih menunggu di-scan selalu ikut, walaupun sudah lama.
+   */
+  static async getIncomingReQcManifests() {
+    const include = {
+      handedOverBy: { select: { id: true, name: true } },
+      receivedBy: { select: { id: true, name: true } },
+      sentTickets: {
+        orderBy: { ticketNumber: 'asc' },
+        include: {
+          returnItem: {
+            select: {
+              id: true,
+              sku: true,
+              productName: true,
+              quantity: true,
+              investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true } },
+            },
+          },
+          reQcShipment: {
+            include: {
+              qcReceivedBy: { select: { id: true, name: true } },
+              returnOrder: { include: { shipments: { select: { trackingNumber: true } } } },
+            },
+          },
+        },
+      },
+    } satisfies Prisma.ReQcManifestInclude;
+    const toQc = { direction: 'SC_TO_QC' } as const;
+    const [waiting, recent] = await Promise.all([
+      prisma.reQcManifest.findMany({
+        where: { ...toQc, sentTickets: { some: { activeKey: { not: null }, reQcShipment: { qcReceivedAt: null } } } },
+        include,
+      }),
+      prisma.reQcManifest.findMany({ where: toQc, orderBy: { createdAt: 'desc' }, take: 50, include }),
+    ]);
+
+    return [...new Map([...waiting, ...recent].map((m) => [m.id, m])).values()].map((m) => {
+      const returnShipments = m.sentTickets.flatMap(({ reQcShipment: round, returnItem: item }) =>
+        round
+          ? [
+              {
+                ...round,
+                missing: !round.qcReceivedAt && item.investigations.length > 0,
+                awbs: awbsOf(round.returnOrder),
+                returnOrder: { ...round.returnOrder, returnItems: [item] },
+              },
+            ]
+          : []
+      );
+      const waitingScan = returnShipments.some((s) => !s.qcReceivedAt && !s.missing);
+      return {
+        id: m.id,
+        reQc: true,
+        manifestNumber: m.manifestNumber,
+        totalKoli: 0,
+        totalPackages: returnShipments.length,
+        createdAt: m.createdAt,
+        handedOverBy: m.handedOverBy,
+        receivedByQcId: m.receivedBy.id,
+        receivedByQcName: m.receivedBy.name,
+        completedAt: waitingScan ? null : m.updatedAt,
+        completedBy: null,
+        notes: m.notes,
+        returnShipments,
+        returnOrders: [],
+      };
+    });
+  }
+
+  /**
    * Validasi & terima parsial item/kedatangan dalam manifest QC oleh petugas QC.
    * Penerimaan WAJIB lewat scan (kode harus cocok dengan RMA/AWB). Fallback MANUAL hanya
    * untuk barcode rusak, dengan alasan wajib, dan ditandai sebagai MANUAL (Issue #36).
@@ -643,7 +732,10 @@ export class InspectionService {
       if (shipmentIds.length > 0) {
         const shipments = await tx.returnShipment.findMany({
           where: { id: { in: shipmentIds } },
-          include: { returnOrder: true },
+          include: {
+            returnOrder: { include: { shipments: { select: { trackingNumber: true } } } },
+            rlInstruction: { select: { returnItemId: true } },
+          },
         });
 
         if (shipments.length === 0) {
@@ -651,26 +743,27 @@ export class InspectionService {
         }
 
         for (const sh of shipments) {
+          const isReQc = isReQcRound(sh);
+          const label = `${sh.returnOrder.rmaNumber} (${isReQc ? arrivalLabel(sh) : `#${sh.shipmentSeq}`})`;
           if (!sh.qcHandoverAt) {
-            throw new Error(
-              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) belum diserahkan oleh Admin Inbound.`
-            );
+            throw new Error(`Paket ${label} belum diserahkan oleh Admin Inbound.`);
           }
           if (sh.qcReceivedAt) {
-            throw new Error(
-              `Paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}) sudah divalidasi & diterima QC sebelumnya.`
-            );
+            throw new Error(`Paket ${label} sudah divalidasi & diterima QC sebelumnya.`);
+          }
+          if (isReQc && sh.rlInstruction) {
+            const searched = await tx.itemInvestigation.findFirst({
+              where: { returnItemId: sh.rlInstruction.returnItemId, status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
+            });
+            if (searched) throw new Error(`${label} dilaporkan tidak ditemukan. Scan barangnya di kolom scan QC untuk menutup kasusnya.`);
           }
           if (
             method === 'SCAN' &&
-            !scannedCodeMatches(scannedCode as string, {
-              rmaNumber: sh.returnOrder.rmaNumber,
-              trackingNumber: sh.trackingNumber,
-            })
+            !(isReQc ? awbsOf(sh.returnOrder) : [sh.trackingNumber]).some((trackingNumber) =>
+              scannedCodeMatches(scannedCode as string, { rmaNumber: sh.returnOrder.rmaNumber, trackingNumber })
+            )
           ) {
-            throw new Error(
-              `Kode scan "${scannedCode}" tidak cocok dengan RMA/resi paket ${sh.returnOrder.rmaNumber} (#${sh.shipmentSeq}).`
-            );
+            throw new Error(`Kode scan "${scannedCode}" tidak cocok dengan RMA/resi paket ${label}.`);
           }
           if (method === 'SCAN') await assertNotSharedAwb(tx, scannedCode as string, sh.returnOrder.rmaNumber);
 
@@ -684,7 +777,7 @@ export class InspectionService {
             },
           });
 
-          if (!sh.returnOrder.qcReceivedAt) {
+          if (!isReQc && !sh.returnOrder.qcReceivedAt) {
             await tx.returnOrder.update({
               where: { id: sh.returnOrderId },
               data: {
@@ -707,6 +800,7 @@ export class InspectionService {
               newState: {
                 rmaNumber: sh.returnOrder.rmaNumber,
                 shipmentSeq: sh.shipmentSeq,
+                ...(isReQc ? { reQcSeq: sh.reQcSeq } : {}),
                 qcReceivedAt: now.toISOString(),
                 qcReceivedById: receivedById,
                 receiveMethod: method,

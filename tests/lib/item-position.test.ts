@@ -9,7 +9,7 @@ const base: PositionInput = {
     sentToQc: false,
     waitingPutaway: false,
     investigationStatus: null,
-    reQc: null,
+    reQcAtQc: null,
 };
 const label = (over: Partial<PositionInput>) => getItemPosition({ ...base, ...over }).label;
 const staging = { code: 'BIN-IB-001', binType: 'INBOUND_STAGING' };
@@ -38,12 +38,11 @@ describe('getItemPosition', () => {
         expect(label({ packingStatus: 'HANDED_TO_OUTBOUND', reconciliationStatus: 'HOLD_MISMATCH' })).toBe('Outbound (HOLD)');
     });
 
-    it('menampilkan QC ulang sampai diserahkan kembali ke SC', () => {
-        const sent = { sentToQcAt: new Date(), qcDoneAt: null, returnedByQc: false };
+    it('menampilkan QC ulang sampai dinilai, lalu menunggu SC seperti barang baru', () => {
         const item = { graded: true, sentToQc: true };
-        expect(label({ ...item, reQc: sent })).toBe('QC (QC ulang)');
-        expect(label({ ...item, reQc: { ...sent, qcDoneAt: new Date() } })).toBe('QC (menunggu diserahkan ke SC)');
-        expect(label({ ...item, reQc: { ...sent, qcDoneAt: new Date(), returnedByQc: true } })).toBe('Menunggu SC');
+        expect(label({ ...item, reQcAtQc: { received: false } })).toBe('QC (QC ulang, menunggu scan terima)');
+        expect(label({ ...item, reQcAtQc: { received: true } })).toBe('QC (QC ulang)');
+        expect(label({ ...item, reQcAtQc: null })).toBe('Menunggu SC');
     });
 
     it('menandai barang yang diinvestigasi atau hilang', () => {

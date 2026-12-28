@@ -22,7 +22,7 @@ const putawayInclude = {
     },
     dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true } },
     instructions: {
-        where: { type: 'RE_QC', status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+        where: { type: 'RE_QC', status: { in: ACTIVE_INSTRUCTION_STATUSES }, sentToQcAt: { not: null } },
         select: { id: true },
     },
     investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true } },
@@ -31,7 +31,7 @@ const putawayInclude = {
 const isWaiting = (item: Prisma.ReturnItemGetPayload<{ include: typeof putawayInclude }>) =>
     isWaitingPutaway({
         ...item,
-        activeReQc: item.instructions.length > 0,
+        atReQc: item.instructions.length > 0,
         blocked: item.investigations.length > 0,
     });
 

@@ -9,6 +9,7 @@ const entry = (n: number): ReadyScOrder => ({
   orderId: `o${n}`,
   rmaNumber: `RMA100${n}`,
   awbs: [`AWB${n}`],
+  isReQc: n === 3,
   weightKg: null,
   quantity: 1,
   items: [{ id: `i${n}`, sku: `SKU${n}`, productName: `Produk ${n}`, quantity: 1, storage: 'Notmatch', notes: '' }],
@@ -75,6 +76,12 @@ describe('ScHandoverTab (Issue #99)', () => {
     expect(weight(2).value).toBe('12');
     fireEvent.keyDown(weight(2), { key: 'Enter' });
     expect(screen.getByText('Semua barang yang dicentang sudah ditimbang.')).toBeDefined();
+  });
+
+  it('hanya barang QC ulang yang bertanda', () => {
+    open();
+    expect(screen.getAllByText('QC Ulang')).toHaveLength(1);
+    expect(tick(3).closest('tr')!.textContent).toContain('QC Ulang');
   });
 
   it('scan menemukan barang yang tersembunyi oleh filter', () => {

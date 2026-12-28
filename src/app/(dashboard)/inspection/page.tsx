@@ -15,16 +15,17 @@ export const dynamic = 'force-dynamic';
 
 async function InspectionPage() {
   const session = await auth();
-  const [userId, orders, manifests, missingPackages] = await Promise.all([
+  const [userId, orders, inboundManifests, reQcManifests, missingPackages] = await Promise.all([
     resolveAuthenticatedUserId(session),
     InspectionService.getInspectionQueue(),
     InspectionService.getIncomingQcManifests(),
+    InspectionService.getIncomingReQcManifests(),
     InvestigationService.getMissingPackages(),
   ]);
   return (
     <InspectionClientView
       initialOrders={orders}
-      initialManifests={manifests}
+      initialManifests={[...inboundManifests, ...reQcManifests]}
       missingPackages={missingPackages}
       currentUser={{ id: userId ?? '', role: session?.user?.role ?? null }}
     />

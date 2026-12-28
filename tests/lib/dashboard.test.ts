@@ -5,7 +5,6 @@ import { filterStorage, initialsOf, mergeQcProgress, summarizeFlow, type FlowIte
 const item = (stage: FlowItem['stage'], dispositionType: string | null = null, instructionType: string | null = null) => ({
     stage,
     qcReceivedAt: null,
-    reQc: null,
     dispositionType,
     instructionType,
 });
@@ -14,16 +13,14 @@ const today = new Date('2026-12-25T00:00:00+07:00');
 const at = (time: string) => new Date(`2026-12-${time}+07:00`);
 
 describe('summarizeFlow', () => {
-    it('membedakan barang yang menunggu diterima, belum diproses, dan menunggu kembali ke SC', () => {
+    it('membedakan barang yang menunggu diterima dan belum diproses', () => {
         const { inQc, qc } = summarizeFlow([
             item('QC'),
             { ...item('QC'), qcReceivedAt: at('25T08:00:00') },
             { ...item('QC'), qcReceivedAt: at('24T23:59:00') },
-            { ...item('QC'), qcReceivedAt: at('20T08:00:00'), reQc: { sentToQcAt: at('25T09:00:00'), qcDoneAt: null } },
-            { ...item('QC'), qcReceivedAt: at('20T08:00:00'), reQc: { sentToQcAt: at('25T09:00:00'), qcDoneAt: at('25T10:00:00') } },
         ], today);
-        expect(inQc).toBe(5);
-        expect(qc).toEqual({ waitingReceipt: 1, pending: 3, carriedOver: 1, waitingReturn: 1 });
+        expect(inQc).toBe(3);
+        expect(qc).toEqual({ waitingReceipt: 1, pending: 2, carriedOver: 1 });
     });
 
     it('menghitung per tahap dan mengabaikan barang yang sudah tersimpan', () => {

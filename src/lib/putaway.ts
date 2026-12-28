@@ -28,15 +28,15 @@ export interface PutawayState {
     /** Hasil QC terbaru beserta kedatangan yang diperiksa. */
     inspectionRecords: { shipment: { warehouseReceivedAt: Date | null } | null }[];
     returnOrder: { warehouseReceivedAt: Date | null };
-    /** Tiket QC ulang aktif: barang disimpan lewat tiketnya. */
-    activeReQc: boolean;
+    /** Sedang di QC untuk QC ulang, jadi penerimaan SC yang lama tidak berlaku lagi. */
+    atReQc: boolean;
     /** Sedang diinvestigasi atau dinyatakan hilang. */
     blocked: boolean;
 }
 
 /** Sudah diterima SC, tetapi belum ditaruh di rak. */
 export function isWaitingPutaway(item: PutawayState): boolean {
-    if (item.packingStatus !== 'NOT_APPLICABLE' || item.outboundReleasedAt || item.activeReQc || item.blocked) return false;
+    if (item.packingStatus !== 'NOT_APPLICABLE' || item.outboundReleasedAt || item.atReQc || item.blocked) return false;
 
     const shipment = item.inspectionRecords[0]?.shipment;
     const receivedAt = shipment ? shipment.warehouseReceivedAt : item.returnOrder.warehouseReceivedAt;

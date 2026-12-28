@@ -13,14 +13,18 @@ import {
     instructionActionSchema,
     isShippingType,
     pickupDateProblem,
+    reQcIneligibleReason,
     type InstructionAction,
     instructionInputSchema,
 } from '@/lib/rl-instruction';
+import type { ReQcTicket } from '@/lib/re-qc-picking';
+import { awbsOf } from '@/lib/shared-awb';
 import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 
 const itemInclude = positionInclude;
+const CLOSED_TICKET_DAYS = 7;
 
 type ItemWithContext = PositionedItem;
 
@@ -34,6 +38,9 @@ function reasonFor(item: ItemWithContext) {
     });
 }
 
+const reQcReasonFor = (item: ItemWithContext) =>
+    reQcIneligibleReason({ graded: item.currentGrade !== null, bin: item.currentBin, position: positionOf(item) });
+
 function toItemRow(item: ItemWithContext) {
     return {
         returnItemId: item.id,
@@ -46,6 +53,8 @@ function toItemRow(item: ItemWithContext) {
         receivedAt: item.returnOrder.handoverAt?.toISOString() ?? null,
         activeTicket: item.instructions[0]?.ticketNumber ?? null,
         ineligibleReason: reasonFor(item),
+        /** Alasan tambahan yang hanya berlaku untuk QC Ulang. */
+        reQcIneligibleReason: reQcReasonFor(item),
     };
 }
 export type InstructionItemRow = ReturnType<typeof toItemRow>;
@@ -128,6 +137,39 @@ export class RlInstructionService {
         });
     }
 
+    /**
+     * Tiket untuk layar pengambilan barang QC ulang. Tiket jenis lain dan yang baru ditutup ikut dibaca supaya
+     * barang yang salah diambil bisa dijelaskan alasannya.
+     */
+    static async getReQcTickets(now: Date = new Date()): Promise<ReQcTicket[]> {
+        const tickets = await prisma.rlInstruction.findMany({
+            where: {
+                OR: [
+                    { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
+                    { type: 'RE_QC', closedAt: { gte: new Date(now.getTime() - CLOSED_TICKET_DAYS * 86_400_000) } },
+                ],
+            },
+            orderBy: { createdAt: 'desc' },
+            include: { returnItem: { include: itemInclude } },
+        });
+        return tickets.map(({ returnItem: item, ...t }) => ({
+            ticketId: t.id,
+            ticketNumber: t.ticketNumber,
+            type: t.type,
+            status: t.status,
+            sentToQcAt: t.sentToQcAt,
+            position: positionOf(item),
+            rmaNumber: item.returnOrder.rmaNumber,
+            awbs: awbsOf(item.returnOrder),
+            sku: item.sku,
+            productName: item.productName,
+            quantity: item.quantity,
+            binCode: item.currentBin?.code ?? null,
+            reason: t.reason,
+            investigationId: item.investigations.find((i) => i.source === 'PICKING' && i.status !== 'CLOSED_LOST')?.id ?? null,
+        }));
+    }
+
     /** Buat tiket. Semua berhasil atau semua batal. */
     static async createInstructions(input: unknown, userId: string, role?: string | null) {
         if (!canManageInstruction(role)) throw new Error('Hanya tim Reverse Logistic yang dapat membuat instruksi.');
@@ -146,7 +188,7 @@ export class RlInstructionService {
                     const item = byId.get(data.returnItemId);
                     if (!item) throw new Error('Barang tidak ditemukan.');
                     const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
-                    const reason = reasonFor(item);
+                    const reason = reasonFor(item) ?? (data.type === 'RE_QC' ? reQcReasonFor(item) : null);
                     if (reason) throw new Error(`${label}: ${reason}`);
 
                     let destinationBinId: string | null = null;
@@ -238,6 +280,7 @@ export class RlInstructionService {
                 const problem = taken.has(item.id)
                     ? 'Barang ini sudah ada di baris sebelumnya.'
                     : reasonFor(item) ??
+                      (r.type === 'RE_QC' ? reQcReasonFor(item) : null) ??
                       (!parsed.success
                           ? parsed.error.issues[0].message
                           : r.type === 'RELOCATION' && !bin

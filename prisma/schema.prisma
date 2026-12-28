@@ -39,6 +39,14 @@ enum InvestigationRootCause {
   NOT_FOUND /// Fisik tidak ditemukan
 }
 
+/// Tempat barang dilaporkan tidak ada (Issue #113)
+enum InvestigationSource {
+  PACKER /// Ditolak Packer karena fisiknya tidak diterima
+  QC /// Paket kedatangan yang tidak ditemukan QC sebelum dinilai
+  PICKING /// Tidak ada di rak saat SC mengambilnya untuk QC ulang
+  RE_QC /// Tidak sampai ke QC, atau hilang di QC sebelum QC ulang dinilai
+}
+
 /// Metode QC menerima barang dari Inbound (Issue #36)
 enum ReceiveMethod {
   SCAN
@@ -151,6 +159,7 @@ enum ShipmentType {
   RETURN_FROM_SC /// Kedatangan kembali dari Service Center
   RETURN_FROM_MP /// Kedatangan kembali karena gagal kirim ke MP / alamat tidak ketemu
   EXCHANGE_REPLACEMENT /// Barang pengganti tukar guling dari supplier
+  RE_QC /// Bukan kedatangan kurir: satu putaran QC ulang, dari SC menyerahkan ke QC sampai diterima SC lagi (Issue #113)
 }
 
 /// Status kasus paket yang ditolak QC saat serah terima dari Inbound (Issue #83)
@@ -398,11 +407,14 @@ model ReturnOrder {
 }
 
 /// ReturnShipment - Mencatat setiap kedatangan fisik paket dari kurir/ekspedisi
-/// 1 ReturnOrder (1 RMA = 1 set stok ReturnItem) bisa memiliki banyak ReturnShipment
+/// 1 ReturnOrder (1 RMA = 1 set stok ReturnItem) bisa memiliki banyak ReturnShipment.
+/// Putaran QC ulang juga satu baris (`RE_QC`), supaya penerimaan QC, hasil QC, dan serah terima ke SC-nya
+/// tercatat sendiri tanpa menimpa kedatangan sebelumnya. Query yang menghitung paket datang harus mengecualikannya.
 model ReturnShipment {
   id                          String         @id @default(cuid())
   returnOrderId               String
-  shipmentSeq                 Int            @default(1) /// Urutan kedatangan: 1, 2, 3...
+  shipmentSeq                 Int            @default(1) /// Urutan kedatangan: 1, 2, 3... Putaran QC ulang memakai urutan kedatangan terakhirnya
+  reQcSeq                     Int            @default(0) /// Nomor form QC ulang per RMA: 1, 2, 3... 0 untuk kedatangan biasa
   shipmentType                ShipmentType   @default(MAIN)
   trackingNumber              String /// Boleh sama dengan kedatangan sebelumnya (kasus ketinggalan di hub)
   courierName                 String
@@ -425,6 +437,7 @@ model ReturnShipment {
   warehouseReceivedAt         DateTime?
   warehouseReceivedById       String?
   warehouseHandoverManifestId String?
+  rlInstructionId             String?        @unique /// Tiket RL asal putaran QC ulang
   receivedById                String
   createdAt                   DateTime       @default(now())
   updatedAt                   DateTime       @updatedAt
@@ -441,6 +454,7 @@ model ReturnShipment {
   scResolvedById     String?
 
   // Relations
+  rlInstruction             RlInstruction?             @relation(fields: [rlInstructionId], references: [id], onDelete: SetNull)
   returnOrder               ReturnOrder                @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
   handoverManifest          HandoverManifest?          @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
   qcHandoverManifest        QcHandoverManifest?        @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
@@ -456,7 +470,7 @@ model ReturnShipment {
   qcRejectionArrivals       QcRejection[]              @relation("QcRejectionArrivedShipment")
   investigations            ItemInvestigation[]
 
-  @@unique([returnOrderId, shipmentSeq])
+  @@unique([returnOrderId, shipmentSeq, reQcSeq])
   @@index([returnOrderId])
   @@index([trackingNumber])
   @@index([scValidationStatus])
@@ -619,9 +633,9 @@ model RlInstruction {
   logisticsPartner     String?
   outboundAwb          String?
   sentToQcAt           DateTime? /// QC ulang: SC menyerahkan fisik ke QC
-  qcDoneAt             DateTime? /// QC ulang: QC selesai, menunggu QC menyerahkan kembali
+  qcDoneAt             DateTime? /// QC ulang: QC menyimpan hasilnya, tiket ikut selesai
   reQcSentManifestId   String? /// Surat jalan SC -> QC
-  reQcReturnManifestId String? /// Surat jalan QC -> SC; SC baru bisa menerima setelah terisi
+  reQcReturnManifestId String? /// Surat jalan QC -> SC dari alur sebelum Issue #113; sekarang lewat WarehouseHandoverManifest
   createdById          String
   handledById          String?
   handledAt            DateTime?
@@ -631,13 +645,14 @@ model RlInstruction {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
-  returnItem         ReturnItem    @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
-  destinationBin     InventoryBin? @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
-  createdBy          User          @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
-  handledBy          User?         @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
-  closedBy           User?         @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
-  reQcSentManifest   ReQcManifest? @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
-  reQcReturnManifest ReQcManifest? @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
+  returnItem         ReturnItem      @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  destinationBin     InventoryBin?   @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
+  createdBy          User            @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  handledBy          User?           @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
+  closedBy           User?           @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
+  reQcSentManifest   ReQcManifest?   @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
+  reQcReturnManifest ReQcManifest?   @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
+  reQcShipment       ReturnShipment?
 
   @@index([returnItemId])
   @@index([status])
@@ -645,19 +660,21 @@ model RlInstruction {
   @@map("rl_instructions")
 }
 
-/// ItemInvestigation - Investigasi barang yang fisiknya tidak ada: ditolak Packer (Issue #36, menunjuk ke barang)
-/// atau tidak ditemukan QC sebelum dinilai (Issue #85, menunjuk ke kedatangan paket). Tepat satu yang terisi.
+/// ItemInvestigation - Investigasi barang yang fisiknya tidak ada: ditolak Packer (Issue #36) atau hilang selama
+/// QC ulang (Issue #113), menunjuk ke barang; atau tidak ditemukan QC sebelum dinilai (Issue #85), menunjuk ke
+/// kedatangan paket. Tepat satu yang terisi.
 /// Barang dengan investigasi OPEN/PENDING_BAC tidak boleh diserahkan ke Packer.
 model ItemInvestigation {
   id                String                  @id @default(cuid())
   returnItemId      String?
   returnShipmentId  String?
   packerManifestId  String? /// Manifest asal tempat Packer menolak barang
+  source            InvestigationSource     @default(PACKER)
   status            InvestigationStatus     @default(OPEN)
   rootCause         InvestigationRootCause?
   openedAt          DateTime                @default(now())
-  openedById        String /// Packer yang mengembalikan barang, atau pelapor di QC
-  packerNotes       String /// Alasan Packer atau catatan pelapor QC (wajib)
+  openedById        String /// Packer yang mengembalikan barang, atau pelapor di SC / QC
+  packerNotes       String /// Alasan Packer atau catatan pelapor (wajib)
   resolvedAt        DateTime?
   resolvedById      String?
   resolutionNotes   String?

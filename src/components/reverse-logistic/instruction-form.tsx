@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { INSTRUCTION_TYPES, INSTRUCTION_TYPE_LABELS, isShippingType, type InstructionType } from '@/lib/rl-instruction';
 import { todayInWib } from '@/lib/wib';
+import type { InstructionItemRow } from '@/services/rl-instruction-service';
 import { fieldClass } from './ticket-table';
 
 export interface InstructionDetails {
@@ -27,20 +28,24 @@ export const emptyDetails: InstructionDetails = {
 };
 
 export function InstructionForm({
-  count,
+  items,
   bins,
   busy,
   onSubmit,
+  onRemove,
 }: {
-  count: number;
+  items: InstructionItemRow[];
   bins: string[];
   busy: boolean;
   onSubmit: (details: InstructionDetails) => void;
+  /** Keluarkan barang dari pilihan. */
+  onRemove: (returnItemIds: string[]) => void;
 }) {
   const [v, setV] = useState(emptyDetails);
   const set = (key: keyof InstructionDetails) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setV({ ...v, [key]: e.target.value });
   const shipping = isShippingType(v.type);
+  const blocked = v.type === 'RE_QC' ? items.filter((i) => i.reQcIneligibleReason) : [];
 
   const field = (label: string, key: keyof InstructionDetails, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
@@ -84,9 +89,27 @@ export function InstructionForm({
           {field('Alasan', 'reason', { required: true })}
         </>
       )}
+      {blocked.length > 0 && (
+        <div role="alert" className="sm:col-span-3 px-3 py-2 rounded-md border bg-amber-50 border-amber-200 text-xs text-amber-900">
+          <ul className="max-h-40 overflow-y-auto space-y-0.5">
+            {blocked.map((i) => (
+              <li key={i.returnItemId}>
+                <strong className="font-mono">{i.rmaNumber}</strong> / {i.sku}: {i.reQcIneligibleReason}
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="mt-1 font-semibold underline"
+            onClick={() => onRemove(blocked.map((i) => i.returnItemId))}
+          >
+            Keluarkan {blocked.length} barang ini dari pilihan
+          </button>
+        </div>
+      )}
       <div className="sm:col-span-3">
-        <Button type="submit" disabled={busy || count === 0} isLoading={busy}>
-          Buat tiket untuk {count} barang
+        <Button type="submit" disabled={busy || items.length === 0 || blocked.length > 0} isLoading={busy}>
+          Buat tiket untuk {items.length} barang
         </Button>
       </div>
     </form>

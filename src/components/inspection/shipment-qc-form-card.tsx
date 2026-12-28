@@ -7,12 +7,14 @@ import { clsx } from 'clsx';
 import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
+import { QcCheckList } from '@/components/inspection/qc-check-list';
 import { SerialNumberFields } from '@/components/inspection/serial-number-fields';
 import { GradeBadge, StatusBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { InspectionGrade, TradeType, RmaStatus, ItemOwnership } from '@/types/domain';
 import { generateBarcodeSvgString } from '@/lib/barcode';
 import { errorMessage } from '@/lib/error-message';
-import { printQcResultSlip } from '@/lib/qc-slip';
+import { isReQcRound, qcFormName, recordOfForm } from '@/lib/qc-form-name';
+import { formatInspectedAt, printQcResultSlip } from '@/lib/qc-slip';
 import { useFormDraft } from '@/lib/use-form-draft';
 import {
   EXPIRY_DATE_RANGE,
@@ -75,7 +77,10 @@ export interface ReturnItemWithInspection {
 export interface ShipmentWithInspection {
   id: string;
   shipmentSeq: number;
+  reQcSeq: number;
   shipmentType: string;
+  /** Tiket RL asal putaran QC ulang. */
+  rlInstruction?: { ticketNumber: string; returnItemId: string; reason: string | null } | null;
   trackingNumber: string;
   courierName: string;
   koliCount: number;
@@ -129,31 +134,6 @@ export interface ReturnOrderWithItems {
     email?: string;
   } | null;
 }
-
-export function getRecordForShipment(
-  item: ReturnItemWithInspection | null,
-  shipment?: ShipmentWithInspection | null
-) {
-  if (!item) return null;
-  if (shipment) {
-    const direct =
-      item.inspectionRecords?.find((r) => r.shipmentId === shipment.id);
-    if (direct) return direct;
-    if (shipment.shipmentSeq === 1) {
-      return item.inspectionRecords?.find((r) => !r.shipmentId) || null;
-    }
-    return null;
-  }
-  return item.inspectionRecords?.[0] || null;
-}
-
-const ARRIVAL_TITLES: Record<string, string> = {
-  MAIN: 'Kedatangan Utama',
-  SUPPLEMENTARY: 'Paket Susulan',
-  RETURN_FROM_SC: 'Kembali dari SC',
-  RETURN_FROM_MP: 'Kembali dari MP',
-  EXCHANGE_REPLACEMENT: 'Barang Tukar Guling',
-};
 
 /** Tujuan yang masih aktif di QC Configuration, atau null supaya petugas memilih ulang. */
 function activeDestination(
@@ -265,6 +245,49 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
   );
 }
 
+/** Alasan RL dan hasil QC terakhir, supaya fisik barang bisa dicocokkan dengan data sistem (Issue #113). */
+function ReQcComparison({ order, item, round }: { order: ReturnOrderWithItems; item: ReturnItemWithInspection; round: ShipmentWithInspection }) {
+  const sentAt = new Date(round.qcHandoverAt ?? round.handoverAt);
+  const previous = item.inspectionRecords?.find((r) => r.shipmentId !== round.id && new Date(r.inspectedAt) <= sentAt);
+  const previousForm = previous && qcFormName(order.shipments?.find((s) => s.id === previous.shipmentId));
+  return (
+    <section aria-label="Pembanding QC ulang" className={clsx(cardClass, 'space-y-4 text-[13px]')}>
+      <div className="px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-200">
+        <p className="text-xs text-amber-900">Alasan QC ulang dari RL</p>
+        <p className="mt-0.5 font-semibold text-slate-900 wrap-anywhere">{round.rlInstruction?.reason || '—'}</p>
+        {round.rlInstruction && <p className="mt-0.5 font-mono text-xs text-slate-600">{round.rlInstruction.ticketNumber}</p>}
+      </div>
+      {previous ? (
+        <details open className="group">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+            Hasil QC terakhir: {destinationLabel(previous)}
+            <span className="block mt-0.5 text-xs font-normal text-slate-600">
+              {previousForm} · {formatInspectedAt(previous.inspectedAt)} · {previous.inspector?.name ?? '—'}
+            </span>
+          </summary>
+          <div className="mt-3 space-y-3">
+            <GradeBadge grade={previous.grade} />
+            <QcCheckList record={previous} />
+            <p className="wrap-anywhere"><span className="text-slate-600">Catatan:</span> {previous.physicalCondition || '—'}</p>
+            {previous.photoUrls && previous.photoUrls.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {previous.photoUrls.map((url, i) => (
+                  <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block w-20 h-20 rounded-lg border border-slate-200 overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- foto QC lokal */}
+                    <img src={url} alt={`Foto QC terakhir ${i + 1}`} className="w-full h-full object-cover" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
+      ) : (
+        <p className="text-slate-600">Belum ada hasil QC sebelumnya.</p>
+      )}
+    </section>
+  );
+}
+
 interface ShipmentQcFormCardProps {
   order: ReturnOrderWithItems;
   item: ReturnItemWithInspection;
@@ -292,7 +315,8 @@ export function ShipmentQcFormCard({
   const router = useRouter();
   const formId = useId();
   const expiryRef = useRef<HTMLInputElement>(null);
-  const latestRec = getRecordForShipment(item, shipment);
+  const isReQc = isReQcRound(shipment);
+  const latestRec = recordOfForm(item, shipment);
   const existingRec = startBlank ? null : latestRec;
   const systemQuantity = systemQuantityOf(item, item.inspectionRecords ?? []);
 
@@ -464,9 +488,7 @@ export function ShipmentQcFormCard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <ShieldCheck className="w-6 h-6 text-[#0A66C2]" />
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {shipment
-              ? `Form QC #${shipment.shipmentSeq} — ${ARRIVAL_TITLES[shipment.shipmentType] ?? shipment.shipmentType}`
-              : 'Form QC'}
+            {shipment ? qcFormName(shipment) : 'Form QC'}
           </h2>
           <span
             className={clsx(
@@ -508,6 +530,7 @@ export function ShipmentQcFormCard({
 
       <div className="grid gap-6 items-start @[52rem]:grid-cols-[minmax(0,1fr)_minmax(20rem,32%)]">
         <div className="min-w-0 space-y-6">
+          {isReQc && <ReQcComparison order={order} item={item} round={shipment!} />}
           <Section
             title="1. Identitas & Kuantitas Barang"
             description="Cocokkan jumlah fisik dan tipe barang terhadap data sistem"
@@ -772,8 +795,8 @@ export function ShipmentQcFormCard({
                 <span className="block font-mono">{parcel.trackingNumber}</span>
                 <span className="block font-normal text-slate-600">{parcel.courierName}</span>
               </SummaryRow>
-              <SummaryRow label="Jumlah Koli">{koliLabel(parcel)}</SummaryRow>
-              <SummaryRow label="Waktu Tiba">{arrivedAt.format(new Date(parcel.handoverAt))}</SummaryRow>
+              {!isReQc && <SummaryRow label="Jumlah Koli">{koliLabel(parcel)}</SummaryRow>}
+              <SummaryRow label={isReQc ? 'Diserahkan SC' : 'Waktu Tiba'}>{arrivedAt.format(new Date(parcel.handoverAt))}</SummaryRow>
               {completeChecks.success && (
                 <SummaryRow label="Grade dari hasil cek">
                   <GradeBadge grade={gradeFromChecks(completeChecks.data, systemQuantity)} />

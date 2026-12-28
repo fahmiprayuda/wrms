@@ -3,6 +3,8 @@
  * sehingga aman dipakai di client component dan mudah dites.
  */
 import { z } from 'zod';
+import type { PositionStage } from '@/lib/item-position';
+import { isTransitBin } from '@/lib/storage';
 import { todayInWib } from '@/lib/wib';
 
 export const INSTRUCTION_TYPES = [
@@ -106,20 +108,46 @@ export const instructionActionSchema = z.discriminatedUnion('action', [
 ]);
 export type InstructionAction = z.infer<typeof instructionActionSchema>;
 
-export const executeInstructionSchema = z.discriminatedUnion('action', [
-    z.object({ action: z.literal('RELOCATE'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
-    z.object({ action: z.literal('RECEIVE_FROM_QC'), binCode: z.string().trim().min(1, 'Kode bin wajib diisi.') }),
-]);
+export const executeInstructionSchema = z.object({
+    action: z.literal('RELOCATE'),
+    binCode: z.string().trim().min(1, 'Kode bin wajib diisi.'),
+});
 
-/** Serah terima QC ulang: beberapa tiket sekaligus dalam satu surat jalan. */
+const MIN_REASON = 5;
+
+/** Bukti barang yang diambil dari rak: hasil scan, atau alasan bila barcode-nya rusak. */
+const pickEvidenceSchema = z
+    .object({
+        ticketId: z.string().min(1, 'Tiket wajib dipilih.'),
+        method: z.enum(['SCAN', 'MANUAL']),
+        scannedCode: z.string().trim().max(100).optional(),
+        manualReason: z.string().trim().max(300, 'Alasan maksimal 300 karakter.').optional(),
+    })
+    .refine((v) => v.method !== 'SCAN' || Boolean(v.scannedCode), 'Hasil scan wajib menyertakan kodenya.')
+    .refine((v) => v.method !== 'MANUAL' || (v.manualReason?.length ?? 0) >= MIN_REASON, {
+        message: `Alasan wajib diisi (minimal ${MIN_REASON} karakter) untuk barang yang tidak di-scan.`,
+    });
+export type PickEvidence = z.infer<typeof pickEvidenceSchema>;
+
+/** SC menyerahkan barang QC ulang ke QC dalam satu surat jalan. */
 export const reQcHandoverSchema = z.object({
-    direction: z.enum(['SC_TO_QC', 'QC_TO_SC']),
-    ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
-    receiverId: z.string().min(1, 'Petugas penerima wajib dipilih.'),
+    items: z
+        .array(pickEvidenceSchema)
+        .min(1, 'Scan minimal 1 barang.')
+        .max(200, 'Maksimal 200 barang per surat jalan.')
+        .refine((l) => new Set(l.map((i) => i.ticketId)).size === l.length, 'Ada barang yang tercatat dua kali.'),
+    receiverId: z.string().min(1, 'Petugas QC penerima wajib dipilih.'),
     notes: z.string().trim().max(500).optional().default(''),
 });
-export const canReturnFromQc = (role?: string | null) =>
-    role === 'QC_INSPECTOR' || role === 'WAREHOUSE_LEAD' || role === 'SUPER_ADMIN';
+
+/** Barang tidak ada di rak saat mau diambil SC. */
+export const pickingMissingSchema = z.object({
+    notes: z
+        .string()
+        .trim()
+        .min(MIN_REASON, `Catatan wajib diisi (minimal ${MIN_REASON} karakter).`)
+        .max(500, 'Catatan maksimal 500 karakter.'),
+});
 
 export const handToPackerSchema = z.object({
     ticketIds: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 tiket.').max(200),
@@ -130,25 +158,31 @@ export interface ExecutionState {
     type: InstructionType;
     status: InstructionStatus;
     sentToQcAt: Date | string | null;
-    qcDoneAt: Date | string | null;
-    /** QC ulang: QC sudah menyerahkan kembali lewat surat jalan. */
-    returnedByQc: boolean;
     /** Barang tersimpan di bin dan belum masuk jalur Packer. */
     inStorage: boolean;
 }
 
-export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'SEND_TO_QC' | 'WAITING_QC' | 'WAITING_RETURN' | 'RECEIVE_FROM_QC' | null;
+export type NextStep = 'RELOCATE' | 'HAND_TO_PACKER' | 'PICK_FOR_QC' | 'WAITING_QC' | null;
 
 /** Aksi SC berikutnya untuk sebuah tiket. Dipakai UI dan server supaya aturannya sama. */
 export function nextExecutionStep(t: ExecutionState): NextStep {
     if (t.status !== 'IN_PROGRESS') return null;
-    if (t.type === 'RE_QC') {
-        if (!t.sentToQcAt) return 'SEND_TO_QC';
-        if (!t.qcDoneAt) return 'WAITING_QC';
-        return t.returnedByQc ? 'RECEIVE_FROM_QC' : 'WAITING_RETURN';
-    }
+    // Setelah QC menyimpan hasilnya, tiket QC ulang selesai dan barangnya lewat QC → Stock Control (Issue #113).
+    if (t.type === 'RE_QC') return t.sentToQcAt ? 'WAITING_QC' : 'PICK_FOR_QC';
     if (!t.inStorage) return null;
     return t.type === 'RELOCATION' ? 'RELOCATE' : 'HAND_TO_PACKER';
+}
+
+/** Alasan barang tidak bisa diminta QC ulang, atau null. SC mengambilnya dari rak, jadi barangnya harus ada di sana. */
+export function reQcIneligibleReason(item: {
+    graded: boolean;
+    bin: { binType: string } | null;
+    position: { stage: PositionStage; label: string };
+}): string | null {
+    if (item.position.stage !== 'STORED' || !item.bin || isTransitBin(item.bin.binType)) {
+        return `QC Ulang hanya untuk barang yang tersimpan di rak (posisi sekarang: ${item.position.label}).`;
+    }
+    return item.graded ? null : 'Barang belum pernah dinilai QC.';
 }
 
 export interface EligibilityItem {
