@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { isReQcRound, qcFormName } from '@/lib/qc-form-name';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { lockOrders } from '@/lib/row-lock';
+import { boxesOf } from '@/lib/sc-box';
 import { createBoxWithinTx, leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { enterStockControlWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
 import type { Prisma } from '@prisma/client';
@@ -309,6 +310,7 @@ export function scManifestRows(m: ScManifest) {
       .map((i, index) => {
         const qc = i.inspectionRecords.find((r) => r.inspectedAt <= m.createdAt);
         return {
+          orderId: row.returnOrder.id,
           rmaNumber: row.returnOrder.rmaNumber,
           isReQc: isReQcOnly(arrivals),
           sku: i.sku,
@@ -650,10 +652,17 @@ export class WarehouseHandoverService {
       const listed = new Set(manifest.entries.map((e) => e.orderId));
       if ([...entries, ...scNotes].some((e) => !listed.has(e.orderId))) throw new Error(STALE_CHECKLIST);
 
-      let matchedCount = 0;
-      for (const row of manifest.entries) {
+      const judged = manifest.entries.map((row) => {
         const outcome = judgeChecklistEntry(row.rmaNumber, row, answers.get(row.orderId));
-        const matched = outcome.status === 'MATCHED';
+        return { row, outcome, matched: outcome.status === 'MATCHED' };
+      });
+      // Isi box yang diterima SC dari manifest ini. RMA selisih ditahan, jadi tidak dihitung.
+      const receivedBoxes = boxesOf(
+        judged.filter((j) => j.matched).map(({ row }) => ({ rmaNumber: row.rmaNumber, boxId: row.box?.id ?? null }))
+      );
+
+      let matchedCount = 0;
+      for (const { row, outcome, matched } of judged) {
         const data = {
           scValidationStatus: outcome.status,
           scActualQty: outcome.actualQty,
@@ -691,6 +700,8 @@ export class WarehouseHandoverService {
               actualWeightKg: outcome.actualWeightKg,
               notes: outcome.notes,
               scNotes: data.scNotes,
+              // Dibaca surat jalan, karena tanda box di barangnya berubah setelah dipindah atau keluar (Issue #125).
+              ...(matched ? { boxRmaNumbers: receivedBoxes.get(row.box?.id ?? '')?.rmaNumbers ?? [] } : {}),
             },
             performedById: scUserId,
           },

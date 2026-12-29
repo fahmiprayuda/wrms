@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStayFilter } from '@/lib/stock-control';
-import { buildRecapSheet, RECAP_COLUMNS, RECAP_HEADERS } from '@/lib/stock-control-xlsx';
+import { buildRecapSheet, RECAP_COLUMNS, RECAP_SHEET_HEADERS } from '@/lib/stock-control-xlsx';
 import { stayWhere, type RecapRow } from '@/services/stock-control-service';
 
 const where = (query: string) => stayWhere(parseStayFilter(new URLSearchParams(query)));
@@ -40,15 +40,21 @@ describe('export rekap SC', () => {
 
     it('kolomnya sama dengan judul dan jamnya WIB', () => {
         const [header, first] = buildRecapSheet([row]);
-        expect([header.length, first.length, RECAP_COLUMNS.length]).toEqual([10, 10, 10]);
-        expect(RECAP_HEADERS).toContain('Keterangan');
+        expect([header.length, first.length, RECAP_COLUMNS.length]).toEqual([12, 12, 12]);
+        expect(RECAP_SHEET_HEADERS.slice(-3)).toEqual(['Keterangan', 'Isi Box', 'RMA Satu Box']);
         expect(values(row)).toEqual([
-            'RMA1', '', 'Kaos', 2, 'Notmatch · NOM-01-01-01', new Date('2026-12-29T10:00:00Z'), 'Budi', null, '', 'Available',
+            'RMA1', '', 'Kaos', 2, 'Notmatch · NOM-01-01-01', new Date('2026-12-29T10:00:00Z'), 'Budi', null, '', 'Available', '', '',
         ]);
     });
 
     it('barang keluar memuat tanggal keluar dan PIC Out', () => {
         const out = values({ ...row, orderItemId: '123-456', exitedAt: new Date('2026-12-29T18:00:00Z'), picOut: 'Sari', note: 'QC Ulang' });
-        expect([out[1], ...out.slice(7)]).toEqual(['123-456', new Date('2026-12-30T01:00:00Z'), 'Sari', 'QC Ulang']);
+        expect([out[1], ...out.slice(7, 10)]).toEqual(['123-456', new Date('2026-12-30T01:00:00Z'), 'Sari', 'QC Ulang']);
+    });
+
+    it('RMA satu box memuat urutannya dan daftar RMA yang sama di setiap baris (Issue #125)', () => {
+        const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
+        expect(values({ ...row, box }).slice(-2)).toEqual(['1/2', 'RMA1, RMA2']);
+        expect(values({ ...row, rmaNumber: 'RMA2', box }).slice(-2)).toEqual(['2/2', 'RMA1, RMA2']);
     });
 });

@@ -8,6 +8,7 @@ import {
     chosenBoxes,
     joinBox,
     leaveBox,
+    rowsByBox,
     scPlace,
     withBoxmates,
     type BoxMember,
@@ -43,6 +44,33 @@ describe('boxesOf', () => {
         const items = [{ n: 1, box }, { n: 2, box }, { n: 3, box: null }, { n: 4, box: null }];
         expect(withBoxmates([items[1]], items).map((i) => i.n)).toEqual([1, 2]);
         expect(withBoxmates([items[2]], items).map((i) => i.n)).toEqual([3]);
+    });
+});
+
+describe('rowsByBox (Issue #125)', () => {
+    const rows = ['RMA1', 'RMA2', 'RMA2', 'RMA3', 'RMA4'].map((rmaNumber, no) => ({ rmaNumber, no }));
+    const result = (boxes: string[][]) => rowsByBox(rows, boxes).map((r) => [r.no, r.rmaNumber, r.boxOrder]);
+
+    it('RMA satu box berurutan di tempat RMA pertamanya, dan barang satu RMA tetap bersama', () => {
+        // Satu catatan per RMA, jadi box yang sama muncul berulang.
+        expect(result([['RMA2', 'RMA4'], [], ['RMA2', 'RMA4']])).toEqual([
+            [0, 'RMA1', null],
+            [1, 'RMA2', '1/2'],
+            [2, 'RMA2', '1/2'],
+            [4, 'RMA4', '2/2'],
+            [3, 'RMA3', null],
+        ]);
+    });
+
+    it('urutannya tetap naik walaupun panjang No RMA berbeda', () => {
+        const mixed = [{ rmaNumber: 'RMA2' }, { rmaNumber: 'RMA10' }];
+        expect(rowsByBox(mixed, [['RMA10', 'RMA2']]).map((r) => r.boxOrder)).toEqual(['1/2', '2/2']);
+    });
+
+    it('urutan tidak berubah bila tidak ada yang satu box', () => {
+        const plain = rows.map((r) => [r.no, r.rmaNumber, null]);
+        expect(result([])).toEqual(plain);
+        expect(result([[], ['RMA3']])).toEqual(plain);
     });
 });
 

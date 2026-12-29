@@ -444,3 +444,10 @@
   - Paket susulan tidak mengubah tanda box barang utamanya, yang masih di rak. Putaway ulangnya harus ke bin box itu.
   - Barang yang sudah tersimpan sebelum migrasi ini tidak bertanda. SC bisa menandainya di Storage.
   - **Belum:** tanda box di surat jalan QC → SC dan di export Rekap, serta QC Ulang untuk sebagian isi box.
+
+- **[2026-12-29] Milestone: Tanda Satu Box di Surat Jalan QC → SC dan Export Rekap (Issue #125)**:
+  - Surat jalan QC → SC punya kolom Isi Box (`1/3`, `2/3`, `3/3`) dan menulis RMA satu box berurutan. Kolomnya hanya muncul kalau ada RMA yang satu box di manifest itu.
+  - Export Rekap mendapat kolom Isi Box dan RMA Satu Box di paling kanan, untuk barang yang masih di SC. Isi RMA Satu Box sama di setiap baris box itu, supaya bisa difilter di Excel.
+  - **ADR:** surat jalan memakai isi box saat SC menyelesaikan checklist, yang dicatat sebagai `boxRmaNumbers` di audit log `SC_VALIDATION_MATCHED`. `ReturnItem.scBoxId` tidak dipakai karena berubah setelah barang dipindah atau keluar, sedangkan cetak ulang harus sama dengan aslinya.
+  - RMA yang ditahan karena selisih tidak dihitung sebagai isi box. Manifest yang checklist-nya selesai sebelum perubahan ini dicetak tanpa kolom Isi Box.
+  - **Belum:** tanda box di surat jalan SC → Packer dan SC → QC, serta riwayat isi box untuk barang yang sudah keluar di Rekap.
