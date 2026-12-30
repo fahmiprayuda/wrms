@@ -55,16 +55,16 @@ describe('TaskSummaryCards (Issue #127)', () => {
 
   it('menyebut pekerjaan yang paling lama menunggu', () => {
     const oldest = { label: 'Pending QC Queue', since: new Date(now.getTime() - 3 * 3_600_000) };
-    const { container } = render(<TaskSummaryCards summary={{ total: 2, oldest }} finishedToday={14} now={now} />);
+    const { container } = render(<TaskSummaryCards summary={{ total: 2, oldest }} now={now} />);
     expect(container).toHaveTextContent('Total Antrean2tugas menunggu');
     expect(container).toHaveTextContent('Menunggu Terlama3 jam laluPending QC Queue');
-    expect(container).toHaveTextContent('Selesai Hari Ini14pekerjaan');
+    expect(container).not.toHaveTextContent('Selesai Hari Ini');
   });
 
   it('tetap terbaca saat tidak ada antrean', () => {
-    const { container, rerender } = render(<TaskSummaryCards summary={{ total: 0, oldest: null }} finishedToday={0} now={now} />);
+    const { container, rerender } = render(<TaskSummaryCards summary={{ total: 0, oldest: null }} now={now} />);
     expect(container).toHaveTextContent('Menunggu Terlama-tidak ada antrean');
-    rerender(<TaskSummaryCards summary={{ total: 1, oldest: null }} finishedToday={0} now={now} />);
+    rerender(<TaskSummaryCards summary={{ total: 1, oldest: null }} now={now} />);
     expect(container).toHaveTextContent('Menunggu Terlama-waktunya tidak tercatat');
   });
 });

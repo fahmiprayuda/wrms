@@ -459,3 +459,11 @@
   - **ADR:** Selesai Hari Ini dihitung dari audit log sejak 00:00 WIB, tanpa tabel baru. Aksi yang menyelesaikan tiap pekerjaan didaftarkan sebagai `finishedBy` di `src/lib/tasks.ts`, dan hanya akun dengan peran itu yang dihitung, karena aksi yang sama bisa dilakukan peran lain. Aksi yang sama pada data yang sama dihitung sekali per hari.
   - Satuannya mengikuti catatan audit log, jadi terima satu manifest di Packer dihitung per barang.
   - **Belum:** SLA per proses, penanda terlambat, dan Task per orang.
+
+- **[2026-12-30] Milestone: Riwayat Task yang Sudah Selesai (Issue #129)**:
+  - Halaman Task punya tab Menunggu dan Riwayat (`/tasks?tab=history`). Riwayat berisi pekerjaan yang selesai dalam 7 hari terakhir: nama pekerjaan, petugas, nomor manifest, jumlah RMA, dan waktunya. Barisnya bisa dibuka untuk melihat nomor RMA.
+  - Kartu Selesai Hari Ini dari #127 dihapus, karena menghitung tiap langkah dan satuannya tidak seragam.
+  - **ADR:** Riwayat dibaca dari audit log tanpa tabel baru, lewat `src/services/task-history-service.ts`. Satu baris per manifest, atau per petugas per hari untuk pekerjaan tanpa manifest, supaya serah terima 100 RMA tidak menjadi 100 baris.
+  - **ADR:** `finishedBy` di `src/lib/tasks.ts` sekarang memetakan aksi audit log ke namanya di Riwayat. Pekerjaan baru yang tidak mendaftarkan aksinya tidak akan muncul di sana, dan unit test gagal kalau kosong.
+  - Pekerjaan yang dikerjakan Lead hanya tampil di Riwayat Lead dan Super Admin.
+  - **Belum:** pencarian, filter tanggal, dan export Riwayat.

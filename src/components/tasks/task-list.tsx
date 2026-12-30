@@ -89,10 +89,10 @@ function SummaryCard({ title, value, note, icon: Icon, tone, small = false }: {
   );
 }
 
-export function TaskSummaryCards({ summary, finishedToday, now }: { summary: TaskSummary; finishedToday: number; now: Date }) {
+export function TaskSummaryCards({ summary, now }: { summary: TaskSummary; now: Date }) {
   const { total, oldest } = summary;
   return (
-    <dl className="grid grid-cols-1 @2xl:grid-cols-3 gap-4">
+    <dl className="grid grid-cols-1 @xl:grid-cols-2 gap-4">
       <SummaryCard title="Total Antrean" value={total} note="tugas menunggu" icon={Archive} tone="bg-[#E0E1F4] text-[#0037B0]" />
       <SummaryCard
         title="Menunggu Terlama"
@@ -102,7 +102,6 @@ export function TaskSummaryCards({ summary, finishedToday, now }: { summary: Tas
         icon={Clock}
         tone="bg-[#82F5C1] text-[#003825]"
       />
-      <SummaryCard title="Selesai Hari Ini" value={finishedToday} note="pekerjaan" icon={CircleCheck} tone="bg-[#F2F4F6] text-[#434655]" />
     </dl>
   );
 }

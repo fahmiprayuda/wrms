@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { arrivalsOnly, qcFormName } from '@/lib/qc-form-name';
 import { containsPattern, parseInspectedRange, qcEditLock } from '@/lib/qc-result';
+import { utc } from '@/lib/sql';
 import { missingPackageLock, packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 
@@ -89,9 +90,6 @@ export interface QcResultFilter {
     to: string;
     page: number;
 }
-
-/** Kolom waktu tersimpan sebagai UTC tanpa zona, jadi pembandingnya tidak boleh ikut zona waktu sesi database. */
-const utc = (date: Date) => Prisma.sql`CAST(${date.toISOString().slice(0, 23)}::text AS timestamp)`;
 
 /** Hasil terbaru per barang per kedatangan. */
 const latestRecords = Prisma.sql`(

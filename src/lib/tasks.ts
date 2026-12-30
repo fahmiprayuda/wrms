@@ -26,8 +26,8 @@ interface TaskDefinition {
     description: string;
     /** Tab tempat pekerjaannya diselesaikan. */
     href: string;
-    /** Aksi di audit log yang menyelesaikan pekerjaan ini. Dipakai menghitung Selesai Hari Ini (Issue #127). */
-    finishedBy: readonly string[];
+    /** Aksi di audit log yang menyelesaikan pekerjaan ini, dengan namanya di Riwayat (Issue #129). */
+    finishedBy: Record<string, string>;
 }
 
 /** Urutannya mengikuti alur barang. Di halaman, yang paling lama menunggu naik ke atas kelompoknya. */
@@ -36,151 +36,173 @@ export const TASKS = {
         group: 'DECISION', label: 'Ditolak QC', unit: 'kasus',
         description: 'Putuskan paket yang ditolak QC: salah input, belum sampai, atau hilang',
         href: '/inbound?tab=qc_rejections',
-        finishedBy: ['QC_REJECTION_SOLVED'],
+        finishedBy: { QC_REJECTION_SOLVED: 'Kasus ditolak QC diselesaikan' },
     },
     BAC_NUMBER: {
         group: 'DECISION', label: 'Menunggu nomor BAC', unit: 'kasus',
         description: 'Catat nomor BAC untuk barang yang dinyatakan hilang',
         href: '/qc-handover?lane=INVESTIGATION&case=PENDING_BAC',
-        finishedBy: ['INVESTIGATION_BAC_RECORDED'],
+        finishedBy: { INVESTIGATION_BAC_RECORDED: 'Nomor BAC dicatat' },
     },
 
     INBOUND_HANDOVER: {
         group: 'INBOUND', label: 'Paket belum diserahkan ke QC', unit: 'paket',
         description: 'Pilih petugas QC penerima, lalu serahkan paket dari kurir',
         href: '/inbound?tab=received_packages',
-        finishedBy: ['HANDOVER_TO_QC'],
+        finishedBy: { HANDOVER_TO_QC: 'Paket diserahkan ke QC' },
     },
     PRINT_SLIP: {
         group: 'INBOUND', label: 'Surat jalan belum dicetak', unit: 'surat jalan',
         description: 'Cetak surat jalan yang sudah selesai diterima QC',
         href: '/manifests?tab=inbound-qc',
-        finishedBy: ['SURAT_JALAN_PRINTED'],
+        finishedBy: { SURAT_JALAN_PRINTED: 'Surat jalan dicetak' },
     },
 
     SC_CHECKLIST: {
         group: 'SC', label: 'Checklist SC', unit: 'manifest',
         description: 'Cocokkan fisik barang dari QC dengan isi manifest',
         href: '/qc-handover?lane=SC&sc=VALIDATE',
-        finishedBy: ['SC_CHECKLIST_COMPLETED'],
+        finishedBy: {
+            SC_VALIDATION_MATCHED: 'Checklist SC cocok',
+            SC_VALIDATION_DISCREPANCY: 'Checklist SC selisih',
+        },
     },
     SC_DISCREPANCY: {
         group: 'SC', label: 'Selisih', unit: 'RMA',
         description: 'Selesaikan RMA yang fisiknya beda dengan data QC',
         href: '/qc-handover?lane=SC&sc=DISCREPANCY',
-        finishedBy: ['SC_DISCREPANCY_RESOLVED'],
+        finishedBy: { SC_DISCREPANCY_RESOLVED: 'Selisih diselesaikan' },
     },
     PUTAWAY: {
         group: 'SC', label: 'Putaway', unit: 'barang',
         description: 'Simpan barang yang sudah diterima ke rak',
         href: '/putaway',
-        finishedBy: ['DISPOSITION_EXECUTED'],
+        finishedBy: { DISPOSITION_EXECUTED: 'Barang disimpan ke rak' },
     },
     TICKET_NEW: {
         group: 'SC', label: 'Tiket baru dari RL', unit: 'tiket',
         description: 'Terima atau tolak permintaan dari Reverse Logistic',
         href: '/sc-tickets',
-        finishedBy: ['RL_INSTRUCTION_IN_PROGRESS', 'RL_INSTRUCTION_REJECTED'],
+        finishedBy: {
+            RL_INSTRUCTION_IN_PROGRESS: 'Tiket RL diterima',
+            RL_INSTRUCTION_REJECTED: 'Tiket RL ditolak',
+        },
     },
     TICKET_READY: {
         group: 'SC', label: 'Tiket siap dikerjakan', unit: 'tiket',
         description: 'Ambil barang dari rak untuk dikirim, QC Ulang, atau relokasi',
         href: '/sc-tickets',
-        finishedBy: ['HANDOVER_TO_PACKER', 'RE_QC_SENT_TO_QC', 'BIN_MOVED'],
+        finishedBy: {
+            HANDOVER_TO_PACKER: 'Barang diserahkan ke Packer',
+            RE_QC_SENT_TO_QC: 'Barang diserahkan untuk QC Ulang',
+            BIN_MOVED: 'Barang dipindah ke rak lain',
+        },
     },
     MISSING_ON_RACK: {
         group: 'SC', label: 'Barang tidak ada di rak', unit: 'barang',
         description: 'Cari barang yang tidak ditemukan saat diambil untuk QC Ulang',
         href: '/qc-handover?lane=INVESTIGATION&case=OPEN',
-        finishedBy: ['INVESTIGATION_RESOLVED', 'INVESTIGATION_NOT_FOUND'],
+        finishedBy: {
+            INVESTIGATION_RESOLVED: 'Investigasi diselesaikan',
+            INVESTIGATION_NOT_FOUND: 'Barang dinyatakan tidak ditemukan',
+        },
     },
 
     PACKER_RECEIPT: {
         group: 'PACKER', label: 'Terima barang', unit: 'manifest',
         description: 'Cocokkan fisik barang dari QC atau SC, lalu konfirmasi terima',
         href: '/packer?tab=incoming',
-        finishedBy: ['PACKER_RECEIPT_CONFIRMED', 'PACKER_RETURNED_TO_QC'],
+        finishedBy: {
+            PACKER_RECEIPT_CONFIRMED: 'Barang diterima Packer',
+            PACKER_RETURNED_TO_QC: 'Barang ditolak Packer',
+        },
     },
     PACKING: {
         group: 'PACKER', label: 'Siap dikemas', unit: 'barang',
         description: 'Kemas dan timbang barang yang sudah diterima',
         href: '/packer?tab=ready-to-pack',
-        finishedBy: ['ITEM_PACKED'],
+        finishedBy: { ITEM_PACKED: 'Barang dikemas' },
     },
     PACKED: {
         group: 'PACKER', label: 'Serahkan ke Outbound', unit: 'barang',
         description: 'Serahkan box yang sudah dikemas ke tim Outbound',
         href: '/packer?tab=packed',
-        finishedBy: ['HANDOVER_TO_OUTBOUND'],
+        finishedBy: { HANDOVER_TO_OUTBOUND: 'Box diserahkan ke Outbound' },
     },
 
     OUTBOUND_RECEIPT: {
         group: 'OUTBOUND', label: 'Terima dari Packer', unit: 'manifest',
         description: 'Konfirmasi terima box dan cek instruksi kirimnya',
         href: '/outbound?tab=receive',
-        finishedBy: ['OUTBOUND_RECONCILIATION_COMPLETED'],
+        finishedBy: { OUTBOUND_RECONCILIATION_COMPLETED: 'Box diterima Outbound' },
     },
     COURIER_HANDOVER: {
         group: 'OUTBOUND', label: 'Serahkan ke kurir', unit: 'koli',
         description: 'Serahkan box yang siap kirim ke kurir',
         href: '/outbound?tab=courier',
-        finishedBy: ['HANDOVER_TO_COURIER'],
+        finishedBy: { HANDOVER_TO_COURIER: 'Box diserahkan ke kurir' },
     },
     HOLD_RELEASE: {
         group: 'OUTBOUND', label: 'HOLD bisa dilepas', unit: 'barang',
         description: 'Lepas HOLD barang yang sudah punya instruksi kirim',
         href: '/outbound-holds',
-        finishedBy: ['OUTBOUND_HOLD_RESOLVED'],
+        finishedBy: { OUTBOUND_HOLD_RESOLVED: 'HOLD dilepas' },
     },
 
     QC_SCAN: {
         group: 'QC', label: 'Scan terima paket', unit: 'paket',
         description: 'Scan setiap paket yang diserahkan Inbound atau SC',
         href: '/inspection?tab=MANIFEST',
-        finishedBy: ['QC_MANIFEST_RECEIVED'],
+        finishedBy: { QC_MANIFEST_RECEIVED: 'Paket di-scan terima QC' },
     },
     QC_COMPLETE: {
         group: 'QC', label: 'Tekan Selesai Terima', unit: 'manifest',
         description: 'Tutup serah terima yang semua paketnya sudah di-scan',
         href: '/inspection?tab=MANIFEST',
-        finishedBy: ['QC_HANDOVER_COMPLETED'],
+        finishedBy: { QC_HANDOVER_COMPLETED: 'Serah terima dari Inbound ditutup' },
     },
     QC_QUEUE: {
         group: 'QC', label: 'Pending QC Queue', unit: 'paket',
         description: 'Periksa kondisi fisik dan kelengkapan, lalu isi hasil QC',
         href: '/inspection?tab=PENDING',
-        finishedBy: ['QC_INSPECTION_COMPLETED', 'QC_REINSPECTION_COMPLETED'],
+        finishedBy: {
+            QC_INSPECTION_COMPLETED: 'Hasil QC diisi',
+            QC_REINSPECTION_COMPLETED: 'Hasil QC Ulang diisi',
+        },
     },
     QC_TO_SC: {
         group: 'QC', label: 'Serahkan ke SC', unit: 'RMA',
         description: 'Serahkan barang yang akan disimpan ke Stock Control',
         href: '/qc-handover?lane=SC&sc=READY',
-        finishedBy: ['HANDOVER_TO_STOCK_CONTROL'],
+        finishedBy: { HANDOVER_TO_STOCK_CONTROL: 'Barang diserahkan ke SC' },
     },
     QC_TO_PACKER: {
         group: 'QC', label: 'Serahkan ke Packer', unit: 'barang',
         description: 'Serahkan barang Send MP atau Send Cust ke Packer',
         href: '/qc-handover?lane=PACKER&packer=READY',
-        finishedBy: ['HANDOVER_TO_PACKER'],
+        finishedBy: { HANDOVER_TO_PACKER: 'Barang diserahkan ke Packer' },
     },
     QC_INVESTIGATION: {
         group: 'QC', label: 'Investigasi', unit: 'kasus',
         description: 'Telusuri barang yang ditolak Packer atau tidak ditemukan',
         href: '/qc-handover?lane=INVESTIGATION&case=OPEN',
-        finishedBy: ['INVESTIGATION_RESOLVED', 'INVESTIGATION_NOT_FOUND'],
+        finishedBy: {
+            INVESTIGATION_RESOLVED: 'Investigasi diselesaikan',
+            INVESTIGATION_NOT_FOUND: 'Barang dinyatakan tidak ditemukan',
+        },
     },
 
     RL_WAITING: {
         group: 'RL', label: 'Belum ada instruksi', unit: 'barang',
         description: 'Buat instruksi untuk barang yang sudah dinilai QC',
         href: '/reverse-logistic?tab=waiting&qc=GRADED',
-        finishedBy: ['RL_INSTRUCTION_CREATED'],
+        finishedBy: { RL_INSTRUCTION_CREATED: 'Instruksi RL dibuat' },
     },
     RL_HOLD_MISMATCH: {
         group: 'RL', label: 'HOLD dengan instruksi bukan pengiriman', unit: 'barang',
         description: 'Ganti instruksinya menjadi pengiriman supaya barang bisa keluar',
         href: '/reverse-logistic?tab=tickets',
-        finishedBy: ['RL_INSTRUCTION_CREATED'],
+        finishedBy: { RL_INSTRUCTION_CREATED: 'Instruksi RL dibuat' },
     },
 } as const satisfies Record<string, TaskDefinition>;
 export type TaskKey = keyof typeof TASKS;
@@ -207,12 +229,12 @@ export const ownTasks = (role: Role): TaskKey[] =>
     isLead(role) ? TASK_KEYS.filter((key) => TASKS[key].group === 'DECISION') : visibleTasks(role);
 
 /**
- * Yang dihitung sebagai Selesai Hari Ini: aksi audit log dari pekerjaan peran ini, dan peran yang melakukannya.
+ * Yang tampil di Riwayat: nama tiap aksi yang menyelesaikan pekerjaan peran ini, dan peran yang melakukannya.
  * Peran ikut dibatasi karena aksi yang sama bisa dilakukan peran lain, misalnya HANDOVER_TO_PACKER oleh QC dan
  * Operator. `role` null berarti semua peran, untuk Lead.
  */
-export const finishedWork = (role: Role): { actions: string[]; role: UserRole | null } => ({
-    actions: [...new Set(visibleTasks(role).flatMap((key) => [...TASKS[key].finishedBy]))],
+export const finishedWork = (role: Role): { labels: Record<string, string>; role: UserRole | null } => ({
+    labels: Object.assign({}, ...visibleTasks(role).map((key) => TASKS[key].finishedBy)),
     role: isLead(role) ? null : (role as UserRole),
 });
 
