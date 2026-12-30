@@ -98,7 +98,7 @@ describe('isi halaman Task', () => {
     });
 });
 
-describe('urutan, ringkasan, dan hitungan selesai (Issue #127)', () => {
+describe('urutan dan ringkasan (Issue #127), dan nama di Riwayat (Issue #129)', () => {
     const queues: TaskQueues = {
         SC_CHECKLIST: { since: [null] },
         PUTAWAY: { since: [at(4)] },
@@ -127,21 +127,29 @@ describe('urutan, ringkasan, dan hitungan selesai (Issue #127)', () => {
     it('setiap pekerjaan punya penjelasan dan aksi yang menyelesaikannya', () => {
         for (const key of TASK_KEYS) {
             expect(TASKS[key].description, key).not.toBe('');
-            expect(TASKS[key].finishedBy.length, key).toBeGreaterThan(0);
+            expect(Object.keys(TASKS[key].finishedBy), key).not.toEqual([]);
         }
     });
 
-    it('yang dihitung selesai hanya pekerjaan peran itu; Lead menghitung semua peran', () => {
+    it('aksi yang dipakai beberapa pekerjaan namanya sama, supaya namanya tidak bergantung urutan', () => {
+        const names = new Map<string, string>();
+        for (const [action, label] of TASK_KEYS.flatMap((key) => Object.entries(TASKS[key].finishedBy))) {
+            expect(names.get(action) ?? label, action).toBe(label);
+            names.set(action, label);
+        }
+    });
+
+    it('Riwayat hanya berisi pekerjaan peran itu; Lead melihat semua peran', () => {
         const qc = finishedWork(QC_INSPECTOR);
         expect(qc.role).toBe(QC_INSPECTOR);
-        expect(qc.actions).toContain('QC_INSPECTION_COMPLETED');
-        expect(qc.actions).not.toContain('ITEM_PACKED');
-        // Dua pekerjaan RL ditutup aksi yang sama, dan tidak dihitung dua kali.
-        expect(finishedWork(REVERSE_LOGISTIC)).toEqual({ role: REVERSE_LOGISTIC, actions: ['RL_INSTRUCTION_CREATED'] });
+        expect(qc.labels).toMatchObject({ QC_INSPECTION_COMPLETED: 'Hasil QC diisi', HANDOVER_TO_PACKER: 'Barang diserahkan ke Packer' });
+        expect(qc.labels).not.toHaveProperty('ITEM_PACKED');
+        expect(finishedWork(REVERSE_LOGISTIC)).toEqual({ role: REVERSE_LOGISTIC, labels: { RL_INSTRUCTION_CREATED: 'Instruksi RL dibuat' } });
         for (const role of [WAREHOUSE_LEAD, SUPER_ADMIN]) {
             expect(finishedWork(role).role).toBeNull();
-            expect(finishedWork(role).actions).toEqual(expect.arrayContaining([...qc.actions, 'ITEM_PACKED', 'QC_REJECTION_SOLVED']));
+            expect(finishedWork(role).labels).toMatchObject({ ...qc.labels, ITEM_PACKED: 'Barang dikemas' });
         }
-        expect(finishedWork('ADMIN').actions).toEqual([]);
+        expect(finishedWork('ADMIN').labels).toEqual({});
+        expect(finishedWork(null).labels).toEqual({});
     });
 });
