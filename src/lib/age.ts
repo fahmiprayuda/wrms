@@ -8,6 +8,14 @@ export function ageLabel(since: Date | string, now: Date = new Date()): string {
     return `${Math.floor(hours / 24)} hari`;
 }
 
+/** Waktu tunggu: "baru saja", "25 menit lalu", "3 jam lalu", "2 hari lalu". */
+export function agoLabel(since: Date | string, now: Date = new Date()): string {
+    const minutes = Math.floor((now.getTime() - new Date(since).getTime()) / 60_000);
+    if (minutes < 1) return 'baru saja';
+    if (minutes < 60) return `${minutes} menit lalu`;
+    return `${ageLabel(since, now)} lalu`;
+}
+
 type MaybeDate = Date | null | undefined;
 
 const pick = (dates: MaybeDate[], choose: (...times: number[]) => number): Date | null => {

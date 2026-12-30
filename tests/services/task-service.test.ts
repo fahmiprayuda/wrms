@@ -12,6 +12,8 @@ const queues = vi.hoisted(() => {
     ] as const;
     return Object.fromEntries(names.map((n) => [n, vi.fn()])) as Record<(typeof names)[number], ReturnType<typeof vi.fn>>;
 });
+const groupBy = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/prisma', () => ({ prisma: { auditLog: { groupBy } } }));
 vi.mock('@/services/courier-handover-service', () => ({ CourierHandoverService: queues }));
 vi.mock('@/services/inbound-service', () => ({ InboundService: queues }));
 vi.mock('@/services/inspection-service', () => ({ InspectionService: queues }));
@@ -28,6 +30,7 @@ const at = (day: number) => new Date(Date.UTC(2026, 11, day));
 
 beforeEach(() => {
     for (const load of Object.values(queues)) load.mockReset().mockResolvedValue([]);
+    groupBy.mockReset().mockResolvedValue([]);
 });
 
 /** Baris yang tampil untuk satu peran: `KUNCI` ke [jumlah, paling lama, rincian]. */
@@ -145,5 +148,28 @@ describe('TaskService: angka di menu', () => {
     it('setiap pekerjaan punya sumber data', async () => {
         const loaded = await TaskService.loadQueues(TASK_KEYS);
         expect(Object.keys(loaded).sort()).toEqual([...TASK_KEYS].sort());
+    });
+});
+
+describe('TaskService: Selesai Hari Ini (Issue #127)', () => {
+    // 28 Desember pukul 02:00 WIB masih tanggal 27 di UTC.
+    const now = new Date('2026-12-27T19:00:00Z');
+
+    it('dihitung sejak 00:00 WIB, hanya dari akun dengan peran itu', async () => {
+        groupBy.mockResolvedValue([{ action: 'QC_INSPECTION_COMPLETED', entityId: 'a' }, { action: 'HANDOVER_TO_PACKER', entityId: 'a' }]);
+        expect(await TaskService.countFinishedToday('QC_INSPECTOR', now)).toBe(2);
+        const { by, where } = groupBy.mock.calls[0][0];
+        expect(by).toEqual(['action', 'entityId']);
+        expect(where.performedAt).toEqual({ gte: new Date('2026-12-27T17:00:00Z') });
+        expect(where.performedBy).toEqual({ role: 'QC_INSPECTOR' });
+    });
+
+    it('Lead menghitung semua peran, dan peran yang tidak dikenal tidak membaca audit log', async () => {
+        await TaskService.countFinishedToday('WAREHOUSE_LEAD', now);
+        expect(groupBy.mock.calls[0][0].where).not.toHaveProperty('performedBy');
+        groupBy.mockClear();
+        expect(await TaskService.countFinishedToday('ADMIN', now)).toBe(0);
+        expect(await TaskService.countFinishedToday(null, now)).toBe(0);
+        expect(groupBy).not.toHaveBeenCalled();
     });
 });
