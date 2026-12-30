@@ -451,3 +451,11 @@
   - **ADR:** surat jalan memakai isi box saat SC menyelesaikan checklist, yang dicatat sebagai `boxRmaNumbers` di audit log `SC_VALIDATION_MATCHED`. `ReturnItem.scBoxId` tidak dipakai karena berubah setelah barang dipindah atau keluar, sedangkan cetak ulang harus sama dengan aslinya.
   - RMA yang ditahan karena selisih tidak dihitung sebagai isi box. Manifest yang checklist-nya selesai sebelum perubahan ini dicetak tanpa kolom Isi Box.
   - **Belum:** tanda box di surat jalan SC → Packer dan SC → QC, serta riwayat isi box untuk barang yang sudah keluar di Rekap.
+
+- **[2026-12-30] Milestone: Tampilan Baru Halaman Task (Issue #127)**:
+  - Halaman Task punya tiga kartu ringkasan (Total Antrean, Menunggu Terlama, Selesai Hari Ini) dan satu kartu per pekerjaan dengan ikon, penjelasan, dan tombol Kerjakan.
+  - Waktu tunggu ditulis "25 menit lalu", "3 jam lalu", atau "2 hari lalu" dengan warna netral, karena SLA tiap proses belum ditentukan. Sebelumnya "paling lama < 1 jam" terbaca seperti batas waktu.
+  - Di setiap kelompok, yang paling lama menunggu ada di atas. Ini mengganti urutan alur barang dari #117.
+  - **ADR:** Selesai Hari Ini dihitung dari audit log sejak 00:00 WIB, tanpa tabel baru. Aksi yang menyelesaikan tiap pekerjaan didaftarkan sebagai `finishedBy` di `src/lib/tasks.ts`, dan hanya akun dengan peran itu yang dihitung, karena aksi yang sama bisa dilakukan peran lain. Aksi yang sama pada data yang sama dihitung sekali per hari.
+  - Satuannya mengikuti catatan audit log, jadi terima satu manifest di Packer dihitung per barang.
+  - **Belum:** SLA per proses, penanda terlambat, dan Task per orang.

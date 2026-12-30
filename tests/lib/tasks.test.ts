@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { canOpenPage } from '@/lib/permissions';
-import { buildTaskGroups, countOwnTasks, ownTasks, TASK_KEYS, TASKS, visibleTasks, type TaskQueues } from '@/lib/tasks';
+import {
+    buildTaskGroups,
+    countOwnTasks,
+    finishedWork,
+    ownTasks,
+    summarizeTasks,
+    TASK_KEYS,
+    TASKS,
+    visibleTasks,
+    type TaskQueues,
+} from '@/lib/tasks';
 import { UserRole } from '@/types/domain';
 
 const { SUPER_ADMIN, WAREHOUSE_LEAD, QC_INSPECTOR, OPERATOR, REVERSE_LOGISTIC } = UserRole;
@@ -71,7 +81,7 @@ describe('isi halaman Task', () => {
         expect(group.tasks).toEqual([
             {
                 key: 'RL_WAITING', label: 'Belum ada instruksi', count: 3, unit: 'barang', notes: ['1 sedang HOLD'], oldest: at(3),
-                href: '/reverse-logistic?tab=waiting&qc=GRADED',
+                href: '/reverse-logistic?tab=waiting&qc=GRADED', description: TASKS.RL_WAITING.description,
             },
         ]);
     });
@@ -85,5 +95,53 @@ describe('isi halaman Task', () => {
         // Yang dihitung barisnya, bukan jumlah barangnya.
         expect(countOwnTasks(OPERATOR, queues)).toBe(2);
         expect(buildTaskGroups(OPERATOR, {})).toEqual([]);
+    });
+});
+
+describe('urutan, ringkasan, dan hitungan selesai (Issue #127)', () => {
+    const queues: TaskQueues = {
+        SC_CHECKLIST: { since: [null] },
+        PUTAWAY: { since: [at(4)] },
+        TICKET_NEW: { since: [at(6), at(2)] },
+        TICKET_READY: { since: [at(4)] },
+        INBOUND_HANDOVER: { since: [at(3)] },
+    };
+
+    it('yang paling lama menunggu di atas kelompoknya; yang waktunya tidak tercatat di bawah', () => {
+        expect(buildTaskGroups(OPERATOR, queues).map((g) => g.tasks.map((t) => t.key))).toEqual([
+            ['INBOUND_HANDOVER'],
+            // Putaway dan tiket siap sama lamanya, jadi urutannya tetap mengikuti alur barang.
+            ['TICKET_NEW', 'PUTAWAY', 'TICKET_READY', 'SC_CHECKLIST'],
+        ]);
+    });
+
+    it('ringkasan menghitung baris dan mengambil yang terlama dari semua kelompok', () => {
+        expect(summarizeTasks(buildTaskGroups(OPERATOR, queues))).toEqual({
+            total: 5,
+            oldest: { label: 'Tiket baru dari RL', since: at(2) },
+        });
+        expect(summarizeTasks(buildTaskGroups(OPERATOR, { SC_CHECKLIST: { since: [null] } }))).toEqual({ total: 1, oldest: null });
+        expect(summarizeTasks([])).toEqual({ total: 0, oldest: null });
+    });
+
+    it('setiap pekerjaan punya penjelasan dan aksi yang menyelesaikannya', () => {
+        for (const key of TASK_KEYS) {
+            expect(TASKS[key].description, key).not.toBe('');
+            expect(TASKS[key].finishedBy.length, key).toBeGreaterThan(0);
+        }
+    });
+
+    it('yang dihitung selesai hanya pekerjaan peran itu; Lead menghitung semua peran', () => {
+        const qc = finishedWork(QC_INSPECTOR);
+        expect(qc.role).toBe(QC_INSPECTOR);
+        expect(qc.actions).toContain('QC_INSPECTION_COMPLETED');
+        expect(qc.actions).not.toContain('ITEM_PACKED');
+        // Dua pekerjaan RL ditutup aksi yang sama, dan tidak dihitung dua kali.
+        expect(finishedWork(REVERSE_LOGISTIC)).toEqual({ role: REVERSE_LOGISTIC, actions: ['RL_INSTRUCTION_CREATED'] });
+        for (const role of [WAREHOUSE_LEAD, SUPER_ADMIN]) {
+            expect(finishedWork(role).role).toBeNull();
+            expect(finishedWork(role).actions).toEqual(expect.arrayContaining([...qc.actions, 'ITEM_PACKED', 'QC_REJECTION_SOLVED']));
+        }
+        expect(finishedWork('ADMIN').actions).toEqual([]);
     });
 });

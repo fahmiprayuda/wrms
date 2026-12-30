@@ -2,6 +2,7 @@
  * Pekerjaan yang menunggu tiap peran (Issue #117). Dibaca dari antrean yang sama dengan halaman tujuannya,
  * jadi service ini tidak punya aturan antrean sendiri.
  */
+import { prisma } from '@/lib/prisma';
 import { latestOf } from '@/lib/age';
 import { investigationDesk } from '@/lib/investigation';
 import { pendingQcEntries } from '@/lib/qc-queue';
@@ -11,6 +12,7 @@ import { evaluateOutboundRelease, isTicketReady } from '@/lib/rl-instruction';
 import {
     buildTaskGroups,
     countOwnTasks,
+    finishedWork,
     ownTasks,
     visibleTasks,
     type TaskGroup,
@@ -18,6 +20,7 @@ import {
     type TaskQueue,
     type TaskQueues,
 } from '@/lib/tasks';
+import { startOfWibDay } from '@/lib/wib';
 import { CourierHandoverService } from '@/services/courier-handover-service';
 import { InboundService } from '@/services/inbound-service';
 import { InspectionService } from '@/services/inspection-service';
@@ -158,6 +161,24 @@ export class TaskService {
     /** Isi halaman Task. `role` selalu dari sesi, bukan dari permintaan. */
     static async getGroups(role: Role): Promise<TaskGroup[]> {
         return buildTaskGroups(role, await this.loadQueues(visibleTasks(role)));
+    }
+
+    /**
+     * Pekerjaan yang diselesaikan peran ini sejak 00:00 WIB (Issue #127). Aksi yang sama pada data yang sama
+     * dihitung sekali, jadi edit hasil QC tidak menambah angka.
+     */
+    static async countFinishedToday(role: Role, now: Date = new Date()): Promise<number> {
+        const { actions, role: performerRole } = finishedWork(role);
+        if (actions.length === 0) return 0;
+        const finished = await prisma.auditLog.groupBy({
+            by: ['action', 'entityId'],
+            where: {
+                action: { in: actions },
+                performedAt: { gte: startOfWibDay(now) },
+                ...(performerRole ? { performedBy: { role: performerRole } } : {}),
+            },
+        });
+        return finished.length;
     }
 
     /** Angka di menu Task. */

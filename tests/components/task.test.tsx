@@ -2,7 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
 import { Sidebar } from '@/components/layout/sidebar';
-import { TaskList } from '@/components/tasks/task-list';
+import { TaskList, TaskSummaryCards } from '@/components/tasks/task-list';
 import { AutoRefresh } from '@/components/ui/auto-refresh';
 import { buildTaskGroups, TASK_POLL_MS } from '@/lib/tasks';
 
@@ -26,9 +26,10 @@ describe('TaskList (Issue #117)', () => {
 
     const [queue, toSc] = screen.getAllByRole('link');
     expect(queue).toHaveAttribute('href', '/inspection?tab=PENDING');
-    expect(queue).toHaveTextContent(/Pending QC Queue.*2 paket.*paling lama 2 hari/);
+    expect(queue).toHaveTextContent(/Pending QC Queue.*Periksa kondisi fisik.*2 paket.*2 hari lalu/);
     // Tanpa waktu tunggu yang tercatat, umurnya tidak ditulis.
-    expect(toSc).toHaveTextContent(/Serahkan ke SC.*1 RMA$/);
+    expect(toSc).toHaveTextContent(/Serahkan ke SC.*1 RMA/);
+    expect(toSc).not.toHaveTextContent(/lalu|baru saja/);
   });
 
   it('area dan rinciannya terbaca', () => {
@@ -46,6 +47,25 @@ describe('TaskList (Issue #117)', () => {
     render(<TaskList groups={[]} now={now} />);
     expect(screen.getByText('Tidak ada pekerjaan yang menunggu.')).toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
+  });
+});
+
+describe('TaskSummaryCards (Issue #127)', () => {
+  const now = new Date('2026-12-28T03:00:00Z');
+
+  it('menyebut pekerjaan yang paling lama menunggu', () => {
+    const oldest = { label: 'Pending QC Queue', since: new Date(now.getTime() - 3 * 3_600_000) };
+    const { container } = render(<TaskSummaryCards summary={{ total: 2, oldest }} finishedToday={14} now={now} />);
+    expect(container).toHaveTextContent('Total Antrean2tugas menunggu');
+    expect(container).toHaveTextContent('Menunggu Terlama3 jam laluPending QC Queue');
+    expect(container).toHaveTextContent('Selesai Hari Ini14pekerjaan');
+  });
+
+  it('tetap terbaca saat tidak ada antrean', () => {
+    const { container, rerender } = render(<TaskSummaryCards summary={{ total: 0, oldest: null }} finishedToday={0} now={now} />);
+    expect(container).toHaveTextContent('Menunggu Terlama-tidak ada antrean');
+    rerender(<TaskSummaryCards summary={{ total: 1, oldest: null }} finishedToday={0} now={now} />);
+    expect(container).toHaveTextContent('Menunggu Terlama-waktunya tidak tercatat');
   });
 });
 
