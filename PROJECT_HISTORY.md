@@ -467,3 +467,16 @@
   - **ADR:** `finishedBy` di `src/lib/tasks.ts` sekarang memetakan aksi audit log ke namanya di Riwayat. Pekerjaan baru yang tidak mendaftarkan aksinya tidak akan muncul di sana, dan unit test gagal kalau kosong.
   - Pekerjaan yang dikerjakan Lead hanya tampil di Riwayat Lead dan Super Admin.
   - **Belum:** pencarian, filter tanggal, dan export Riwayat.
+
+- **[2026-12-31] Milestone: Laporan Harian (Issue #131)**:
+  - Halaman `/daily-report` menampilkan Inbound, Done QC, Re-QC, Pending QC, Investigasi, Stock Control, dan Outbound per hari, minggu, atau bulan. Semua peran bisa membukanya, angkanya bisa diklik untuk melihat nomor RMA-nya, dan isinya bisa di-export ke Excel.
+  - Dua grafik dengan tanggal yang sejajar: Inbound, Done QC, dan Outbound, lalu stok di Stock Control di akhir periode yang sama. Skalanya dipisah, karena stok bisa jauh lebih besar dari barang yang bergerak.
+  - Inbound, Done QC, dan Pending QC dihitung per paket, sama dengan Register Inbound. Setelah QC yang diproses adalah barangnya, jadi kolom lain dihitung per RMA.
+  - Pending QC, Investigasi, dan stok adalah sisa di akhir periode, jadi tidak dijumlahkan. Barang yang sedang diinvestigasi tidak dihitung di Pending QC.
+  - **ADR:** laporan dihitung dari waktu yang sudah tercatat, tanpa tabel rekap harian dan tanpa migrasi. Hari sebelum halaman ini ada ikut tampil, dan koreksi data langsung terbaca. Akibatnya angka hari yang sudah lewat bisa turun kalau sebuah paket diputuskan salah input atau belum sampai, sama seperti Register Inbound.
+  - **ADR:** stok dibaca dari `stock_control_stays`, sumber yang sama dengan Rekap di Storage, jadi stok hari ini sama dengan Available di sana. Pindah storage tidak dihitung, sedangkan barang yang diambil untuk QC Ulang dihitung keluar lalu masuk lagi, supaya stok kemarin + masuk − keluar selalu sama dengan stok hari ini.
+  - **ADR:** `src/services/daily-report-service.ts` hanya mengambil waktu kejadian, sedangkan semua aturan hitung ada di `src/lib/daily-report.ts` dan diuji tanpa database. Angka di tabel adalah panjang daftar RMA-nya.
+  - **ADR:** waktu serah terima ke QC untuk paket yang ditolak dibaca dari audit log, karena penolakan mengosongkannya di kedatangan.
+  - Periode sebelum kedatangan pertama yang tercatat tidak ditampilkan, supaya tidak terbaca sebagai hari sepi.
+  - Barang yang keluar-masuk SC sebelum #121 hanya punya periode terakhirnya, jadi stok sebelum 29 Desember 2026 bisa sedikit lebih kecil dari yang sebenarnya.
+  - **Belum:** hasil kerja per petugas, kebutuhan jumlah orang, nilai rupiah barang, dan posisi barang di Packer atau yang menunggu kurir.

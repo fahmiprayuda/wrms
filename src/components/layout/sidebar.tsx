@@ -25,6 +25,7 @@ import {
   Truck,
   ListChecks,
   ListTodo,
+  ChartColumn,
 } from 'lucide-react';
 import { canOpenPage, pageName, type PagePath } from '@/lib/permissions';
 import { TASK_POLL_MS } from '@/lib/tasks';
@@ -39,6 +40,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: '/dashboard', icon: LayoutDashboard },
   { href: '/tasks', icon: ListTodo },
+  { href: '/daily-report', icon: ChartColumn },
   { href: '/inbound', icon: ScanBarcode, badge: 'Live' },
   { href: '/inbound-register', icon: Table2 },
   { href: '/inspection', icon: ClipboardCheck },
@@ -124,7 +126,7 @@ export function Sidebar({ userRole }: { userRole?: UserRole }) {
     });
 
   return (
-    <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 select-none shadow-xs">
+    <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 overflow-y-auto select-none shadow-xs">
       <div>
         {/* Brand Header */}
         <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
