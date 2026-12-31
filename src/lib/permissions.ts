@@ -40,6 +40,7 @@ const ADMIN: UserRole[] = ['SUPER_ADMIN'];
 const PAGES = {
     '/dashboard': { name: 'Dashboard Overview', roles: EVERYONE },
     '/tasks': { name: 'Task', roles: EVERYONE },
+    '/daily-report': { name: 'Laporan Harian', roles: EVERYONE },
     '/inbound': { name: 'Inbound & RMA Scan', roles: ['OPERATOR', ...LEAD] },
     '/inbound-register': { name: 'Register Inbound', roles: ['OPERATOR', 'REVERSE_LOGISTIC', ...LEAD] },
     '/inspection': { name: 'QC & Inspection', roles: ['QC_INSPECTOR', ...LEAD] },
