@@ -480,3 +480,11 @@
   - Periode sebelum kedatangan pertama yang tercatat tidak ditampilkan, supaya tidak terbaca sebagai hari sepi.
   - Barang yang keluar-masuk SC sebelum #121 hanya punya periode terakhirnya, jadi stok sebelum 29 Desember 2026 bisa sedikit lebih kecil dari yang sebenarnya.
   - **Belum:** hasil kerja per petugas, kebutuhan jumlah orang, nilai rupiah barang, dan posisi barang di Packer atau yang menunggu kurir.
+
+- **[2026-12-31] Milestone: Barang Keluar lewat Packer Tidak Lagi Tercatat di Storage (Issue #133)**:
+  - Barang di Stock Control yang paket susulannya diputuskan Send MP atau Send Cust sekarang pindah ke Out di Rekap saat QC menyerahkannya ke Packer. PIC Out-nya akun yang menyerahkan. Sebelumnya tetap Available, dan stok di Laporan Harian ikut kelebihan.
+  - Daftar Siap Diserahkan di QC → Packer menyebut rak barang yang paket sebelumnya masih di Stock Control, atau "belum putaway".
+  - Barang yang ditolak Packer lalu dinyatakan hilang (BAC) mengosongkan raknya dan membatalkan tiket RL-nya, sama seperti yang hilang saat diambil dari rak.
+  - **ADR:** keluar dari Rekap dicatat di `createPackerHandoverWithinTx`, satu tempat untuk jalur SC dan jalur QC. Keterangannya dari `shipOutTarget`, aturan yang sama dengan kolom Tujuan di Packer: tiket RL dulu, lalu keputusan QC.
+  - Tanpa migrasi. Data lama yang sudah terlanjur salah tidak diperbaiki.
+  - **Belum:** tiket atau Task untuk SC mengambil barang dari rak saat paket susulannya diputuskan kirim.

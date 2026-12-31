@@ -47,6 +47,17 @@ export function stayStorage({ binCode, binType, exitedAt }: StayState): string {
     return exitedAt ? '-' : 'Belum putaway';
 }
 
+/**
+ * Keterangan di QC → Packer untuk barang yang paket sebelumnya masih di SC, atau null (Issue #133).
+ * `stays` adalah periode SC yang belum ditutup.
+ */
+export function pickFromStorageNote(stays: { binCode: string | null }[] = []): string | null {
+    if (stays.length === 0) return null;
+    const { binCode } = stays[0];
+    const place = binCode ? `masih di ${binCode}` : 'masih di Stock Control, belum putaway';
+    return `Paket sebelumnya ${place}. Ambil dulu sebelum diserahkan.`;
+}
+
 /** Isi kolom Keterangan. */
 export function stayNote({ exitedAt, exitReason, exitDetail }: StayState): string {
     if (!exitedAt) return 'Available';

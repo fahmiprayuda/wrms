@@ -30,14 +30,17 @@ function qcDecisionOf(item: Pick<ShipOutItem, 'dispositionActions'>): Instructio
 /** Barang di jalur ini hanya datang dari QC lewat keputusan kirim, atau dari Stock Control lewat tiket RL. */
 export const originText = (item: Pick<ShipOutItem, 'dispositionActions'>) => (qcDecisionOf(item) ? 'Dari QC' : 'Dari SC');
 
-/** Instruksi kirim dari RL, atau keputusan QC bila instruksinya belum ada. */
-export function destinationText(item: ShipOutItem): string {
+/** Tujuan dari instruksi kirim RL, atau dari keputusan QC bila instruksinya belum ada. Null bila keduanya tidak ada. */
+export function shipOutTarget(item: ShipOutItem): { type: InstructionType; name: string | null } | null {
     const instruction = item.instructions.find((i) => isShippingType(i.type));
-    if (instruction) {
-        return [INSTRUCTION_TYPE_LABELS[instruction.type], instruction.destinationName].filter(Boolean).join(' · ');
-    }
+    if (instruction) return { type: instruction.type, name: instruction.destinationName };
     const decision = qcDecisionOf(item);
-    return decision ? INSTRUCTION_TYPE_LABELS[decision] : 'Belum ada instruksi';
+    return decision && { type: decision, name: null };
+}
+
+export function destinationText(item: ShipOutItem): string {
+    const target = shipOutTarget(item);
+    return target ? [INSTRUCTION_TYPE_LABELS[target.type], target.name].filter(Boolean).join(' · ') : 'Belum ada instruksi';
 }
 
 /** Barang dalam bentuk yang dipakai aturan isi box. */
