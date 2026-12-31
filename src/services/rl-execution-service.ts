@@ -153,18 +153,15 @@ export class RlExecutionService {
             });
             if (count !== itemIds.length) throw new Error(STALE);
 
-            const now = new Date();
+            const picOut = await resolvePicWithinTx(tx, picId, userId);
             const manifest = await createPackerHandoverWithinTx(
                 tx,
                 { receivedByPackerId: packerId, returnItemIds: itemIds, notes: SC_PACKER_NOTE },
                 userId,
                 itemIds,
-                now
+                new Date(),
+                picOut
             );
-            const picOut = await resolvePicWithinTx(tx, picId, userId);
-            for (const t of tickets) {
-                await leaveStockControlWithinTx(tx, t.returnItemId, { reason: t.type, detail: t.destinationName, picId: picOut, at: now });
-            }
             return { id: manifest!.id, manifestNumber: manifest!.manifestNumber };
         }, { timeout: 30_000 });
     }

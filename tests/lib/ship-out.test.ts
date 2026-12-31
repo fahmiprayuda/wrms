@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { UNKNOWN_SENDER } from '@/constants/rma';
-import { destinationText, originText, toKoliItem } from '@/lib/ship-out';
+import { destinationText, originText, shipOutTarget, toKoliItem } from '@/lib/ship-out';
+import { stayNote } from '@/lib/stock-control';
 import type { KoliInstruction } from '@/lib/koli';
 
 const ticket = (over: Partial<KoliInstruction> = {}): KoliInstruction => ({
@@ -29,6 +30,24 @@ describe('Tujuan dan Asal di Packer (Issue #119)', () => {
         ['belum pernah ada disposisi', item(null), 'Belum ada instruksi', 'Dari SC'],
     ])('%s', (_, value, destination, origin) => {
         expect([destinationText(value), originText(value)]).toEqual([destination, origin]);
+    });
+});
+
+describe('Keterangan keluar di Rekap saat diserahkan ke Packer (Issue #133)', () => {
+    it.each([
+        ['tiket RL dari SC', item('STORED', [ticket({ type: 'SEND_TO_SERVICE_CENTER', destinationName: 'Anker SC' })]), 'Kirim ke Service Center · Anker SC'],
+        ['tiket RL didahulukan dari keputusan QC', item('RETURN_TO_CUSTOMER', [ticket()]), 'Kirim ke Merchant · Toko A'],
+        ['keputusan QC ke merchant', item('RETURN_TO_MERCHANT'), 'Kirim ke Merchant'],
+        ['keputusan QC ke customer', item('RETURN_TO_CUSTOMER'), 'Kirim ke Customer'],
+    ])('%s', (_, value, note) => {
+        const target = shipOutTarget(value)!;
+        const stay = { binCode: 'NOM-01-01-01', binType: 'NOT_MATCH', exitedAt: new Date(), exitReason: target.type, exitDetail: target.name };
+        expect(stayNote(stay)).toBe(note);
+    });
+
+    it('tanpa tiket kirim dan tanpa keputusan kirim tidak punya tujuan', () => {
+        expect(shipOutTarget(item('STORED'))).toBeNull();
+        expect(shipOutTarget(item('STORED', [ticket({ type: 'RELOCATION', destinationName: null })]))).toBeNull();
     });
 });
 

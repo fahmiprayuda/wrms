@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { picProblem } from '@/lib/pic';
 import { executeInstructionSchema, handToPackerSchema, INSTRUCTION_TYPES, INSTRUCTION_TYPE_LABELS } from '@/lib/rl-instruction';
-import { parseStayFilter, stayNote, stayQuery, stayStorage, type StayExit, type StayState } from '@/lib/stock-control';
+import { parseStayFilter, pickFromStorageNote, stayNote, stayQuery, stayStorage, type StayExit, type StayState } from '@/lib/stock-control';
 
 const filter = (query: string) => parseStayFilter(new URLSearchParams(query));
 const stay = (over: Partial<StayState> = {}): StayState => ({
@@ -47,6 +47,18 @@ describe('Keterangan dan Storage', () => {
 
     it('semua jenis tiket RL punya keterangan', () => {
         for (const type of INSTRUCTION_TYPES.filter((t) => t !== 'RELOCATION')) expect(left(type)).toBe(INSTRUCTION_TYPE_LABELS[type]);
+    });
+});
+
+describe('keterangan ambil barang di QC → Packer (Issue #133)', () => {
+    it('menyebut rak paket sebelumnya, atau belum putaway', () => {
+        expect(pickFromStorageNote([{ binCode: 'BIN-CL-001' }])).toBe('Paket sebelumnya masih di BIN-CL-001. Ambil dulu sebelum diserahkan.');
+        expect(pickFromStorageNote([{ binCode: null }])).toMatch(/belum putaway/);
+    });
+
+    it('tidak muncul untuk barang yang tidak ada di SC', () => {
+        expect(pickFromStorageNote([])).toBeNull();
+        expect(pickFromStorageNote()).toBeNull();
     });
 });
 

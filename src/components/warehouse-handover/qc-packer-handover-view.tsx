@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { DispositionBadge } from '@/components/ui/badge';
 import { PcsNote } from '@/components/ui/pcs-note';
 import type { PackerManifestSummary } from '@/lib/packer-manifest';
+import { pickFromStorageNote } from '@/lib/stock-control';
 import type { QtyWithPcs } from '@/lib/units';
 
 interface StaffOption {
@@ -37,6 +38,8 @@ interface PackerItemRow extends QtyWithPcs {
     returnOrder: { id: string; rmaNumber: string; trackingNumber: string; tradeType: string };
     packerReceivedAt?: string | Date | null;
     dispositionActions?: Array<{ actionType: string }>;
+    /** Periode Stock Control yang belum ditutup. Hanya diisi di Siap Diserahkan. */
+    stockControlStays?: Array<{ binCode: string | null }>;
 }
 
 export interface QcPackerManifest {
@@ -386,6 +389,18 @@ export function QcPackerHandoverView({
     );
 }
 
+/** Barang yang paket sebelumnya masih di Stock Control, supaya diambil dulu (Issue #133). */
+function PickNote({ stays }: { stays: PackerItemRow['stockControlStays'] }) {
+    const note = pickFromStorageNote(stays);
+    if (!note) return null;
+    return (
+        <div className="mt-1 flex items-start gap-1 text-[11px] font-medium text-amber-700">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            {note}
+        </div>
+    );
+}
+
 function ItemTable({
     items,
     selected,
@@ -443,6 +458,7 @@ function ItemTable({
                             <td className="py-2 px-3">
                                 <div className="font-medium text-slate-800">{item.productName}</div>
                                 <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>
+                                <PickNote stays={item.stockControlStays} />
                             </td>
                             <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
                             <td className="py-2 px-3">

@@ -2,12 +2,13 @@ import { lockSequence } from '@/lib/sequence-lock';
 import { isShippingType } from '@/lib/rl-instruction';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { boxContentsSelect, koliMixReason, rmasOf } from '@/lib/koli';
-import { shipOutInclude, toKoliItem } from '@/lib/ship-out';
+import { shipOutInclude, shipOutTarget, toKoliItem } from '@/lib/ship-out';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
 import { leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
+import { leaveStockControlWithinTx } from '@/services/stock-control-service';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { z } from 'zod';
 import { generatePackageCode, generateHandoverManifestNumber } from '@/constants/rma';
@@ -62,13 +63,17 @@ export const recordPackingSchema = z.object({
 export const weighKoliSchema = z.object({ packageCode: z.string().min(1), weightKg });
 export type RecordPackingInput = z.infer<typeof recordPackingSchema>;
 
-/** Inti pembuatan manifest QC/SC -> Packer, supaya bisa dipakai dalam transaksi lain. */
+/**
+ * Inti pembuatan manifest QC/SC -> Packer, supaya bisa dipakai dalam transaksi lain. Barang yang masih tercatat di
+ * Stock Control keluar dari Rekap di sini, dari jalur mana pun datangnya (Issue #133).
+ */
 export async function createPackerHandoverWithinTx(
     tx: Prisma.TransactionClient,
     validated: CreatePackerHandoverInput,
     handedOverById: string,
     itemIds: string[],
-    now: Date
+    now: Date,
+    picOutId: string = handedOverById
 ) {
             const packerUser = await tx.user.findUnique({
                 where: { id: validated.receivedByPackerId },
@@ -86,12 +91,11 @@ export async function createPackerHandoverWithinTx(
             const items = await tx.returnItem.findMany({
                 where: { id: { in: itemIds } },
                 include: {
-                    dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1 },
+                    ...shipOutInclude,
                     investigations: {
                         where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
                         select: { status: true },
                     },
-                    instructions: { where: { status: 'IN_PROGRESS' }, select: { type: true } },
                 },
             });
 
@@ -117,7 +121,7 @@ export async function createPackerHandoverWithinTx(
                     );
                 }
                 const lastAction = item.dispositionActions[0]?.actionType;
-                const hasShippingTicket = item.instructions.some((t) => isShippingType(t.type));
+                const hasShippingTicket = item.instructions.some((t) => t.status === 'IN_PROGRESS' && isShippingType(t.type));
                 if (!hasShippingTicket && (!lastAction || !isShipOutDisposition(lastAction))) {
                     throw new Error(
                         `Barang "${item.sku}" belum punya keputusan ship-out dari QC. Hanya barang dengan Action QC Return to MP / Customer yang boleh diserahkan ke Packer.`
@@ -150,6 +154,12 @@ export async function createPackerHandoverWithinTx(
                     packerHandoverAt: now,
                 },
             });
+
+            for (const item of items) {
+                // Pasti ada: barang tanpa tiket kirim dan tanpa keputusan kirim sudah ditolak di atas.
+                const target = shipOutTarget(item)!;
+                await leaveStockControlWithinTx(tx, item.id, { reason: target.type, detail: target.name, picId: picOutId, at: now });
+            }
 
             await tx.auditLog.createMany({
                 data: items.map((item) => ({
@@ -213,6 +223,8 @@ export class PackerService {
                 },
                 // Barang yang pernah dikembalikan Packer menunggu lagi sejak investigasinya selesai.
                 investigations: { orderBy: { openedAt: 'desc' }, take: 1, select: { resolvedAt: true } },
+                // Paket sebelumnya yang masih di Stock Control harus diambil dulu (Issue #133).
+                stockControlStays: { where: { exitedAt: null }, select: { binCode: true } },
             },
         });
     }

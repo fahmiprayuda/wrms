@@ -589,7 +589,7 @@ export class InvestigationService {
 
             if (validated.action === 'RECORD_BAC') {
                 if (shipment) await cancelReQcOfLostItems(tx, order.id);
-                if (item && (source === 'PICKING' || source === 'RE_QC')) await closeLostReQc(tx, item.id, validated.bacNumber!, userId, now);
+                else if (item) await closeLostItem(tx, item.id, validated.bacNumber!, userId, now);
                 await settleOrderIfComplete(tx, order.id, userId, `Barang dinyatakan hilang (BAC ${validated.bacNumber})`);
             }
 
@@ -635,8 +635,8 @@ async function receiveFoundReQc(
     });
 }
 
-/** Barang QC ulang yang hilang: tiketnya ditutup dan bin tidak lagi mencatat barangnya (Issue #113). */
-async function closeLostReQc(tx: Tx, returnItemId: string, bacNumber: string, userId: string, now: Date) {
+/** Barang yang hilang di rak, QC ulang, atau Packer: tiketnya ditutup dan bin tidak lagi mencatat barangnya (Issue #113, #133). */
+async function closeLostItem(tx: Tx, returnItemId: string, bacNumber: string, userId: string, now: Date) {
     const rejectReason = `Barang hilang (BAC ${bacNumber})`;
     const ticket = await tx.rlInstruction.findUnique({ where: { activeKey: returnItemId } });
     if (ticket) {
@@ -654,7 +654,7 @@ async function closeLostReQc(tx: Tx, returnItemId: string, bacNumber: string, us
             },
         });
     }
-    // Yang hilang saat dicari di rak masih tercatat di SC; yang hilang di QC sudah keluar sebagai QC Ulang.
+    // Yang hilang saat dicari di rak masih tercatat di SC; yang hilang di QC atau Packer sudah keluar saat diserahkan.
     await leaveStockControlWithinTx(tx, returnItemId, { reason: 'LOST', detail: bacNumber, picId: userId, at: now });
     await leaveBoxWithinTx(tx, [returnItemId]);
     const { currentBinId, quantity } = await tx.returnItem.findUniqueOrThrow({
