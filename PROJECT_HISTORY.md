@@ -499,3 +499,11 @@
   - **ADR:** "sudah dinilai bersama" tidak disimpan sebagai kolom. Statusnya dihitung dari waktu scan terima susulan dan `RlInstruction.qcDoneAt` di `src/lib/re-qc-coverage.ts`, jadi tanpa migrasi dan form lama yang menggantung ikut selesai. Padanan SQL-nya untuk antrean dan laporan ada di `src/services/re-qc-coverage-service.ts`, dan keduanya harus diubah bersamaan.
   - **ADR:** form QC Ulang mengirim daftar susulan yang dilihat petugas. Kalau ada yang di-scan saat form terbuka, penyimpanan ditolak, supaya tidak ada paket yang dianggap selesai tanpa ikut dihitung.
   - **Belum:** QC membatalkan permintaannya sendiri, dan paket susulan yang terkunci saat barang pertamanya dinyatakan hilang (BAC).
+
+- **[2027-01-01] Milestone: Kedatangan Pertama Selalu Tercatat (Issue #137)**:
+  - RMA data contoh dan RMA yang diterima sebelum ada `ReturnShipment` tidak punya baris kedatangan pertama. Saat datang lagi, paket susulannya tercatat sebagai kedatangan nomor 1, lalu hilang dari Pending QC Queue dan menggantikan baris pertamanya di Register Inbound.
+  - Inbound sekarang mencatat kedatangan pertamanya dulu sebelum menerima paket yang datang lagi. Data contoh juga dibuat dengan baris kedatangan.
+  - **ADR:** baris kedatangan dari data `ReturnOrder` dibentuk di satu tempat, `src/lib/first-arrival.ts`, dan dipakai Inbound, Ditolak QC, QC Ulang, serta data contoh. Kolom kedatangan baru yang ada di kedua tabel harus ditambahkan di sana, dan unit test gagal kalau terlewat.
+  - Migrasi membetulkan RMA yang sudah terlanjur salah. Waktu dan manifest serah terima ke QC yang asli dibaca dari audit log, karena serah terima paket berikutnya menimpanya di `return_orders`.
+  - Register Inbound bisa dicari dengan No RMA atau AWB. Pencariannya mencakup semua tanggal, karena RMA yang sama bisa datang di hari berbeda, dan ikut dipakai Export Excel. Yang tampil paling banyak 500 kedatangan terbaru.
+  - **Belum:** stok barang dari kedatangan kedua masih menimpa stok kedatangan pertama kalau storage-nya berbeda.

@@ -1,6 +1,7 @@
 /** Selesai Terima manifest Inbound → QC dan kasus "Ditolak QC" (Issue #83). */
 import type { Prisma } from '@prisma/client';
 import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
+import { firstArrivalOf } from '@/lib/first-arrival';
 import { prisma } from '@/lib/prisma';
 import { lockOrders } from '@/lib/row-lock';
 import {
@@ -46,38 +47,7 @@ async function moveBoxKoli(tx: Tx, shipment: Shipment, where: Prisma.ReturnShipm
 
 /** Baris kedatangan untuk RMA lama yang belum punya, supaya kasusnya memakai jalur yang sama. */
 export function createShipmentFromOrder(tx: Tx, o: Prisma.ReturnOrderGetPayload<object>) {
-    return tx.returnShipment.create({
-        data: {
-            returnOrderId: o.id,
-            trackingNumber: o.trackingNumber,
-            courierName: o.courierName,
-            koliCount: o.koliCount,
-            handoverAt: o.handoverAt ?? o.receivedAt,
-            handoverManifestId: o.handoverManifestId,
-            receivedById: o.receivedById,
-            qcHandoverAt: o.qcHandoverAt,
-            qcHandoverManifestId: o.qcHandoverManifestId,
-            qcReceivedAt: o.qcReceivedAt,
-            qcReceivedById: o.qcReceivedById,
-            qcReceiveMethod: o.qcReceiveMethod,
-            qcReceiveManualReason: o.qcReceiveManualReason,
-            weightKg: o.weightKg,
-            warehouseHandoverAt: o.warehouseHandoverAt,
-            warehouseHandoverById: o.warehouseHandoverById,
-            warehouseHandoverManifestId: o.warehouseHandoverManifestId,
-            warehouseReceivedAt: o.warehouseReceivedAt,
-            warehouseReceivedById: o.warehouseReceivedById,
-            scValidationStatus: o.scValidationStatus,
-            scActualWeightKg: o.scActualWeightKg,
-            scActualQty: o.scActualQty,
-            scDiscrepancyNotes: o.scDiscrepancyNotes,
-            scNotes: o.scNotes,
-            scValidatedAt: o.scValidatedAt,
-            scValidatedById: o.scValidatedById,
-            scResolvedAt: o.scResolvedAt,
-            scResolvedById: o.scResolvedById,
-        },
-    });
+    return tx.returnShipment.create({ data: firstArrivalOf(o) });
 }
 
 /**
