@@ -6,11 +6,16 @@ import { useRouter } from 'next/navigation';
 import { PENDING_QC_HREF } from '@/constants/inspection';
 import { ArrowLeft, Lock, RotateCcw, Info } from 'lucide-react';
 import { arrivalsOnly, isReQcRound, itemOfForm, recordOfForm } from '@/lib/qc-form-name';
+import type { ReQcRequestOption } from '@/lib/re-qc-request';
+import { INSTRUCTION_STATUS_LABELS } from '@/lib/rl-instruction';
 import { ReportMissingButton, type MissingReport } from '@/components/inspection/report-missing-button';
+import { RequestReQcButton } from '@/components/inspection/request-re-qc-button';
 import {
   ShipmentQcFormCard,
   type QcOptionItem,
+  type ReturnItemWithInspection,
   type ReturnOrderWithItems,
+  type ShipmentWithInspection,
 } from '@/components/inspection/shipment-qc-form-card';
 
 interface InspectionFormClientViewProps {
@@ -25,8 +30,17 @@ interface InspectionFormClientViewProps {
   locks: Record<string, string | null>;
   /** Kedatangan yang bisa dilaporkan tidak ditemukan. */
   reports: MissingReport[];
+  /** Permintaan QC Ulang per ID paket susulan yang formnya masih bisa diisi. */
+  reQcRequests: Record<string, ReQcRequestOption>;
   returnHref: string;
   userId: string;
+}
+
+/** Tiket QC ulang yang ditolak SC atau dibatalkan RL setelah paket susulan ini diterima QC. */
+function closedRequestOf(item: ReturnItemWithInspection | undefined, shipment: ShipmentWithInspection) {
+  const ticket = item?.instructions?.[0];
+  if (!ticket?.closedAt || (ticket.status !== 'REJECTED' && ticket.status !== 'CANCELLED')) return null;
+  return shipment.qcReceivedAt && new Date(ticket.closedAt) >= new Date(shipment.qcReceivedAt) ? ticket : null;
 }
 
 function LockableForm({ lock, children }: { lock: string | null | undefined; children: React.ReactNode }) {
@@ -51,6 +65,7 @@ export function InspectionFormClientView({
   startBlank = false,
   locks,
   reports,
+  reQcRequests,
   returnHref,
   userId,
 }: InspectionFormClientViewProps) {
@@ -70,7 +85,7 @@ export function InspectionFormClientView({
     : forceNewForm && allShipments.length > 0
       ? openReQc ? [openReQc] : arrivalsOnly(allShipments).slice(-1)
       : allShipments;
-  const hasSupplementary = visibleShipments.some((sh) => sh.shipmentType === 'SUPPLEMENTARY');
+  const requestable = visibleShipments.filter((sh) => reQcRequests[sh.id]);
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -90,16 +105,33 @@ export function InspectionFormClientView({
         {visibleShipments.length <= 1 && reportButton(visibleShipments[0]?.id ?? null)}
       </div>
 
-      {hasSupplementary && (
-        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
-          <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
-          <div>
-            <strong>Info Produk Susulan:</strong> RMA ini memiliki kedatangan paket susulan.
-            Silakan isi form QC susulan di bawah, dan cek apakah produk utama perlu diturunkan
-            dari storage untuk dilakukan QC Ulang.
+      {requestable.map((sh) => {
+        const closed = closedRequestOf(itemOfForm(order.returnItems, sh), sh);
+        return (
+          <div key={sh.id} className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
+            <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
+            <div className="space-y-2">
+              <p>
+                <strong>Paket susulan <span className="font-mono">{sh.trackingNumber}</span>.</strong> Kalau barang pertama perlu diperiksa
+                bersama, minta QC Ulang supaya SC menurunkannya dari rak. Kalau tidak perlu, isi form di bawah.
+              </p>
+              {closed && (
+                <p className="font-medium text-rose-700">
+                  Tiket {closed.ticketNumber} {INSTRUCTION_STATUS_LABELS[closed.status].toLowerCase()}
+                  {closed.rejectReason ? ` SC: ${closed.rejectReason}` : '.'}
+                </p>
+              )}
+              <RequestReQcButton
+                {...reQcRequests[sh.id]}
+                shipmentId={sh.id}
+                rmaNumber={order.rmaNumber}
+                trackingNumber={sh.trackingNumber}
+                onRequested={() => router.refresh()}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })}
 
       {order.needsReQc && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-center gap-2">

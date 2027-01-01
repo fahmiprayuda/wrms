@@ -118,7 +118,7 @@ describe('urutan dan ringkasan (Issue #127), dan nama di Riwayat (Issue #129)', 
     it('ringkasan menghitung baris dan mengambil yang terlama dari semua kelompok', () => {
         expect(summarizeTasks(buildTaskGroups(OPERATOR, queues))).toEqual({
             total: 5,
-            oldest: { label: 'Tiket baru dari RL', since: at(2) },
+            oldest: { label: 'Tiket baru', since: at(2) },
         });
         expect(summarizeTasks(buildTaskGroups(OPERATOR, { SC_CHECKLIST: { since: [null] } }))).toEqual({ total: 1, oldest: null });
         expect(summarizeTasks([])).toEqual({ total: 0, oldest: null });
@@ -144,6 +144,8 @@ describe('urutan dan ringkasan (Issue #127), dan nama di Riwayat (Issue #129)', 
         expect(qc.role).toBe(QC_INSPECTOR);
         expect(qc.labels).toMatchObject({ QC_INSPECTION_COMPLETED: 'Hasil QC diisi', HANDOVER_TO_PACKER: 'Barang diserahkan ke Packer' });
         expect(qc.labels).not.toHaveProperty('ITEM_PACKED');
+        // Permintaan QC Ulang milik QC, bukan pekerjaan RL (Issue #135).
+        expect(qc.labels).toHaveProperty('RE_QC_REQUESTED');
         expect(finishedWork(REVERSE_LOGISTIC)).toEqual({ role: REVERSE_LOGISTIC, labels: { RL_INSTRUCTION_CREATED: 'Instruksi RL dibuat' } });
         for (const role of [WAREHOUSE_LEAD, SUPER_ADMIN]) {
             expect(finishedWork(role).role).toBeNull();

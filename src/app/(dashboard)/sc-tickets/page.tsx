@@ -14,7 +14,7 @@ import { withPageAccess } from '@/components/ui/page-access';
 
 export const metadata = {
   title: 'Antrean Tiket SC — WRMS',
-  description: 'Tiket instruksi Reverse Logistic yang harus dikerjakan Stock Control',
+  description: 'Tiket dari Reverse Logistic dan QC yang harus dikerjakan Stock Control',
 };
 
 export const dynamic = 'force-dynamic';
@@ -42,7 +42,7 @@ async function ScTicketsPage() {
     <div className="space-y-4 max-w-7xl mx-auto">
       <div className="p-5 rounded-lg bg-white border border-slate-200 shadow-2xs">
         <h1 className="text-xl font-bold tracking-tight text-slate-900">Antrean Tiket SC</h1>
-        <p className="text-xs text-slate-500 mt-1">Instruksi dari tim Reverse Logistic. Terima untuk dikerjakan, atau tolak dengan alasan.</p>
+        <p className="text-xs text-slate-500 mt-1">Instruksi dari Reverse Logistic dan permintaan QC Ulang dari QC. Terima untuk dikerjakan, atau tolak dengan alasan.</p>
       </div>
       {canAct && (
         <ReQcPickingPanel

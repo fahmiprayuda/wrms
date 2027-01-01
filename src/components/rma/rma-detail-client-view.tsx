@@ -5,6 +5,8 @@ import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder, RmaRejectionCase } from '@/types/views';
 import { CUSTODY_EVENT_LABELS, custodyDetail } from '@/lib/investigation';
 import { arrivalLabel, isReQcRound, itemOfForm, qcFormName, recordOfForm } from '@/lib/qc-form-name';
+import { currentItemsFirst } from '@/lib/qc-result';
+import { coveringRound } from '@/lib/re-qc-coverage';
 import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import React, { useState } from 'react';
 import { koliLabel } from '@/constants/koli';
@@ -67,6 +69,9 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
   const shipments = order.shipments || [];
 
   const recordFor = (sh: RmaDetailOrder['shipments'][number]) => recordOfForm(itemOfForm(order.returnItems, sh), sh);
+  const currentItem = currentItemsFirst(order.returnItems)[0];
+  /** Putaran QC ulang yang hasilnya dipakai paket susulan tanpa form sendiri. */
+  const coveringOf = (sh: RmaDetailOrder['shipments'][number]) => (currentItem && !recordFor(sh) ? coveringRound(sh, order, currentItem.id) : null);
   const activeReQc = order.returnItems.flatMap((i) => i.instructions)[0];
   const formItem = selectedQcModal ? (itemOfForm(order.returnItems, selectedQcModal.shipment) ?? firstItem) : firstItem;
 
@@ -90,6 +95,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
     shipments.forEach((sh) => {
       const seqLabel = arrivalLabel(sh);
       const rec = recordFor(sh);
+      const covering = coveringOf(sh);
       const isReQc = isReQcRound(sh);
 
       timelineSteps.push(isReQc ? {
@@ -100,7 +106,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
         actorName: sh.receivedBy?.name || 'Stock Control',
         extra: [
           sh.rlInstruction?.reQcSentManifest?.manifestNumber,
-          sh.rlInstruction?.reason && `Alasan RL: ${sh.rlInstruction.reason}`,
+          sh.rlInstruction?.reason && `Alasan: ${sh.rlInstruction.reason}`,
         ].filter(Boolean).join(' • ') || undefined,
         icon: <RotateCcw className="w-3.5 h-3.5 text-blue-600" />,
         dotColor: 'border-blue-300 bg-blue-50',
@@ -163,6 +169,18 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
           ) : (
             <GradeBadge grade={rec.grade} />
           ),
+          icon: <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />,
+          dotColor: 'border-emerald-300 bg-emerald-50',
+        });
+      }
+
+      if (covering?.rlInstruction?.qcDoneAt) {
+        timelineSteps.push({
+          key: `qc-shared-${sh.id}`,
+          title: `Dinilai bersama ${qcFormName(covering)} (${seqLabel})`,
+          timestamp: covering.rlInstruction.qcDoneAt,
+          actorLabel: 'Eksekutor QC',
+          actorName: recordFor(covering)?.inspector?.name || 'Petugas QC',
           icon: <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />,
           dotColor: 'border-emerald-300 bg-emerald-50',
         });
@@ -415,7 +433,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
           <RotateCcw className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div>
             <span className="font-bold">
-              {activeReQc ? `QC Ulang diminta RL, ${activeReQc.sentToQcAt ? 'barang di QC' : 'barang belum diserahkan SC'}: ` : 'Re-QC Required: '}
+              {activeReQc ? `QC Ulang diminta ${activeReQc.createdBy.name}, ${activeReQc.sentToQcAt ? 'barang di QC' : 'barang belum diserahkan SC'}: ` : 'Re-QC Required: '}
             </span>
             <span>{activeReQc?.reason || order.reQcReason || 'Flagged for re-inspection.'}</span>
           </div>
@@ -492,8 +510,17 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 {(() => {
                   const entries =
                     shipments.length > 0
-                      ? shipments.map((sh) => ({ key: sh.id, formTitle: qcFormName(sh), record: recordFor(sh), shipment: sh }))
-                      : [{ key: 'legacy', formTitle: qcFormName(), record: allInspectionRecords[0] ?? null, shipment: null }];
+                      ? shipments.map((sh) => {
+                          const covering = coveringOf(sh);
+                          return {
+                            key: sh.id,
+                            formTitle: qcFormName(sh),
+                            record: recordFor(covering ?? sh),
+                            shipment: covering ?? sh,
+                            sharedForm: covering && qcFormName(covering),
+                          };
+                        })
+                      : [{ key: 'legacy', formTitle: qcFormName(), record: allInspectionRecords[0] ?? null, shipment: null, sharedForm: null }];
 
                   return entries.map((entry) => (
                     <button
@@ -501,14 +528,17 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                       type="button"
                       onClick={() =>
                         setSelectedQcModal({
-                          formTitle: entry.formTitle,
+                          formTitle: entry.sharedForm ?? entry.formTitle,
                           record: entry.record,
                           shipment: entry.shipment,
                         })
                       }
                       className="w-full text-left flex items-center justify-between gap-2 p-2 rounded border border-slate-200 hover:border-[#0A66C2] hover:bg-blue-50/40 transition-colors cursor-pointer"
                     >
-                      <span className="font-semibold text-[#0A66C2]">{entry.formTitle}</span>
+                      <span>
+                        <span className="font-semibold text-[#0A66C2]">{entry.formTitle}</span>
+                        {entry.sharedForm && <span className="block text-[11px] text-slate-500">Dinilai bersama {entry.sharedForm}</span>}
+                      </span>
                       <span className="inline-flex items-center gap-1.5">
                         {entry.record ? (
                           entry.record.qcCategoryLabel || entry.record.qcActionLabel ? (

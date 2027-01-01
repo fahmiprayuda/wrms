@@ -80,12 +80,12 @@ export const TASKS = {
         finishedBy: { DISPOSITION_EXECUTED: 'Barang disimpan ke rak' },
     },
     TICKET_NEW: {
-        group: 'SC', label: 'Tiket baru dari RL', unit: 'tiket',
-        description: 'Terima atau tolak permintaan dari Reverse Logistic',
+        group: 'SC', label: 'Tiket baru', unit: 'tiket',
+        description: 'Terima atau tolak permintaan dari Reverse Logistic atau QC',
         href: '/sc-tickets',
         finishedBy: {
-            RL_INSTRUCTION_IN_PROGRESS: 'Tiket RL diterima',
-            RL_INSTRUCTION_REJECTED: 'Tiket RL ditolak',
+            RL_INSTRUCTION_IN_PROGRESS: 'Tiket diterima',
+            RL_INSTRUCTION_REJECTED: 'Tiket ditolak',
         },
     },
     TICKET_READY: {
@@ -168,6 +168,7 @@ export const TASKS = {
         finishedBy: {
             QC_INSPECTION_COMPLETED: 'Hasil QC diisi',
             QC_REINSPECTION_COMPLETED: 'Hasil QC Ulang diisi',
+            RE_QC_REQUESTED: 'QC Ulang diminta',
         },
     },
     QC_TO_SC: {

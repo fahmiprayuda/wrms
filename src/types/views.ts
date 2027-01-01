@@ -40,7 +40,8 @@ export type RmaDetailOrder = Prisma.ReturnOrderGetPayload<{
     };
     shipments: {
       include: {
-        rlInstruction: { select: { returnItemId: true; reason: true; reQcSentManifest: { select: { manifestNumber: true } } } };
+        rlInstruction: { select: { returnItemId: true; reason: true; qcDoneAt: true; reQcSentManifest: { select: { manifestNumber: true } } } };
+        investigations: { select: { status: true; openedAt: true; resolvedAt: true } };
         receivedBy: { select: { name: true } };
         qcReceivedBy: { select: { name: true } };
         warehouseHandoverBy: { select: { name: true } };
@@ -53,7 +54,7 @@ export type RmaDetailOrder = Prisma.ReturnOrderGetPayload<{
     returnItems: {
       include: {
         currentBin: true;
-        instructions: { select: { reason: true; sentToQcAt: true } };
+        instructions: { select: { reason: true; sentToQcAt: true; createdBy: { select: { name: true } } } };
         inspectionRecords: { include: { inspector: { select: { name: true; email: true } } } };
         dispositionActions: { include: { performedBy: { select: { name: true } }; destinationBin: true } };
       };

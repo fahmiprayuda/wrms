@@ -125,7 +125,10 @@ const SOURCES = [
         };
     }),
     source(['QC_QUEUE'], async () => ({
-        QC_QUEUE: queue((await InspectionService.getInspectionQueue()).flatMap((o) => pendingQcEntries(o)), (e) => e.waitingSince),
+        QC_QUEUE: queue(
+            (await InspectionService.getInspectionQueue()).flatMap((o) => pendingQcEntries(o)).filter((e) => !e.waitingFor),
+            (e) => e.waitingSince
+        ),
     })),
     source(['QC_TO_SC'], async () => ({
         QC_TO_SC: queue(await WarehouseHandoverService.getReadyForScHandover(), (o) => o.inspectedAt),

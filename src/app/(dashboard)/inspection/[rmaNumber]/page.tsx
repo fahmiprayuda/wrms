@@ -11,6 +11,9 @@ import { ItemCompletionForm } from '@/components/inspection/item-completion-form
 import { itemCompletionBlock } from '@/lib/item-completion';
 import { isReQcRound, itemOfForm } from '@/lib/qc-form-name';
 import { isArrivalInspected, isPackageMissing, missingReportBlock, packageCaseStatus } from '@/lib/investigation';
+import { coveringRound } from '@/lib/re-qc-coverage';
+import { requestArrivalProblem, type ReQcRequestOption } from '@/lib/re-qc-request';
+import { RlInstructionService } from '@/services/rl-instruction-service';
 import type { MissingReport } from '@/components/inspection/report-missing-button';
 import { MasterDataService } from '@/services/master-data-service';
 import { InspectionFormClientView } from '@/components/inspection/inspection-form-client-view';
@@ -64,12 +67,14 @@ async function InspectionRmaPage({
   const returnHref = from === 'qc-results' ? `/qc-results?q=${encodeURIComponent(order.rmaNumber)}` : PENDING_QC_HREF;
 
   const records = order.returnItems.flatMap((i) => i.inspectionRecords);
+  const carried = order.returnItems[0];
   /** Paket yang belum dinilai bisa dilaporkan tidak ditemukan; yang sudah punya kasus menampilkan alasannya di form. */
   const reports: MissingReport[] = (order.shipments.length > 0 ? order.shipments : [null])
     .filter(
       (s) =>
         (isReQcRound(s) || (s?.qcReceivedAt ?? order.qcReceivedAt)) &&
         !isArrivalInspected(records, s) &&
+        !(s && carried && coveringRound(s, order, carried.id)) &&
         !(s && isPackageMissing(isReQcRound(s) ? { investigations: itemOfForm(order.returnItems, s)?.investigations } : s))
     )
     .map((s) => ({
@@ -123,6 +128,11 @@ async function InspectionRmaPage({
     mayInspect ? getQcEditLock(itemOfForm(order.returnItems, shipment) ?? item, order, shipment?.id) : INSPECT_ROLE_MESSAGE;
   const locks = Object.fromEntries([['', lockOf(null)], ...order.shipments.map((s) => [s.id, lockOf(s)])]);
 
+  const requestable = order.shipments.filter((s) => !locks[s.id] && !requestArrivalProblem(s, order, item.id));
+  const reQcRequests: Record<string, ReQcRequestOption> = Object.fromEntries(
+    await Promise.all(requestable.map(async (s) => [s.id, await RlInstructionService.getReQcRequest(s.id)] as const))
+  );
+
   const qcCategories = qcOptions.filter((o) => o.optionType === 'CATEGORY');
   const qcActions = qcOptions.filter((o) => o.optionType === 'ACTION');
 
@@ -137,6 +147,7 @@ async function InspectionRmaPage({
       startBlank={newForm === '1' || (order.needsReQc && from !== 'qc-results')}
       locks={locks}
       reports={reports}
+      reQcRequests={reQcRequests}
       returnHref={returnHref}
       userId={userId}
     />

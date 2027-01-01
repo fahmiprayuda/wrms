@@ -488,3 +488,14 @@
   - **ADR:** keluar dari Rekap dicatat di `createPackerHandoverWithinTx`, satu tempat untuk jalur SC dan jalur QC. Keterangannya dari `shipOutTarget`, aturan yang sama dengan kolom Tujuan di Packer: tiket RL dulu, lalu keputusan QC.
   - Tanpa migrasi. Data lama yang sudah terlanjur salah tidak diperbaiki.
   - **Belum:** tiket atau Task untuk SC mengambil barang dari rak saat paket susulannya diputuskan kirim.
+
+- **[2027-01-01] Milestone: QC Meminta QC Ulang dari Paket Susulan (Issue #135)**:
+  - Form paket susulan punya tombol Minta QC Ulang untuk QC, Warehouse Lead, dan Super Admin. Tiketnya langsung masuk Antrean Tiket SC, dan RL tetap melihatnya serta bisa membatalkannya sebelum barang diserahkan ke QC.
+  - Selama tiketnya aktif, form susulan terkunci dengan keterangan "Menunggu barang pertama dari SC" dan tidak dihitung di Task QC. Form terbuka lagi kalau SC menolak atau RL membatalkan.
+  - Hasil QC Ulang berlaku juga untuk paket susulan yang sudah di-scan terima QC saat hasilnya disimpan. Paketnya keluar dari Pending QC Queue, tidak bisa diisi lagi, dan dihitung selesai QC di Laporan Harian. Sebelumnya form itu menggantung, atau hasilnya menimpa hasil QC Ulang.
+  - Untuk barang satu box, permintaannya membuat tiket semua RMA di box itu sekaligus.
+  - Task "Tiket baru dari RL" menjadi "Tiket baru", dan "Alasan RL" menjadi "Alasan QC Ulang", karena tiketnya tidak selalu dari RL lagi.
+  - **ADR:** QC Ulang dari paket susulan tidak butuh persetujuan RL, karena barangnya hanya pindah dari SC ke QC dan belum dikirim. QC hanya bisa meminta untuk barang di paket susulan yang sudah di-scan. Jenis tiket lain tetap milik RL.
+  - **ADR:** "sudah dinilai bersama" tidak disimpan sebagai kolom. Statusnya dihitung dari waktu scan terima susulan dan `RlInstruction.qcDoneAt` di `src/lib/re-qc-coverage.ts`, jadi tanpa migrasi dan form lama yang menggantung ikut selesai. Padanan SQL-nya untuk antrean dan laporan ada di `src/services/re-qc-coverage-service.ts`, dan keduanya harus diubah bersamaan.
+  - **ADR:** form QC Ulang mengirim daftar susulan yang dilihat petugas. Kalau ada yang di-scan saat form terbuka, penyimpanan ditolak, supaya tidak ada paket yang dianggap selesai tanpa ikut dihitung.
+  - **Belum:** QC membatalkan permintaannya sendiri, dan paket susulan yang terkunci saat barang pertamanya dinyatakan hilang (BAC).
