@@ -6,7 +6,7 @@ import { currentItemsFirst } from '@/lib/qc-result';
 import { prisma } from '@/lib/prisma';
 import { lockOrders } from '@/lib/row-lock';
 import { MasterDataService } from '@/services/master-data-service';
-import { QcRejectionService } from '@/services/qc-rejection-service';
+import { ensureFirstArrival, QcRejectionService } from '@/services/qc-rejection-service';
 import { isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
 import { COMEBACK_SHIPMENT_TYPES, UNKNOWN_SENDER } from '@/constants/rma';
 import { assignBoxes, findKoliProblem } from '@/lib/shared-awb';
@@ -343,6 +343,8 @@ export class HandoverService {
               );
             }
 
+            // Tanpa ini, paket yang datang lagi tercatat sebagai kedatangan pertamanya (Issue #137).
+            await ensureFirstArrival(tx, existing.id);
             const last = await tx.returnShipment.aggregate({
               where: { returnOrderId: existing.id },
               _max: { shipmentSeq: true },

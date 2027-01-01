@@ -38,11 +38,20 @@ describe('Register Inbound', () => {
     it('membaca filter status dan paket pending, serta menolak status yang tidak dikenal', () => {
         const parse = (q: string) => parseInboundRegisterFilter(new URLSearchParams(q), new Date('2026-12-24T03:00:00Z'));
         const range = { from: '2026-12-24', to: '2026-12-24' };
-        expect(parse('')).toEqual({ pending: false, range, status: null });
-        expect(parse('status=')).toEqual({ pending: false, range, status: null });
-        expect(parse('status=AT_INBOUND')).toEqual({ pending: false, range, status: 'AT_INBOUND' });
-        expect(parse('pending=1&from=2020-01-01')).toEqual({ pending: true });
+        expect(parse('')).toEqual({ view: 'RANGE', range, status: null });
+        expect(parse('status=')).toEqual({ view: 'RANGE', range, status: null });
+        expect(parse('status=AT_INBOUND')).toEqual({ view: 'RANGE', range, status: 'AT_INBOUND' });
+        expect(parse('pending=1&from=2020-01-01')).toEqual({ view: 'PENDING' });
         expect(() => parse('status=HILANG')).toThrow('Status tidak dikenal');
+    });
+
+    it('mencari RMA atau AWB di semua tanggal, apa pun filter lainnya', () => {
+        const parse = (q: string) => parseInboundRegisterFilter(new URLSearchParams(q));
+        expect(parse('q=%20RMA1%20')).toEqual({ view: 'SEARCH', query: 'RMA1' });
+        expect(parse('q=RMA1&pending=1&from=2026-12-01&status=AT_INBOUND')).toEqual({ view: 'SEARCH', query: 'RMA1' });
+        expect(parse('q=%20').view).toBe('RANGE');
+        expect(() => parse('q=12')).toThrow('minimal 3 karakter');
+        expect(() => parse(`q=${'1'.repeat(101)}`)).toThrow('maksimal 100');
     });
 
     it('mengubah rentang tanggal WIB menjadi batas UTC yang inklusif', () => {

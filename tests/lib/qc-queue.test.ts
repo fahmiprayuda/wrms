@@ -76,6 +76,14 @@ describe('Pending QC Queue (Issue #117)', () => {
     });
 });
 
+describe('RMA lama yang datang lagi (Issue #137)', () => {
+    it('hasil QC tanpa kedatangan adalah milik kedatangan pertama, jadi susulannya tetap antre', () => {
+        const graded = item({ currentGrade: 'B', inspectionRecords: [{ shipmentId: null }] });
+        const shipments = [shipment('s1'), shipment('s2', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2 })];
+        expect(ids(order({ returnItems: [graded], shipments }))).toEqual([['s2', 'i1', false]]);
+    });
+});
+
 describe('paket susulan dan QC ulang barang pertamanya (Issue #135)', () => {
     const extra = shipment('s2', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2 });
     const round = (qcDoneAt: Date | null) =>

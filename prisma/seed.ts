@@ -1,5 +1,6 @@
 import { PrismaClient, UserRole, ItemOwnership, RmaStatus, TradeType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { firstArrivalOf } from '../src/lib/first-arrival';
 import { BINS } from './bins';
 import { seedMasterData } from './seed-master-data';
 import { seedQcOptions } from './seed-qc-options';
@@ -263,6 +264,11 @@ async function main() {
       },
     },
   });
+
+  // Paket yang sudah diterima punya baris kedatangan, sama seperti yang dicatat lewat halaman Inbound.
+  for (const order of await prisma.returnOrder.findMany({ where: { isHandoverComplete: true } })) {
+    await prisma.returnShipment.create({ data: firstArrivalOf(order) });
+  }
 
   // Okupansi bin dihitung dari barang yang benar-benar ada di dalamnya.
   const usage = await prisma.returnItem.groupBy({

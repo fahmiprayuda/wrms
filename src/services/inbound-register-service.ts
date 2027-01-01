@@ -7,6 +7,8 @@ import { startOfWibDay, todayInWib } from '@/lib/wib';
 
 const MAX_RANGE_DAYS = 366;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Batas hasil pencarian, karena semua tanggal ikut dicari. Yang ditampilkan adalah kedatangan terbaru. */
+export const MAX_SEARCH_ROWS = 500;
 
 const isoDate = z.iso.date('Format tanggal harus YYYY-MM-DD.');
 
@@ -41,8 +43,10 @@ export interface InboundRegisterRow {
 
 export type InboundRegisterFilter =
     /** Paket yang masih di inbound dari hari sebelumnya, tanpa batas rentang tanggal. */
-    | { pending: true }
-    | { pending: false; range: RegisterRange; status: InboundStatus | null };
+    | { view: 'PENDING' }
+    /** Semua kedatangan satu RMA atau AWB, tanpa batas rentang tanggal: RMA yang sama bisa datang di hari berbeda. */
+    | { view: 'SEARCH'; query: string }
+    | { view: 'RANGE'; range: RegisterRange; status: InboundStatus | null };
 
 /** Parameter kosong berarti hari ini; kalau hanya satu sisi diisi, sisi lain mengikutinya. */
 export function parseRegisterRange(from?: string | null, to?: string | null, now?: Date): RegisterRange {
@@ -53,16 +57,27 @@ export function parseRegisterRange(from?: string | null, to?: string | null, now
 }
 
 const statusSchema = z.enum(INBOUND_STATUSES, 'Status tidak dikenal.');
+const querySchema = z
+    .string()
+    .trim()
+    .min(3, 'Ketik minimal 3 karakter No RMA atau AWB.')
+    .max(100, 'Pencarian maksimal 100 karakter.');
 
 /** Membaca filter dari URL. Dipakai halaman dan export supaya isinya selalu sama. */
 export function parseInboundRegisterFilter(params: URLSearchParams, now?: Date): InboundRegisterFilter {
-    if (params.get('pending') === '1') return { pending: true };
+    const query = params.get('q')?.trim();
+    if (query) {
+        const parsed = querySchema.safeParse(query);
+        if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+        return { view: 'SEARCH', query: parsed.data };
+    }
+    if (params.get('pending') === '1') return { view: 'PENDING' };
     const range = parseRegisterRange(params.get('from'), params.get('to'), now);
     const status = params.get('status');
-    if (!status) return { pending: false, range, status: null };
+    if (!status) return { view: 'RANGE', range, status: null };
     const parsed = statusSchema.safeParse(status);
     if (!parsed.success) throw new Error(parsed.error.issues[0].message);
-    return { pending: false, range, status: parsed.data };
+    return { view: 'RANGE', range, status: parsed.data };
 }
 
 /** Baris yang masuk hitungan paket dan koli. */
@@ -101,6 +116,19 @@ export class InboundRegisterService {
         return this.findRows({ ...where, ...notRejected }, { ...where, status: 'RECEIVED' }, null);
     }
 
+    /** Kedatangan yang No RMA atau AWB-nya memuat teks ini, urut dari yang paling awal diterima. */
+    static async search(query: string): Promise<{ rows: InboundRegisterRow[]; truncated: boolean }> {
+        const contains = { contains: query, mode: 'insensitive' as const };
+        const ofOrder = { OR: [{ trackingNumber: contains }, { returnOrder: { rmaNumber: contains } }] };
+        const rows = await this.findRows(
+            ofOrder,
+            { OR: [{ trackingNumber: contains }, { rmaNumber: contains }] },
+            ofOrder,
+            MAX_SEARCH_ROWS + 1
+        );
+        return { rows: rows.slice(-MAX_SEARCH_ROWS), truncated: rows.length > MAX_SEARCH_ROWS };
+    }
+
     static async countPending(now?: Date): Promise<number> {
         const where = pendingWhere(now);
         const [shipments, legacy] = await Promise.all([
@@ -114,7 +142,9 @@ export class InboundRegisterService {
     private static async findRows(
         shipmentWhere: Prisma.ReturnShipmentWhereInput,
         orderWhere: Prisma.ReturnOrderWhereInput,
-        rejectionWhere: Prisma.QcRejectionWhereInput | null
+        rejectionWhere: Prisma.QcRejectionWhereInput | null,
+        /** Hanya sekian kedatangan terbaru dari tiap sumber. */
+        take?: number
     ): Promise<InboundRegisterRow[]> {
         const manifestSelect = { select: { logisticsPartner: true, driverName: true } };
         const receiverSelect = { select: { name: true } };
@@ -122,6 +152,8 @@ export class InboundRegisterService {
         const [shipments, legacyOrders, removed] = await Promise.all([
             prisma.returnShipment.findMany({
                 where: { ...shipmentWhere, ...arrivalWhere },
+                orderBy: { handoverAt: 'desc' },
+                take,
                 include: {
                     returnOrder: { select: { rmaNumber: true } },
                     handoverManifest: manifestSelect,
@@ -132,12 +164,16 @@ export class InboundRegisterService {
             // Data lama yang diterima sebelum ada ReturnShipment.
             prisma.returnOrder.findMany({
                 where: { ...orderWhere, ...legacyWhere },
+                orderBy: { handoverAt: 'desc' },
+                take,
                 include: { handoverManifest: manifestSelect, receivedBy: receiverSelect },
             }),
             // Kedatangan yang dibatalkan setelah ditolak QC; datanya disalin ke kasusnya.
             rejectionWhere
                 ? prisma.qcRejection.findMany({
                       where: { ...rejectionWhere, status: 'SOLVED', resolution: { not: 'FOUND' } },
+                      orderBy: { arrivedAt: 'desc' },
+                      take,
                       include: { returnOrder: { select: { rmaNumber: true } }, handoverManifest: manifestSelect, inputBy: receiverSelect },
                   })
                 : [],
@@ -202,8 +238,12 @@ export class InboundRegisterService {
 
     /** Baris yang tampil untuk filter ini; `all` adalah baris sebelum filter status, untuk jumlah per status. */
     static async getRegister(filter: InboundRegisterFilter) {
-        const all = filter.pending ? await this.getPending() : await this.getByRange(filter.range);
-        const status = filter.pending ? null : filter.status;
-        return { all, rows: status ? all.filter((r) => r.status === status) : all };
+        if (filter.view === 'SEARCH') {
+            const { rows, truncated } = await this.search(filter.query);
+            return { all: rows, rows, truncated };
+        }
+        const all = filter.view === 'PENDING' ? await this.getPending() : await this.getByRange(filter.range);
+        const status = filter.view === 'RANGE' ? filter.status : null;
+        return { all, rows: status ? all.filter((r) => r.status === status) : all, truncated: false };
     }
 }
