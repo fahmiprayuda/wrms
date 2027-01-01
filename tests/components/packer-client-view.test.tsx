@@ -23,6 +23,8 @@ const item = (rmaNumber: string, over: object = {}) => ({
   physicalPcs: null,
   packingStatus: 'PACKED',
   packerReceivedAt: null,
+  packageContent: null,
+  arrival: null,
   box: null as { id: string; rmaNumbers: string[] } | null,
   returnOrder: { id: `o-${rmaNumber}`, rmaNumber, trackingNumber: `AWB-${rmaNumber}`, tradeType: 'TD' },
   dispositionActions: [{ actionType: 'RETURN_TO_MERCHANT' }],

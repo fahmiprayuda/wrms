@@ -7,7 +7,9 @@ import { AlertTriangle, CheckCircle2, ScanBarcode, Send } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { BoxCell } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { ScanChoices } from '@/components/ui/scan-choices';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import {
   HANDOVER_FILTERS,
@@ -19,7 +21,7 @@ import {
   weightProblem,
   type HandoverFilter,
 } from '@/lib/sc-handover';
-import { boxGroups, chosenBoxes, chosenBoxOf, joinBox, leaveBox, type BoxChoices } from '@/lib/sc-box';
+import { boxGroups, chosenBoxes, chosenBoxOf, joinableEntries, joinBox, leaveBox, type BoxChoices } from '@/lib/sc-box';
 import { formatKg } from '@/lib/surat-jalan';
 import type { ReadyScOrder } from '@/types/views';
 
@@ -34,6 +36,9 @@ const FILTER_LABELS: Record<HandoverFilter, string> = {
   UNWEIGHED: 'Belum ditimbang',
 };
 
+/** Nama baris, dibedakan dari barang lain dengan RMA yang sama. */
+const nameOf = (entry: ReadyScOrder) => [entry.rmaNumber, entry.origin].filter(Boolean).join(' ');
+
 interface ScHandoverTabProps {
   entries: ReadyScOrder[];
   receivers: { id: string; name: string }[];
@@ -43,9 +48,9 @@ interface ScHandoverTabProps {
 /** Pilih barang, isi berat, dan serahkan ke Stock Control dalam satu tab (Issue #94). */
 export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHandoverTabProps) {
   const canAct = useCanPerform('HANDOVER_TO_SC');
-  /** RMA yang ikut diserahkan. */
+  /** Barang yang ikut diserahkan. */
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  /** Isi kolom berat per RMA. Tetap ada saat centangnya dilepas (Issue #99). */
+  /** Isi kolom berat per barang. Tetap ada saat centangnya dilepas (Issue #99). */
   const [weights, setWeights] = useState<Record<string, string>>({});
   /** Tanda satu box yang diubah QC (Issue #123). */
   const [boxChoices, setBoxChoices] = useState<BoxChoices>({});
@@ -57,34 +62,36 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   const [scan, setScan] = useState('');
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  /** Barang-barang yang cocok dengan kode terakhir, menunggu petugas memilih. */
+  const [choices, setChoices] = useState<ReadyScOrder[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [draftLoaded, setDraftLoaded] = useState(false);
   /** Objek baru setiap kali, supaya baris yang sama bisa difokuskan lagi. */
-  const [focusTarget, setFocusTarget] = useState<{ orderId: string } | null>(null);
-  /** RMA yang baru diserahkan disembunyikan sambil menunggu data server diperbarui. */
+  const [focusTarget, setFocusTarget] = useState<{ returnItemId: string } | null>(null);
+  /** Barang yang baru diserahkan disembunyikan sambil menunggu data server diperbarui. */
   const [handed, setHanded] = useState<{ from: ReadyScOrder[]; ids: Set<string> } | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
   const weightRefs = useRef(new Map<string, HTMLInputElement>());
 
-  const entries = handed?.from === allEntries ? allEntries.filter((e) => !handed.ids.has(e.orderId)) : allEntries;
-  const weightOf = (orderId: string) => weights[orderId] ?? '';
-  const chosen = entries.filter((e) => picked.has(e.orderId));
+  const entries = handed?.from === allEntries ? allEntries.filter((e) => !handed.ids.has(e.returnItemId)) : allEntries;
+  const weightOf = (returnItemId: string) => weights[returnItemId] ?? '';
+  const chosen = entries.filter((e) => picked.has(e.returnItemId));
   const boxes = chosenBoxes(chosen, boxChoices);
-  const unweighed = chosen.filter((e) => !weightOf(e.orderId).trim()).length;
+  const unweighed = chosen.filter((e) => !weightOf(e.returnItemId).trim()).length;
   const totalKg = chosen.reduce(
-    (sum, e) => sum + (weightProblem(weightOf(e.orderId)) ? 0 : (toKg(weightOf(e.orderId)) ?? 0)),
+    (sum, e) => sum + (weightProblem(weightOf(e.returnItemId)) ? 0 : (toKg(weightOf(e.returnItemId)) ?? 0)),
     0
   );
   const matchesFilter = (e: ReadyScOrder, f: HandoverFilter) =>
-    matchesHandoverFilter(f, picked.has(e.orderId), weightOf(e.orderId));
+    matchesHandoverFilter(f, picked.has(e.returnItemId), weightOf(e.returnItemId));
   const query = search.trim().toLowerCase();
   const visible = entries.filter(
     (e) =>
-      (matchesFilter(e, filter) || e.orderId === activeId) &&
+      (matchesFilter(e, filter) || e.returnItemId === activeId) &&
       [e.rmaNumber, ...e.awbs, ...e.items.flatMap((i) => [i.sku, i.productName])].some((v) => v.toLowerCase().includes(query))
   );
-  const allVisiblePicked = visible.length > 0 && visible.every((e) => picked.has(e.orderId));
+  const allVisiblePicked = visible.length > 0 && visible.every((e) => picked.has(e.returnItemId));
 
   // Draft hanya ada di browser, jadi dipulihkan setelah mount.
   useEffect(() => {
@@ -94,7 +101,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
     } catch {
       // Penyimpanan diblokir: mulai dari kosong.
     }
-    const draft = parseHandoverDraft(raw, allEntries.map((e) => e.orderId));
+    const draft = parseHandoverDraft(raw, allEntries.map((e) => e.returnItemId));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- lihat komentar di atas
     setPicked(new Set(draft.picked));
     setWeights(draft.weights);
@@ -115,7 +122,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
 
   // Baris yang di-scan bisa baru tampil setelah pencarian dikosongkan, jadi fokus menunggu render.
   useEffect(() => {
-    const input = focusTarget && weightRefs.current.get(focusTarget.orderId);
+    const input = focusTarget && weightRefs.current.get(focusTarget.returnItemId);
     input?.focus();
     input?.select();
   }, [focusTarget]);
@@ -128,30 +135,38 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
     setPicked((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
     setConfirming(false);
   };
-  const setWeight = (orderId: string, weight: string) => {
-    setWeights((prev) => ({ ...prev, [orderId]: weight }));
+  const setWeight = (returnItemId: string, weight: string) => {
+    setWeights((prev) => ({ ...prev, [returnItemId]: weight }));
     setConfirming(false);
-    if (weight.trim()) addPicks([orderId]);
+    if (weight.trim()) addPicks([returnItemId]);
   };
-  const pick = (orderId: string) => {
-    addPicks([orderId]);
-    setActiveId(orderId);
-    setFocusTarget({ orderId });
+  const pick = (returnItemId: string) => {
+    addPicks([returnItemId]);
+    setActiveId(returnItemId);
+    setFocusTarget({ returnItemId });
   };
   const changeFilter = (next: HandoverFilter) => {
     setFilter(next);
     setActiveId(null);
   };
 
+  const pickEntry = (entry: ReadyScOrder) => {
+    setMessage(null);
+    setChoices([]);
+    if (!visible.includes(entry)) {
+      setSearch('');
+      setFilter('ALL');
+    }
+    pick(entry.returnItemId);
+  };
+
   const pickByCode = (code: string) => {
     const result = matchScan(entries, code);
+    setChoices('choices' in result ? result.choices : []);
     if ('entry' in result) {
+      pickEntry(result.entry);
+    } else if ('choices' in result) {
       setMessage(null);
-      if (!visible.includes(result.entry)) {
-        setSearch('');
-        setFilter('ALL');
-      }
-      pick(result.entry.orderId);
     } else {
       setMessage({ ok: false, text: result.message });
       scanRef.current?.focus();
@@ -168,7 +183,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   const handleWeightEnter = (entry: ReadyScOrder, input: HTMLInputElement) => {
     const { weight, scanned } = readWeightField(input.value, entries.flatMap((e) => [e.rmaNumber, ...e.awbs]));
     if (scanned) {
-      setWeight(entry.orderId, weight);
+      setWeight(entry.returnItemId, weight);
       pickByCode(scanned);
       return;
     }
@@ -192,13 +207,13 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
         body: JSON.stringify({
           receivedByScId: receiverId,
           notes,
-          items: chosen.map((e) => ({ orderId: e.orderId, weightKg: toKg(weightOf(e.orderId)) })),
+          items: chosen.map((e) => ({ returnItemId: e.returnItemId, weightKg: toKg(weightOf(e.returnItemId)) })),
           boxes: boxGroups(chosen, boxChoices),
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal membuat manifest serah terima.');
-      const ids = new Set(chosen.map((e) => e.orderId));
+      const ids = new Set(chosen.map((e) => e.returnItemId));
       setHanded({ from: allEntries, ids });
       setPicked(new Set());
       const withoutHanded = (prev: Record<string, string>) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id)));
@@ -218,12 +233,12 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
   };
 
   const handleSubmit = () => {
-    const invalid = chosen.find((e) => weightProblem(weightOf(e.orderId)));
+    const invalid = chosen.find((e) => weightProblem(weightOf(e.returnItemId)));
     if (invalid) {
-      setMessage({ ok: false, text: `${invalid.rmaNumber}: ${weightProblem(weightOf(invalid.orderId))}` });
+      setMessage({ ok: false, text: `${invalid.rmaNumber}: ${weightProblem(weightOf(invalid.returnItemId))}` });
       setSearch('');
       changeFilter('ALL');
-      setFocusTarget({ orderId: invalid.orderId });
+      setFocusTarget({ returnItemId: invalid.returnItemId });
     } else if (unweighed > 0 && !confirming) {
       setConfirming(true);
     } else {
@@ -269,6 +284,20 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           Setelah scan, isi berat lalu Enter, atau langsung scan barang berikutnya bila tidak ditimbang. Kolom Box menandai RMA yang
           masih satu box fisik: ubah bila box-nya sudah dipisah atau digabung.
         </p>
+        {choices.length > 0 && (
+          <ScanChoices
+            text={`${choices[0].rmaNumber} punya ${choices.length} barang yang siap diserahkan. Pilih yang Anda pegang.`}
+            choices={choices.map((e) => ({
+              id: e.returnItemId,
+              label: [e.origin ?? (e.isReQc ? 'QC Ulang' : 'Main'), e.items[0].storage, `${e.quantity} qty`].filter(Boolean).join(' · '),
+            }))}
+            onPick={(id) => pickEntry(choices.find((e) => e.returnItemId === id)!)}
+            onCancel={() => {
+              setChoices([]);
+              scanRef.current?.focus();
+            }}
+          />
+        )}
         {message && (
           <div
             role={message.ok ? 'status' : 'alert'}
@@ -320,8 +349,8 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                     checked={allVisiblePicked}
                     disabled={!canAct || visible.length === 0}
                     onChange={() => {
-                      if (allVisiblePicked) return unpick(visible.map((e) => e.orderId));
-                      addPicks(visible.map((e) => e.orderId));
+                      if (allVisiblePicked) return unpick(visible.map((e) => e.returnItemId));
+                      addPicks(visible.map((e) => e.returnItemId));
                     }}
                   />
                 </th>
@@ -332,19 +361,19 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {visible.map((entry) => {
-                const isPicked = picked.has(entry.orderId);
-                const weight = weightOf(entry.orderId);
+                const isPicked = picked.has(entry.returnItemId);
+                const weight = weightOf(entry.returnItemId);
                 const invalid = isPicked && weightProblem(weight) !== null;
                 return (
-                  <tr key={entry.orderId} className={clsx('align-top', isPicked && 'bg-blue-50/60')}>
+                  <tr key={entry.returnItemId} className={clsx('align-top', isPicked && 'bg-blue-50/60')}>
                     <td className="py-2.5 px-3">
                       <input
                         type="checkbox"
                         className="w-4 h-4"
-                        aria-label={`Serahkan ${entry.rmaNumber}`}
+                        aria-label={`Serahkan ${nameOf(entry)}`}
                         disabled={!canAct}
                         checked={isPicked}
-                        onChange={() => (isPicked ? unpick([entry.orderId]) : pick(entry.orderId))}
+                        onChange={() => (isPicked ? unpick([entry.returnItemId]) : pick(entry.returnItemId))}
                       />
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap">
@@ -355,6 +384,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                         {entry.rmaNumber}
                       </Link>
                       {entry.isReQc && <ReQcTag />}
+                      <OriginTag origin={entry.origin} />
                       {entry.arrivalCount > 1 && (
                         <div className="text-[10px] font-semibold text-amber-800">{entry.arrivalCount} kedatangan digabung</div>
                       )}
@@ -378,13 +408,13 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                       <BoxCell
                         box={isPicked ? chosenBoxOf(entry, boxChoices, boxes) : null}
                         rmaNumber={entry.rmaNumber}
-                        options={chosen.filter((e) => e !== entry).map((e) => ({ id: e.orderId, rmaNumber: e.rmaNumber }))}
+                        options={joinableEntries(entry, chosen, boxChoices).map((e) => ({ id: e.returnItemId, rmaNumber: e.rmaNumber, origin: e.origin }))}
                         disabled={!canAct || !isPicked}
                         onJoin={(id) => {
-                          const target = chosen.find((e) => e.orderId === id);
+                          const target = chosen.find((e) => e.returnItemId === id);
                           if (target) setBoxChoices((prev) => joinBox(prev, entry, target));
                         }}
-                        onLeave={() => setBoxChoices((prev) => leaveBox(prev, entry.orderId))}
+                        onLeave={() => setBoxChoices((prev) => leaveBox(prev, entry.returnItemId))}
                       />
                     </td>
                     <td className="py-2.5 px-3 max-w-56 break-words">
@@ -397,19 +427,19 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
                     <td className="py-2.5 px-3">
                       <input
                         ref={(el) => {
-                          if (el) weightRefs.current.set(entry.orderId, el);
-                          else weightRefs.current.delete(entry.orderId);
+                          if (el) weightRefs.current.set(entry.returnItemId, el);
+                          else weightRefs.current.delete(entry.returnItemId);
                         }}
                         inputMode="decimal"
                         autoComplete="off"
-                        aria-label={`Berat ${entry.rmaNumber} (kg)`}
+                        aria-label={`Berat ${nameOf(entry)} (kg)`}
                         disabled={!canAct}
                         aria-invalid={invalid}
                         title={!isPicked && weight.trim() ? 'Belum dicentang, jadi tidak ikut diserahkan' : undefined}
                         placeholder="Opsional"
                         value={weight}
-                        onFocus={() => setActiveId(entry.orderId)}
-                        onChange={(e) => setWeight(entry.orderId, e.target.value)}
+                        onFocus={() => setActiveId(entry.returnItemId)}
+                        onChange={(e) => setWeight(entry.returnItemId, e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key !== 'Enter') return;
                           e.preventDefault();
@@ -468,7 +498,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           {confirming ? (
             <>
               <span className="text-slate-700">
-                <strong>{unweighed} RMA</strong> belum ditimbang. Tetap serahkan?
+                <strong>{unweighed} barang</strong> belum ditimbang. Tetap serahkan?
               </span>
               <Button variant="ghost" onClick={() => setConfirming(false)} disabled={submitting}>Batal</Button>
               <Button onClick={submit} isLoading={submitting} disabled={!receiverId}>Ya, Serahkan</Button>
@@ -476,7 +506,7 @@ export function ScHandoverTab({ entries: allEntries, receivers, onDone }: ScHand
           ) : (
             <Button onClick={handleSubmit} isLoading={submitting} disabled={!receiverId || chosen.length === 0}>
               <Send className="w-4 h-4 mr-1.5" />
-              Serahkan ({chosen.length} RMA{totalKg > 0 && ` · ${formatKg(totalKg)}`})
+              Serahkan ({chosen.length} barang{totalKg > 0 && ` · ${formatKg(totalKg)}`})
             </Button>
           )}
         </fieldset>

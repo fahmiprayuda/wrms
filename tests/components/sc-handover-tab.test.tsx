@@ -7,6 +7,8 @@ import type { ReadyScOrder } from '@/types/views';
 
 const entry = (n: number, over: Partial<ReadyScOrder> = {}): ReadyScOrder => ({
   orderId: `o${n}`,
+  returnItemId: `i${n}`,
+  origin: null,
   rmaNumber: `RMA100${n}`,
   awbs: [`AWB${n}`],
   isReQc: n === 3,
@@ -111,9 +113,9 @@ describe('ScHandoverTab (Issue #99)', () => {
     type(2, '9999');
     fireEvent.click(tick(2));
     fireEvent.change(screen.getByLabelText('Penerima Stock Control'), { target: { value: 'u1' } });
-    fireEvent.click(screen.getByRole('button', { name: /Serahkan \(1 RMA.*1[.,]5/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Serahkan \(1 barang.*1[.,]5/ }));
     await waitFor(() => expect(screen.queryByLabelText('Serahkan RMA1001')).toBeNull());
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).items).toEqual([{ orderId: 'o1', weightKg: 1.5 }]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).items).toEqual([{ returnItemId: 'i1', weightKg: 1.5 }]);
     expect(weight(2).value).toBe('9999');
     vi.unstubAllGlobals();
   });
@@ -152,7 +154,7 @@ describe('ScHandoverTab: satu box (Issue #123)', () => {
     expect(screen.queryByText(/^Box /)).toBeNull();
     fireEvent.click(tick(2));
     expect(screen.getByText('Box 1/2')).toBeInTheDocument();
-    expect(await submitted()).toEqual([['o1', 'o2']]);
+    expect(await submitted()).toEqual([['i1', 'i2']]);
   });
 
   it('QC bisa memisahkan dan menggabungkan', async () => {
@@ -161,6 +163,27 @@ describe('ScHandoverTab: satu box (Issue #123)', () => {
     setBox(1, 'Box sendiri');
     expect(screen.queryByText(/^Box /)).toBeNull();
     setBox(3, 'Satu box dengan RMA1002');
-    expect(await submitted()).toEqual([['o2', 'o3']]);
+    expect(await submitted()).toEqual([['i2', 'i3']]);
+  });
+});
+
+describe('ScHandoverTab: dua barang dari RMA yang sama (Issue #139)', () => {
+  const origin = 'Follow-up #2 · Kelengkapan';
+  const two = [entry(1), entry(2, { rmaNumber: 'RMA1001', origin })];
+  const scan = (code: string) => {
+    const input = screen.getByLabelText('Scan No RMA / AWB');
+    fireEvent.change(input, { target: { value: code } });
+    fireEvent.submit(input.closest('form')!);
+  };
+  const extra = () => screen.getByLabelText(`Serahkan RMA1001 ${origin}`) as HTMLInputElement;
+
+  it('scan No RMA meminta petugas memilih, AWB paketnya langsung memilih', () => {
+    open('QC_INSPECTOR', two);
+    scan('RMA1001');
+    expect([tick(1).checked, extra().checked]).toEqual([false, false]);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(origin) }));
+    expect([tick(1).checked, extra().checked]).toEqual([false, true]);
+    scan('AWB1');
+    expect([tick(1).checked, extra().checked]).toEqual([true, true]);
   });
 });

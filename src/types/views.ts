@@ -1,5 +1,6 @@
 /** Bentuk data server yang dipakai client component. Hanya tipe, tidak ikut ke bundle. */
 import type { Prisma } from '@prisma/client';
+import type { mergeTicketSelect } from '@/lib/re-qc-coverage';
 import type { WarehouseHandoverService } from '@/services/warehouse-handover-service';
 import type { PutawayService } from '@/services/putaway-service';
 import type { QcResultService } from '@/services/qc-result-service';
@@ -41,7 +42,8 @@ export type RmaDetailOrder = Prisma.ReturnOrderGetPayload<{
     shipments: {
       include: {
         rlInstruction: { select: { returnItemId: true; reason: true; qcDoneAt: true; reQcSentManifest: { select: { manifestNumber: true } } } };
-        investigations: { select: { status: true; openedAt: true; resolvedAt: true } };
+        mergeTicket: { select: typeof mergeTicketSelect };
+        investigations: { select: { status: true } };
         receivedBy: { select: { name: true } };
         qcReceivedBy: { select: { name: true } };
         warehouseHandoverBy: { select: { name: true } };

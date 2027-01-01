@@ -1,5 +1,6 @@
 /** Aturan satu AWB yang membawa beberapa RMA (Issue #77). Murni, aman di client. */
 import { type BoxInfo, isValidKoli, KOLI_RANGE_MESSAGE, MERGED_KOLI } from '@/constants/koli';
+import { isReQcRound } from '@/lib/qc-form-name';
 
 export interface AwbPackage {
     rmaNumber: string;
@@ -10,10 +11,44 @@ type KoliPackage = AwbPackage & { koliCount: number };
 const normalize = (code: string) => code.trim().toUpperCase();
 export const isSameCode = (a: string, b: string) => normalize(a) === normalize(b);
 
-/** Semua AWB yang pernah membawa RMA ini. */
-export const awbsOf = (order: { trackingNumber: string; shipments: { trackingNumber: string }[] }): string[] => [
-    ...new Set([order.trackingNumber, ...order.shipments.map((s) => s.trackingNumber)]),
-];
+/** Kolom kedatangan yang dibutuhkan `awbsOfItem`, untuk dipakai di query. */
+export const arrivalAwbSelect = {
+    id: true,
+    trackingNumber: true,
+    shipmentType: true,
+    broughtItems: { select: { id: true, mergedIntoId: true } },
+    mergeTicket: { select: { returnItemId: true, qcDoneAt: true } },
+    _count: { select: { inspectionRecords: true } },
+} as const;
+
+interface ItemArrivals {
+    id: string;
+    arrivalId: string | null;
+    returnOrder: {
+        trackingNumber: string;
+        shipments: {
+            id: string;
+            trackingNumber: string;
+            shipmentType: string;
+            broughtItems: { id: string; mergedIntoId: string | null }[];
+            mergeTicket?: { returnItemId: string; qcDoneAt: Date | string | null | undefined } | null;
+            _count?: { inspectionRecords: number };
+        }[];
+    };
+}
+
+/** AWB yang membawa barang ini, termasuk paket yang sudah disatukan dengannya lewat QC ulang (Issue #139). */
+export function awbsOfItem({ id, arrivalId, returnOrder: { trackingNumber, shipments } }: ItemArrivals): string[] {
+    const own = shipments.filter((s) => {
+        if (s.id === arrivalId || s.broughtItems.some((i) => i.mergedIntoId === id)) return true;
+        if (s.broughtItems.length > 0 || isReQcRound(s)) return false;
+        // Paket yang baru dinilai saat disatukan tidak punya baris barang sendiri.
+        if (s.mergeTicket?.qcDoneAt) return s.mergeTicket.returnItemId === id;
+        // Paket susulan di data lama tercatat di barang pertama. Yang belum dinilai masih paket terpisah di QC.
+        return !arrivalId && (s.shipmentType !== 'SUPPLEMENTARY' || (s._count?.inspectionRecords ?? 0) > 0);
+    });
+    return [...new Set([...(arrivalId ? [] : [trackingNumber]), ...own.map((s) => s.trackingNumber)])];
+}
 
 export const withAwb = <T extends { trackingNumber: string }>(items: T[], awb: string) =>
     items.filter((it) => isSameCode(it.trackingNumber, awb));

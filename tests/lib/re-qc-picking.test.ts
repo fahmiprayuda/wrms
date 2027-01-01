@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePickedItems, pickListHtml, pickProblem, scanPick, sortByBin, type PickedItem, type ReQcTicket } from '@/lib/re-qc-picking';
+import { parsePickedItems, pickByScan, pickListHtml, pickProblem, scanPick, sortByBin, type PickedItem, type ReQcTicket } from '@/lib/re-qc-picking';
 
 const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
     ticketId: `t${n}`,
@@ -9,6 +9,8 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
     sentToQcAt: null,
     position: { stage: 'STORED', label: `WH-0${n}` },
     rmaNumber: `RMA${n}`,
+    origin: null,
+    storage: 'Notmatch',
     awbs: [`AWB${n}`],
     sku: `SKU${n}`,
     productName: `Produk ${n}`,
@@ -64,6 +66,27 @@ describe('scanPick', () => {
     it('tiket aktif didahulukan di atas tiket lama barang yang sama', () => {
         const old = ticket(1, { ticketId: 'lama', status: 'DONE', sentToQcAt: new Date() });
         expect(scanPick([], 'RMA1', [old, ticket(1)], [])).toMatchObject({ kind: 'picked', items: [{ ticketId: 't1' }] });
+    });
+});
+
+describe('dua barang dari RMA yang sama (Issue #139)', () => {
+    const tickets = [ticket(1), ticket(2, { rmaNumber: 'RMA1', origin: 'Follow-up #2 · Kelengkapan', storage: 'Keep Log' })];
+
+    it('satu scan RMA meminta petugas memilih, lalu yang dipilih tercatat dengan kode scan-nya', () => {
+        const scanned = scanPick([], 'RMA1', tickets, []);
+        expect(scanned).toMatchObject({ kind: 'choose', tickets: [{ ticketId: 't1' }, { ticketId: 't2' }] });
+        expect(pickByScan(tickets[1], 'RMA1', tickets)).toMatchObject({ kind: 'picked', items: [{ ticketId: 't2', method: 'SCAN', scannedCode: 'RMA1' }] });
+    });
+
+    it('setelah satu diambil tetap ditanyakan, dan setelah keduanya diambil diberi tahu', () => {
+        const both = [picked(1), { ...picked(2), rmaNumber: 'RMA1' }];
+        expect(scanPick(both.slice(0, 1), 'RMA1', tickets, [])).toMatchObject({ kind: 'choose', tickets: [{ ticketId: 't2' }] });
+        expect(scanPick(both, 'RMA1', tickets, [])).toMatchObject({ kind: 'warn' });
+    });
+
+    it('AWB paketnya langsung menunjuk satu barang, dan keterangannya ikut dicetak', () => {
+        expect(scanPick([], 'AWB2', tickets, [])).toMatchObject({ kind: 'picked', items: [{ ticketId: 't2' }] });
+        expect(pickListHtml(tickets, 'x')).toContain('Follow-up #2 · Kelengkapan');
     });
 });
 

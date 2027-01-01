@@ -4,6 +4,7 @@ import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { canReceiveInWarehouse } from '@/lib/permissions';
 import { picIdSchema } from '@/lib/pic';
 import { isAlreadyStored, type SettlementItem } from '@/lib/order-settlement';
+import { isReQcRound } from '@/lib/qc-form-name';
 
 /** Boleh dipilih sebagai penerima manifest yang diserahkan `handedOverById`. */
 export const canReceiveForSc = (user: { id: string; role: string }, handedOverById: string | null) =>
@@ -21,7 +22,7 @@ export const MISMATCH_REASON_LABELS: Record<MismatchReason, string> = {
     WEIGHT: 'Berat beda',
 };
 
-const orderId = z.string().min(1, 'ID RMA wajib diisi.');
+const returnItemId = z.string().min(1, 'ID barang wajib diisi.');
 const countedQty = z.number().int('Qty harus bilangan bulat.').nonnegative('Qty tidak boleh negatif.');
 const countedPcs = z.number().int('Isi harus bilangan bulat.').nonnegative('Isi tidak boleh negatif.');
 const reweighedKg = z
@@ -34,11 +35,11 @@ const note = (message: string) =>
 
 export const checklistEntrySchema = z.discriminatedUnion('result', [
     /** `countedPcs` diisi bila QC mencatat isinya, supaya perubahan QC selama checklist ketahuan. */
-    z.object({ result: z.literal('MATCH'), orderId, countedQty, countedPcs: countedPcs.nullish() }),
+    z.object({ result: z.literal('MATCH'), returnItemId, countedQty, countedPcs: countedPcs.nullish() }),
     z
         .object({
             result: z.literal('MISMATCH'),
-            orderId,
+            returnItemId,
             reasons: z.array(z.enum(MISMATCH_REASONS)).min(1, 'Pilih minimal satu jenis selisih.'),
             countedQty: countedQty.optional(),
             countedPcs: countedPcs.optional(),
@@ -57,25 +58,25 @@ export const checklistEntrySchema = z.discriminatedUnion('result', [
 ]);
 export type ChecklistEntry = z.infer<typeof checklistEntrySchema>;
 
-/** RMA di manifest yang tidak dikirim di `entries` dianggap tidak dicentang. */
+/** Barang di manifest yang tidak dikirim di `entries` dianggap tidak dicentang. */
 export const completeChecklistSchema = z.object({
     manifestId: z.string().min(1, 'ID manifest wajib diisi.'),
     entries: z
         .array(checklistEntrySchema)
-        .refine((list) => new Set(list.map((e) => e.orderId)).size === list.length, 'Ada RMA yang tercatat dua kali.'),
+        .refine((list) => new Set(list.map((e) => e.returnItemId)).size === list.length, 'Ada barang yang tercatat dua kali.'),
     /** Kode yang di-scan tetapi tidak ada di manifest. */
     unlistedCodes: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
-    /** Catatan SC per RMA. Terpisah dari `entries` karena RMA yang tidak dicentang pun boleh punya catatan. */
+    /** Catatan SC per barang. Terpisah dari `entries` karena barang yang tidak dicentang pun boleh punya catatan. */
     scNotes: z
-        .array(z.object({ orderId, note: note('Catatan SC tidak boleh kosong.') }))
-        .refine((list) => new Set(list.map((n) => n.orderId)).size === list.length, 'Ada catatan SC ganda untuk satu RMA.')
+        .array(z.object({ returnItemId, note: note('Catatan SC tidak boleh kosong.') }))
+        .refine((list) => new Set(list.map((n) => n.returnItemId)).size === list.length, 'Ada catatan SC ganda untuk satu barang.')
         .default([]),
     /** PIC In di Rekap Stock Control. */
     picId: picIdSchema,
 });
 
 export const resolveDiscrepancySchema = z.object({
-    orderId,
+    returnItemId,
     countedQty,
     countedPcs: countedPcs.optional(),
     reweighedKg: reweighedKg.optional(),
@@ -155,6 +156,7 @@ export function isScPending(item: SettlementItem): boolean {
     return (
         item.packingStatus === 'NOT_APPLICABLE' &&
         !item.outboundReleasedAt &&
+        !item.mergedIntoId &&
         !item.investigations?.some((i) => i.status === 'CLOSED_LOST') &&
         !isAlreadyStored(item)
     );
@@ -163,4 +165,47 @@ export function isScPending(item: SettlementItem): boolean {
 /** Berat yang berlaku: hasil timbang ulang SC bila ada, selain itu berat serah terima. */
 export function effectiveWeightKg(row: { weightKg: number | null; scActualWeightKg: number | null }): number | null {
     return row.scActualWeightKg ?? row.weightKg;
+}
+
+/** Kedatangan atau putaran QC ulang yang diserahkan ke SC. */
+interface CarryingArrival {
+    id: string;
+    shipmentType: string;
+    rlInstruction: { returnItemId: string } | null;
+}
+
+/** Barang yang dibawa kedatangan ini. Hasil paket susulan lama tercatat di barang dari kedatangan pertama. */
+export function carriedItems<I extends { id: string; arrivalId: string | null }>(items: I[], arrival: CarryingArrival): I[] {
+    if (isReQcRound(arrival)) return items.filter((i) => i.id === arrival.rlInstruction?.returnItemId);
+    const own = items.filter((i) => i.arrivalId === arrival.id);
+    return own.length > 0 ? own : items.filter((i) => !i.arrivalId);
+}
+
+export interface ScGroup<I, A> {
+    /** Kunci baris di layar SC: barang pertama yang dibawa. */
+    returnItemId: string;
+    items: I[];
+    arrivals: A[];
+}
+
+/**
+ * Satu kelompok per barang, karena tiap kedatangan membawa barangnya sendiri (Issue #139). Kedatangan yang membawa barang
+ * yang sama (data lama) tetap satu kelompok. Tanpa kedatangan berarti data lama yang dicatat di RMA-nya.
+ */
+export function scGroups<I extends { id: string; arrivalId: string | null }, A extends CarryingArrival>(items: I[], arrivals: A[]): ScGroup<I, A>[] {
+    if (arrivals.length === 0) return items.length > 0 ? [{ returnItemId: items[0].id, items, arrivals }] : [];
+    const groups = new Map<string, ScGroup<I, A>>();
+    for (const arrival of arrivals) {
+        const carried = carriedItems(items, arrival);
+        if (carried.length === 0) continue;
+        const key = carried[0].id;
+        const group = groups.get(key);
+        // Putaran QC ulang membawa satu barang saja, kedatangannya bisa membawa beberapa.
+        groups.set(key, {
+            returnItemId: key,
+            items: group && group.items.length > carried.length ? group.items : carried,
+            arrivals: [...(group?.arrivals ?? []), arrival],
+        });
+    }
+    return [...groups.values()];
 }

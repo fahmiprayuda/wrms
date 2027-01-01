@@ -29,6 +29,10 @@ export interface ReQcTicket extends PickTicketState, QtyWithPcs {
     ticketId: string;
     ticketNumber: string;
     rmaNumber: string;
+    /** Keterangan untuk barang dari paket susulan (Issue #139). */
+    origin: string | null;
+    /** Nama storage tempat barangnya sekarang. */
+    storage: string | null;
     awbs: string[];
     sku: string;
     productName: string;
@@ -88,9 +92,22 @@ const pickedText = (tickets: ReQcTicket[]) => [...new Set(tickets.map((t) => t.r
 
 export type PickScan =
     | { kind: 'picked'; items: PickedItem[]; text: string }
+    /** Kode yang sama untuk beberapa barang: petugas memilih yang dipegangnya (Issue #139). */
+    | { kind: 'choose'; tickets: ReQcTicket[]; text: string }
     /** Barang yang sedang dicari ternyata ketemu: kasusnya ditutup dulu. */
     | { kind: 'found'; ticket: ReQcTicket; text: string }
     | { kind: 'warn' | 'error'; text: string };
+
+/** Ambil satu barang beserta isi box-nya dengan scan. */
+export function pickByScan(ticket: ReQcTicket, code: string, tickets: ReQcTicket[]): PickScan {
+    const { tickets: together, problem } = boxPick(ticket, tickets);
+    if (problem) return { kind: 'error', text: problem };
+    return {
+        kind: 'picked',
+        items: pickAll(together, { method: 'SCAN', scannedCode: code }),
+        text: `${pickedText(together)} sudah diambil dari ${ticket.binCode}${ticket.box ? ' (satu box)' : ''}.`,
+    };
+}
 
 /** Hasil satu scan saat mengambil barang dari rak. */
 export function scanPick(picked: PickedItem[], code: string, tickets: ReQcTicket[], awbPackages: AwbPackage[]): PickScan {
@@ -105,16 +122,11 @@ export function scanPick(picked: PickedItem[], code: string, tickets: ReQcTicket
     }
 
     const ready = matches.filter((t) => !pickProblem(t));
-    const next = ready.find((t) => !picked.some((p) => p.ticketId === t.ticketId));
-    if (next) {
-        const { tickets: together, problem } = boxPick(next, tickets);
-        if (problem) return { kind: 'error', text: problem };
-        return {
-            kind: 'picked',
-            items: pickAll(together, { method: 'SCAN', scannedCode: code }),
-            text: `${pickedText(together)} sudah diambil dari ${next.binCode}${next.box ? ' (satu box)' : ''}.`,
-        };
+    const left = ready.filter((t) => !picked.some((p) => p.ticketId === t.ticketId));
+    if (ready.length > 1 && left.length > 0) {
+        return { kind: 'choose', tickets: left, text: `${left[0].rmaNumber} punya ${ready.length} barang di daftar ambil. Pilih yang Anda pegang.` };
     }
+    if (left.length > 0) return pickByScan(left[0], code, tickets);
     if (ready.length > 0) return { kind: 'warn', text: `${ready[0].rmaNumber} sudah di-scan.` };
 
     const missing = matches.find((t) => t.investigationId && t.status === 'IN_PROGRESS');
@@ -133,7 +145,7 @@ export function pickListHtml(tickets: ReQcTicket[], printedAt: string): string {
         <tr>
           <td class="check"></td>
           <td class="code">${escapeHtml(t.binCode ?? '-')}</td>
-          <td class="code">${escapeHtml(t.rmaNumber)}${t.box ? `<div class="sku">Box ${escapeHtml(boxOrderOf(t.box, t.rmaNumber))}</div>` : ''}</td>
+          <td class="code">${escapeHtml(t.rmaNumber)}${t.origin ? `<div class="sku">${escapeHtml(t.origin)}</div>` : ''}${t.box ? `<div class="sku">Box ${escapeHtml(boxOrderOf(t.box, t.rmaNumber))}</div>` : ''}</td>
           <td>${escapeHtml(t.productName)}<div class="sku">${escapeHtml(t.sku)}</div></td>
           <td class="qty">${escapeHtml(t.quantity)}<div class="sku">${escapeHtml(pcsText(t))}</div></td>
           <td>${escapeHtml(t.reason ?? '-')}</td>

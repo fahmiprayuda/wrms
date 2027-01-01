@@ -9,7 +9,9 @@ import { fieldClass } from '@/components/reverse-logistic/ticket-table';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
+import { ScanChoices } from '@/components/ui/scan-choices';
 import { PicSelect } from '@/components/ui/pic-select';
 import { BoxTag } from '@/components/ui/box-cell';
 import type { PicOption } from '@/lib/pic';
@@ -17,6 +19,7 @@ import {
   boxPick,
   parsePickedItems,
   pickAll,
+  pickByScan,
   pickProblem,
   printPickList,
   scanPick,
@@ -71,6 +74,8 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
     parse: parsePickedItems,
   });
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+  /** Satu kode untuk beberapa barang, menunggu petugas memilih. */
+  const [choice, setChoice] = useState<{ code: string; text: string; ticketIds: string[] } | null>(null);
   const [rowForm, setRowForm] = useState<RowForm | null>(null);
   const [receiverId, setReceiverId] = useState('');
   const [picId, setPicId] = useState(userId);
@@ -119,10 +124,14 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
     }
   }
 
-  function handleScan(raw: string) {
+  function handleScan(raw: string, chosen?: ReQcTicket) {
     const code = raw.toUpperCase();
-    const result = scanPick(picked, code, tickets, awbPackages);
-    if (result.kind === 'picked') {
+    const result = chosen ? pickByScan(chosen, code, tickets) : scanPick(picked, code, tickets, awbPackages);
+    setChoice(null);
+    if (result.kind === 'choose') {
+      setFeedback(null);
+      setChoice({ code, text: result.text, ticketIds: result.tickets.map((t) => t.ticketId) });
+    } else if (result.kind === 'picked') {
       add(result.items);
       setFeedback({ tone: 'ok', text: result.text });
     } else if (result.kind === 'found') {
@@ -266,6 +275,24 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
           </p>
         )}
 
+        {choice && (
+          <ScanChoices
+            text={choice.text}
+            choices={choice.ticketIds.flatMap((id) => byId.get(id) ?? []).map((t) => ({
+              id: t.ticketId,
+              label: [t.binCode, t.storage, `${t.quantity} qty`, t.origin].filter(Boolean).join(' · '),
+            }))}
+            onPick={(id) => {
+              handleScan(choice.code, byId.get(id));
+              focusScan();
+            }}
+            onCancel={() => {
+              setChoice(null);
+              focusScan();
+            }}
+          />
+        )}
+
         {waiting > 0 && <p className="text-slate-600">{waiting} tiket QC Ulang belum diterima. Terima dulu di tabel tiket supaya masuk daftar ini.</p>}
 
         {searching.length > 0 && (
@@ -296,9 +323,13 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
                   const openForm = (kind: RowForm['kind']) => setRowForm({ ticketId: t.ticketId, kind, text: '' });
                   return (
                     <tr key={t.ticketId} className={clsx('align-top', row && 'bg-emerald-50/60')}>
-                      <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">{t.binCode}</td>
+                      <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
+                        {t.binCode}
+                        <div className="font-sans font-normal text-slate-600">{t.storage}</div>
+                      </td>
                       <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                         {t.rmaNumber}
+                        <OriginTag origin={t.origin} />
                         <BoxTag box={t.box} rmaNumber={t.rmaNumber} />
                       </td>
                       <td className="py-2.5 px-3">

@@ -21,22 +21,28 @@ import {
     instructionInputSchema,
 } from '@/lib/rl-instruction';
 import { canInspect } from '@/lib/qc-form';
-import { currentItemsFirst } from '@/lib/qc-result';
+import { arrivalLabel, itemOfForm, qcFormName } from '@/lib/qc-form-name';
+import { currentItems } from '@/lib/qc-result';
+import { mergeWait } from '@/lib/re-qc-coverage';
 import type { ReQcTicket } from '@/lib/re-qc-picking';
 import {
     REQUEST_RE_QC_ROLE_MESSAGE,
     reQcRequestSchema,
     requestArrivalProblem,
     requestItemProblem,
-    type ReQcRequestOption,
+    type ReQcTarget,
 } from '@/lib/re-qc-request';
-import { awbsOf } from '@/lib/shared-awb';
+import { sameStorageClaim, sameStorageProblem } from '@/lib/same-storage';
+import { awbsOfItem } from '@/lib/shared-awb';
+import { storageLabel } from '@/lib/storage';
 import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
+import { originLabel, originSelect } from '@/lib/package-content';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 import { releaseHoldWithinTx } from '@/services/outbound-handover-service';
 import { qcLockOrderSelect } from '@/services/qc-result-service';
 import { lockOrdersOfItems } from '@/lib/row-lock';
+import { assertStorageFree, loadStorageClaims } from '@/services/same-storage-service';
 import { boxTicketProblem, boxWorkProblem, type BoxMember } from '@/lib/sc-box';
 import { assertBoxTickets, loadBoxes, type BoxContents } from '@/services/sc-box-service';
 
@@ -46,6 +52,7 @@ const CLOSED_TICKET_DAYS = 7;
 type ItemWithContext = PositionedItem;
 
 function reasonFor(item: ItemWithContext) {
+    if (item.mergedIntoId) return 'Barang sudah disatukan dengan barang lain lewat QC Ulang.';
     return ineligibleReason({
         handoverComplete: item.returnOrder.isHandoverComplete,
         orderCancelled: item.returnOrder.status === 'CANCELLED',
@@ -63,13 +70,16 @@ function toItemRow(item: ItemWithContext, boxes: Map<string, BoxContents>) {
     return {
         returnItemId: item.id,
         rmaNumber: item.returnOrder.rmaNumber,
-        trackingNumber: item.returnOrder.trackingNumber,
+        /** Keterangan untuk barang dari paket susulan (Issue #139). */
+        origin: originLabel(item),
+        trackingNumber: awbsOfItem(item)[0],
         sku: item.sku,
         productName: item.productName,
         quantity: item.quantity,
         pcsPerQty: item.pcsPerQty,
         physicalPcs: item.physicalPcs,
         location: positionOf(item).label,
+        storage: storageLabel(item.currentBin),
         receivedAt: item.returnOrder.handoverAt?.toISOString() ?? null,
         activeTicket: item.instructions[0]?.ticketNumber ?? null,
         ineligibleReason: reasonFor(item),
@@ -85,6 +95,7 @@ export type InstructionItemRow = ReturnType<typeof toItemRow>;
 /** Barang tanpa tiket aktif yang menunggu instruksi RL. */
 const waitingWhere: Prisma.ReturnItemWhereInput = {
     outboundReleasedAt: null,
+    mergedIntoId: null,
     returnOrder: { isHandoverComplete: true, status: { not: 'CANCELLED' } },
     investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
     instructions: { none: { status: { in: ACTIVE_INSTRUCTION_STATUSES } } },
@@ -101,7 +112,8 @@ const ticketInclude = {
             productName: true,
             scBoxId: true,
             ...qtySelect,
-            currentBin: { select: { code: true } },
+            ...originSelect,
+            currentBin: { select: { code: true, binType: true } },
             returnOrder: { select: { rmaNumber: true } },
         },
     },
@@ -168,6 +180,7 @@ async function createInstructionsWithinTx(
             });
             if (!bin) throw new Error(`${label}: bin "${data.destinationBinCode}" tidak ditemukan.`);
             if (bin.id === item.currentBinId) throw new Error(`${label}: barang sudah ada di bin ${bin.code}.`);
+            await assertStorageFree(tx, { ...item, rmaNumber: item.returnOrder.rmaNumber }, bin.binType);
             destinationBinId = bin.id;
         }
 
@@ -203,38 +216,54 @@ async function createInstructionsWithinTx(
     return { tickets: created, releasedCount };
 }
 
-/** Barang yang harus diberi tiket bila QC Ulang diminta dari paket susulan ini; yang pertama adalah barang RMA-nya sendiri. */
-async function loadReQcRequest(db: Prisma.TransactionClient, shipmentId: string) {
-    const shipment = await db.returnShipment.findUnique({
-        where: { id: shipmentId },
+/** Barang RMA ini yang bisa diturunkan dari rak untuk disatukan dengan barang di form QC lain. */
+async function loadReQcItems(db: Prisma.TransactionClient, returnOrderId: string) {
+    const order = await db.returnOrder.findUnique({
+        where: { id: returnOrderId },
         select: {
-            returnOrder: {
-                select: {
-                    rmaNumber: true,
-                    shipments: qcLockOrderSelect.shipments,
-                    returnItems: { orderBy: { createdAt: 'asc' }, include: itemInclude },
-                },
-            },
+            shipments: qcLockOrderSelect.shipments,
+            returnItems: { orderBy: { createdAt: 'asc' }, include: itemInclude },
         },
     });
-    const order = shipment?.returnOrder;
-    const item = order && currentItemsFirst(order.returnItems)[0];
-    const arrival = order?.shipments.find((s) => s.id === shipmentId);
-    if (!item || !arrival) throw new Error('Paket susulan tidak ditemukan. Muat ulang halaman.');
+    if (!order) throw new Error('RMA tidak ditemukan. Muat ulang halaman.');
 
-    const members = (await loadBoxes([item], db)).get(item.scBoxId ?? '')?.members ?? [];
-    const boxmates = members.filter((m) => m.itemId !== item.id);
-    const problem =
-        requestArrivalProblem(arrival, order, item.id) ??
-        requestItemProblem({ ticket: item.instructions[0] ?? null, ineligibleReason: reasonFor(item) ?? reQcReasonFor(item), boxmates });
+    const candidates = currentItems(order.returnItems).filter(
+        (i) => i.currentGrade && !i.outboundReleasedAt && i.packingStatus === 'NOT_APPLICABLE' && positionOf(i).stage !== 'LOST'
+    );
+    const boxes = await loadBoxes(candidates, db);
     return {
-        problem,
-        itemIds: [item.id, ...boxmates.map((m) => m.itemId)],
-        tickets: [
-            { itemId: item.id, rmaNumber: order.rmaNumber },
-            ...boxmates.filter((m) => !m.ticket).map(({ itemId, rmaNumber }) => ({ itemId, rmaNumber })),
-        ],
+        shipments: order.shipments,
+        items: order.returnItems,
+        candidates: candidates.map((item) => {
+            const ticket = item.instructions[0] ?? null;
+            const members = boxes.get(item.scBoxId ?? '')?.members ?? [];
+            const boxmates = members.filter((m) => m.itemId !== item.id);
+            return {
+                item,
+                ticket,
+                boxmates,
+                problem: requestItemProblem({
+                    ticket,
+                    ineligibleReason: reasonFor(item) ?? reQcReasonFor(item),
+                    merging: item.instructions.some((t) => mergeWait(t.reQcShipment) !== null),
+                    boxmates,
+                }),
+            };
+        }),
     };
+}
+
+/** Form yang meminta QC Ulang beserta barang yang diminta turun. */
+async function loadReQcRequest(db: Prisma.TransactionClient, shipmentId: string, returnItemId: string) {
+    const shipment = await db.returnShipment.findUnique({ where: { id: shipmentId }, select: { returnOrderId: true } });
+    if (!shipment) throw new Error('Form QC tidak ditemukan. Muat ulang halaman.');
+    const { shipments, items, candidates } = await loadReQcItems(db, shipment.returnOrderId);
+    const arrival = shipments.find((s) => s.id === shipmentId)!;
+    const target = candidates.find((c) => c.item.id === returnItemId);
+    if (!target || itemOfForm(items, arrival)?.id === returnItemId) {
+        throw new Error('Barang yang diminta turun tidak ada di storage. Muat ulang halaman.');
+    }
+    return { orderId: shipment.returnOrderId, arrival, target, problem: requestArrivalProblem(arrival) ?? target.problem };
 }
 
 export class RlInstructionService {
@@ -244,6 +273,7 @@ export class RlInstructionService {
         if (q.length < 3) return [];
         const items = await prisma.returnItem.findMany({
             where: {
+                mergedIntoId: null,
                 returnOrder: {
                     OR: [
                         { rmaNumber: { contains: q, mode: 'insensitive' } },
@@ -377,7 +407,9 @@ export class RlInstructionService {
             sentToQcAt: t.sentToQcAt,
             position: positionOf(item),
             rmaNumber: item.returnOrder.rmaNumber,
-            awbs: awbsOf(item.returnOrder),
+            origin: originLabel(item),
+            storage: storageLabel(item.currentBin),
+            awbs: awbsOfItem(item),
             sku: item.sku,
             productName: item.productName,
             quantity: item.quantity,
@@ -400,28 +432,60 @@ export class RlInstructionService {
         return await createTickets((tx) => createInstructionsWithinTx(tx, instructions, userId, 'RL_INSTRUCTION_CREATED'));
     }
 
-    /** Yang ditampilkan di form paket susulan sebelum QC Ulang diminta (Issue #135). */
-    static async getReQcRequest(shipmentId: string): Promise<ReQcRequestOption> {
-        const { problem, tickets } = await loadReQcRequest(prisma, shipmentId);
-        return { problem, boxmates: [...new Set(tickets.slice(1).map((t) => t.rmaNumber))] };
+    /** Barang RMA ini yang bisa diminta turun dari form QC, beserta alasannya bila belum bisa (Issue #135, #139). */
+    static async getReQcTargets(returnOrderId: string): Promise<ReQcTarget[]> {
+        const { shipments, candidates } = await loadReQcItems(prisma, returnOrderId);
+        return candidates.map(({ item, ticket, boxmates, problem }) => {
+            const storage = storageLabel(item.currentBin);
+            return {
+                returnItemId: item.id,
+                place: storage ? `${storage} (rak ${item.currentBin!.code})` : positionOf(item).label,
+                arrival: arrivalLabel(shipments.find((s) => s.id === item.arrivalId)),
+                quantity: item.quantity,
+                problem,
+                ticketNumber: ticket?.type === 'RE_QC' ? ticket.ticketNumber : null,
+                boxmates: [...new Set(boxmates.map((m) => m.rmaNumber))],
+            };
+        });
     }
 
     /**
-     * QC meminta barang pertama diturunkan untuk diperiksa bersama paket susulannya (Issue #135). Tiketnya langsung ke
-     * SC tanpa persetujuan RL, karena barangnya belum dikirim ke mana-mana.
+     * QC meminta barang di rak diturunkan untuk disatukan dengan barang di form ini (Issue #135). Tiketnya langsung ke
+     * SC tanpa persetujuan RL, karena barangnya belum dikirim ke mana-mana. Form ini menunggu tiket itu (Issue #139).
      */
     static async requestReQc(input: unknown, userId: string, role?: string | null) {
         if (!canInspect(role)) throw new Error(REQUEST_RE_QC_ROLE_MESSAGE);
-        const { shipmentId, reason } = reQcRequestSchema.parse(input);
+        const { shipmentId, returnItemId, reason } = reQcRequestSchema.parse(input);
 
         return await createTickets(async (tx) => {
-            const { itemIds } = await loadReQcRequest(tx, shipmentId);
-            await lockOrdersOfItems(tx, itemIds);
+            const before = await loadReQcRequest(tx, shipmentId, returnItemId);
+            await lockOrdersOfItems(tx, [returnItemId, ...before.target.boxmates.map((m) => m.itemId)]);
             // Dibaca ulang setelah terkunci: tiket RL atau hasil QC bisa baru saja masuk.
-            const { problem, tickets } = await loadReQcRequest(tx, shipmentId);
+            const { orderId, arrival, target, problem } = await loadReQcRequest(tx, shipmentId, returnItemId);
             if (problem) throw new Error(problem);
-            const instructions = tickets.map((t) => instructionInputSchema.parse({ returnItemId: t.itemId, type: 'RE_QC', reason }));
-            return await createInstructionsWithinTx(tx, instructions, userId, 'RE_QC_REQUESTED');
+
+            let tickets = target.ticket ? [target.ticket.ticketNumber] : [];
+            if (!target.ticket) {
+                const ids = [returnItemId, ...target.boxmates.filter((m) => !m.ticket).map((m) => m.itemId)];
+                const instructions = ids.map((id) => instructionInputSchema.parse({ returnItemId: id, type: 'RE_QC', reason }));
+                ({ tickets } = await createInstructionsWithinTx(tx, instructions, userId, 'RE_QC_REQUESTED'));
+            }
+            const ticket = await tx.rlInstruction.findUniqueOrThrow({ where: { activeKey: returnItemId }, select: { id: true, ticketNumber: true } });
+            await tx.returnShipment.updateMany({
+                // Form yang menunggu barang di putaran ini ikut menunggu tiket yang baru.
+                where: { OR: [{ id: shipmentId }, ...(arrival.rlInstructionId ? [{ mergeTicketId: arrival.rlInstructionId }] : [])] },
+                data: { mergeTicketId: ticket.id },
+            });
+            await tx.auditLog.create({
+                data: {
+                    entityType: 'ReturnOrder',
+                    entityId: orderId,
+                    action: 'RE_QC_MERGE_REQUESTED',
+                    newState: { ticketNumber: ticket.ticketNumber, form: qcFormName(arrival), reason },
+                    performedById: userId,
+                },
+            });
+            return { tickets };
         });
     }
 
@@ -433,8 +497,10 @@ export class RlInstructionService {
                 where: { returnOrder: { OR: rmaNumbers.map((n) => ({ rmaNumber: { equals: n, mode: 'insensitive' as const } })) } },
                 include: itemInclude,
             }),
-            prisma.inventoryBin.findMany({ select: { id: true, code: true } }),
+            prisma.inventoryBin.findMany({ select: { id: true, code: true, binType: true } }),
         ]);
+
+        const claims = await loadStorageClaims(prisma, [...new Set(items.map((i) => i.returnOrderId))]);
 
         const valid: { row: number; label: string; instruction: ParsedInstruction }[] = [];
         const errors: { row: number; rmaNumber: string; message: string }[] = [];
@@ -446,12 +512,12 @@ export class RlInstructionService {
                 fail(r.error);
                 continue;
             }
-            const matches = matchImportRow(items, r);
-            if (matches.length === 0) {
-                fail(r.sku ? `SKU ${r.sku} tidak ada di RMA ini.` : 'RMA tidak ditemukan atau belum punya data barang.');
+            const match = matchImportRow(items, r);
+            if ('problem' in match) {
+                fail(match.problem);
                 continue;
             }
-            for (const item of matches) {
+            for (const item of match.items) {
                 const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
                 const parsed = instructionInputSchema.safeParse({
                     returnItemId: item.id,
@@ -464,6 +530,8 @@ export class RlInstructionService {
                     outboundAwb: r.outboundAwb,
                 });
                 const bin = bins.find((b) => b.code.toLowerCase() === r.destinationBinCode.toLowerCase());
+                const orderClaims = claims.get(item.returnOrderId) ?? [];
+                const sameStorage = r.type === 'RELOCATION' && sameStorageClaim(orderClaims, bin?.binType, { itemIds: [item.id], arrivalId: item.arrivalId });
                 const problem = taken.has(item.id)
                     ? 'Barang ini sudah ada di baris sebelumnya.'
                     : reasonFor(item) ??
@@ -474,12 +542,19 @@ export class RlInstructionService {
                             ? `Bin "${r.destinationBinCode}" tidak ditemukan.`
                             : r.type === 'RELOCATION' && bin?.id === item.currentBinId
                               ? 'Barang sudah ada di bin tujuan.'
-                              : null);
+                              : sameStorage
+                                ? sameStorageProblem(item.returnOrder.rmaNumber, sameStorage)
+                                : null);
                 if (problem || !parsed.success) {
                     fail(`${item.sku}: ${problem}`);
                     continue;
                 }
                 taken.add(item.id);
+                if (r.type === 'RELOCATION' && bin) {
+                    // Baris berikutnya untuk RMA yang sama ikut melihat tujuan baris ini.
+                    const claim = { itemId: item.id, arrivalId: item.arrivalId, binType: bin.binType, binCode: null, position: positionOf(item).label, ticketNumber: `baris ${r.row}` };
+                    claims.set(item.returnOrderId, [...orderClaims, claim]);
+                }
                 valid.push({ row: r.row, label, instruction: parsed.data });
             }
         }

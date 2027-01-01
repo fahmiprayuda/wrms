@@ -104,19 +104,50 @@ describe('Parser upload instruksi', () => {
     });
 });
 
-describe('matchImportRow (Issue #109)', () => {
-    const item = (id: string, sku: string, previousItemId: string | null = null, rmaNumber = 'RMA1') => ({ id, sku, previousItemId, returnOrder: { rmaNumber } });
-    const items = [item('lama', 'SKU1'), item('baru', 'SKU1', 'lama'), item('lain', 'SKU1', null, 'RMA2')];
-    const ids = (sku: string, rmaNumber = 'rma1') => matchImportRow(items, { rmaNumber, sku }).map((i) => i.id);
+describe('matchImportRow (Issue #109, #139)', () => {
+    type Item = Parameters<typeof matchImportRow>[0][number];
+    const item = (id: string, over: Partial<Item> = {}): Item => ({
+        id, arrivalId: null, previousItemId: null, mergedIntoId: null, sku: 'SKU1', outboundReleasedAt: null,
+        currentBin: { code: 'NOM-01-01-01', binType: 'NOT_MATCH' }, returnOrder: { rmaNumber: 'RMA1' }, ...over,
+    });
+    const match = (items: Item[], row: { rmaNumber?: string; sku?: string; storage?: string } = {}) => {
+        const result = matchImportRow(items, { rmaNumber: 'rma1', sku: '', storage: '', ...row });
+        return 'items' in result ? result.items.map((i) => i.id) : result.problem;
+    };
 
     it('hanya memuat barang pengganti, dengan atau tanpa SKU', () => {
-        expect(ids('')).toEqual(['baru']);
-        expect(ids('sku1')).toEqual(['baru']);
-        expect(ids('SKU9')).toEqual([]);
+        const items = [
+            item('lama', { outboundReleasedAt: new Date() }),
+            item('baru', { previousItemId: 'lama', arrivalId: 's2' }),
+            item('lain', { returnOrder: { rmaNumber: 'RMA2' } }),
+        ];
+        expect(match(items)).toEqual(['baru']);
+        expect(match(items, { sku: 'sku1' })).toEqual(['baru']);
+        expect(match(items, { sku: 'SKU9' })).toMatch(/SKU SKU9 tidak ada/);
+        expect(match(items, { rmaNumber: 'RMA9' })).toMatch(/tidak ditemukan/);
+        expect(match(items, { rmaNumber: 'RMA2' })).toEqual(['lain']);
     });
 
-    it('barang yang belum digantikan tetap cocok, supaya alasannya bisa ditampilkan', () => {
-        expect(ids('', 'RMA2')).toEqual(['lain']);
+    it('barang yang sudah keluar tetap cocok bila tidak ada yang lain, supaya alasannya bisa ditampilkan', () => {
+        expect(match([item('keluar', { outboundReleasedAt: new Date() })])).toEqual(['keluar']);
+    });
+
+    const stocks = [item('utama'), item('charger', { arrivalId: 's2', currentBin: { code: 'LOG-01-01-01', binType: 'KEEP_LOG' } })];
+
+    it('RMA dengan dua stok wajib menyebut storage-nya', () => {
+        expect(match(stocks)).toBe('RMA ini punya lebih dari satu stok: Keep Log, Notmatch. Isi kolom Storage.');
+        expect(match(stocks, { storage: 'keep log' })).toEqual(['charger']);
+        expect(match(stocks, { storage: 'NOM-01-01-01' })).toEqual(['utama']);
+        expect(match(stocks, { storage: 'BKP' })).toMatch(/Tidak ada stok di storage "BKP".*Keep Log, Notmatch/);
+    });
+
+    it('stok yang sudah keluar atau disatukan tidak dihitung', () => {
+        expect(match([stocks[0], { ...stocks[1], outboundReleasedAt: new Date() }])).toEqual(['utama']);
+        expect(match([stocks[0], { ...stocks[1], mergedIntoId: 'utama' }])).toEqual(['utama']);
+    });
+
+    it('beberapa SKU dari satu kedatangan (data lama) tetap satu stok', () => {
+        expect(match([stocks[0], item('sku2', { sku: 'SKU2' })])).toEqual(['utama', 'sku2']);
     });
 });
 
@@ -149,7 +180,7 @@ describe('Eksekusi tiket oleh SC', () => {
     });
 
     it('menyarankan "pengganti tukar guling" setelah barang dikirim ke supplier', () => {
-        const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ id: 'i1', previousItemId: null, instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
+        const context = detectRepeatShipmentContext({ rmaNumber: 'R1', returnItems: [{ id: 'i1', arrivalId: null, previousItemId: null, mergedIntoId: null, outboundReleasedAt: new Date(), instructions: [{ type: 'EXCHANGE_SUPPLIER' }] }] });
         expect(context.suggestedShipmentType).toBe('EXCHANGE_REPLACEMENT');
     });
 });

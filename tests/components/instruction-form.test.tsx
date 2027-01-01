@@ -6,7 +6,7 @@ import type { InstructionItemRow } from '@/services/rl-instruction-service';
 
 const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
 const item = (n: number, over: Partial<InstructionItemRow> = {}): InstructionItemRow => ({
-  returnItemId: `i${n}`, rmaNumber: `RMA${n}`, trackingNumber: `AWB${n}`, sku: `SKU${n}`, productName: 'Kaos', quantity: 1,
+  returnItemId: `i${n}`, rmaNumber: `RMA${n}`, origin: null, storage: null, trackingNumber: `AWB${n}`, sku: `SKU${n}`, productName: 'Kaos', quantity: 1,
   pcsPerQty: null, physicalPcs: null, location: 'NOM-01', receivedAt: null, activeTicket: '', ineligibleReason: null,
   reQcIneligibleReason: null, box: null, boxWaiting: [], ...over,
 });

@@ -38,15 +38,15 @@ export function qcEditLock(s: QcEditState): string | null {
     return null;
 }
 
-type LinkedItem = { id: string; previousItemId: string | null };
+type LinkedItem = { id: string; previousItemId: string | null; mergedIntoId: string | null };
 
-/** Tanpa barang yang sudah digantikan kedatangan baru (tukar guling, atau balik dari SC / MP). */
+/** Tanpa barang yang sudah digantikan kedatangan baru (tukar guling, atau balik dari SC / MP) atau disatukan lewat QC ulang. */
 export function currentItems<T extends LinkedItem>(items: T[]): T[] {
     const replaced = new Set(items.map((i) => i.previousItemId));
-    return items.filter((i) => !replaced.has(i.id));
+    return items.filter((i) => !replaced.has(i.id) && !i.mergedIntoId);
 }
 
-/** Barang yang sudah digantikan kedatangan baru ditaruh di akhir, supaya form QC membuka barang yang masih ada. */
+/** Barang yang sudah diwakili barang lain ditaruh di akhir, supaya form QC membuka barang yang masih ada. */
 export function currentItemsFirst<T extends LinkedItem>(items: T[]): T[] {
     const current = new Set(currentItems(items));
     return [...current, ...items.filter((i) => !current.has(i))];

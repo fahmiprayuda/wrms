@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
 import { withBoxmates, type ScBox } from '@/lib/sc-box';
+import { sameStorageClaim, sameStorageProblem, type StorageClaim } from '@/lib/same-storage';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
 import { BIN_TYPE_LABELS, isTransitBin } from '@/lib/storage';
 import type { RmaStatus } from '@/types/domain';
@@ -83,6 +84,11 @@ interface ScannableItem {
     storage: string | null;
     binType: string | null;
     box: ScBox | null;
+    /** Keterangan untuk barang dari paket susulan (Issue #139). */
+    origin: string | null;
+    arrivalId: string | null;
+    /** Storage yang dipakai barang-barang RMA ini, termasuk barangnya sendiri. */
+    claims: StorageClaim[];
 }
 
 export interface PutawayRow {
@@ -118,6 +124,31 @@ export const isOtherStorage = (item: { binType: string | null }, bin: { binType:
 
 const rmaList = (items: { rmaNumber: string }[]) => [...new Set(items.map((i) => i.rmaNumber))].join(', ');
 
+/**
+ * Alasan bin ini tidak bisa dipakai karena barang lain dari RMA yang sama sudah di storage itu, atau null (Issue #139).
+ * Yang sudah punya bin di daftar dihitung di bin itu, bukan di storage dari QC.
+ */
+export function binConflict(
+    draft: PutawayDraft,
+    item: ScannableItem,
+    bin: PutawayBin,
+    { items, bins }: { items: ScannableItem[]; bins: PutawayBin[] }
+): string | null {
+    const planned = draft.rows.flatMap((row): StorageClaim[] => {
+        const target = bins.find((b) => b.id === row.binId);
+        const mate = items.find((i) => i.id === row.itemId);
+        if (!target || mate?.rmaNumber !== item.rmaNumber) return [];
+        return [{ itemId: mate.id, arrivalId: mate.arrivalId, binType: target.binType, binCode: null, position: 'daftar putaway ini', ticketNumber: null }];
+    });
+    const moved = new Set(planned.map((c) => c.itemId));
+    const claims = [...planned, ...item.claims.filter((c) => !moved.has(c.itemId))];
+    const claim = sameStorageClaim(claims, bin.binType, { itemIds: [item.id], arrivalId: item.arrivalId });
+    return claim && sameStorageProblem(item.rmaNumber, claim);
+}
+
+const firstConflict = (draft: PutawayDraft, targets: ScannableItem[], bin: PutawayBin, context: { items: ScannableItem[]; bins: PutawayBin[] }) =>
+    targets.reduce<string | null>((found, item) => found ?? binConflict(draft, item, bin, context), null);
+
 function placed(draft: PutawayDraft, items: ScannableItem[], bin: PutawayBin, text: string): ScanOutcome {
     const others = items.filter((i) => isOtherStorage(i, bin));
     if (others.length === 0) return { draft, tone: 'ok', text };
@@ -129,7 +160,8 @@ function placed(draft: PutawayDraft, items: ScannableItem[], bin: PutawayBin, te
 }
 
 /** Masukkan barang ke daftar, sama untuk scan maupun centang. Barang ikut bin aktif bila ada. */
-export function addItems(draft: PutawayDraft, items: ScannableItem[], bins: PutawayBin[]): ScanOutcome {
+export function addItems(draft: PutawayDraft, items: ScannableItem[], context: { items: ScannableItem[]; bins: PutawayBin[] }): ScanOutcome {
+    const { bins } = context;
     const listed = new Map(draft.rows.map((r) => [r.itemId, r]));
     const codes = rmaList(items);
     const fresh = items.filter((i) => i.graded && !listed.has(i.id));
@@ -143,6 +175,8 @@ export function addItems(draft: PutawayDraft, items: ScannableItem[], bins: Puta
         return { draft, tone: 'error', text: `${codes} belum masuk. Maksimal ${MAX_PUTAWAY_ITEMS} barang sekali simpan, simpan dulu daftarnya.` };
     }
     const active = bins.find((b) => b.id === draft.activeBinId);
+    const conflict = active && firstConflict(draft, fresh, active, context);
+    if (conflict) return { draft, tone: 'error', text: conflict };
     const rows = fresh.map((i) => ({ itemId: i.id, rmaNumber: i.rmaNumber, binId: active?.id ?? null }));
     const next = { ...draft, rows: [...draft.rows, ...rows] };
     return active
@@ -150,7 +184,8 @@ export function addItems(draft: PutawayDraft, items: ScannableItem[], bins: Puta
         : { draft: next, tone: 'ok', text: `${codes} masuk daftar, menunggu bin.` };
 }
 
-function scanBin(draft: PutawayDraft, bin: PutawayBin, items: ScannableItem[]): ScanOutcome {
+function scanBin(draft: PutawayDraft, bin: PutawayBin, context: { items: ScannableItem[]; bins: PutawayBin[] }): ScanOutcome {
+    const { items } = context;
     const problem = binProblem(bin);
     if (problem) return { draft, tone: 'error', text: problem };
 
@@ -158,9 +193,29 @@ function scanBin(draft: PutawayDraft, bin: PutawayBin, items: ScannableItem[]): 
     if (waiting.size === 0) {
         return { draft: { ...draft, activeBinId: bin.id }, tone: 'ok', text: `Bin aktif: ${bin.code}. Scan RMA yang ditaruh di sini.` };
     }
+    const filled = { ...draft, rows: draft.rows.map((r) => (r.binId ? r : { ...r, binId: bin.id })) };
+    const conflict = firstConflict(filled, items.filter((i) => waiting.has(i.id)), bin, context);
+    if (conflict) return { draft, tone: 'error', text: conflict };
     // Bin yang mengisi barang menunggu tidak menjadi aktif, supaya RMA berikutnya tidak ikut masuk diam-diam.
-    const next = { rows: draft.rows.map((r) => (r.binId ? r : { ...r, binId: bin.id })), activeBinId: null };
-    return placed(next, items.filter((i) => waiting.has(i.id)), bin, `${waiting.size} barang masuk ke ${bin.code}.`);
+    return placed({ ...filled, activeBinId: null }, items.filter((i) => waiting.has(i.id)), bin, `${waiting.size} barang masuk ke ${bin.code}.`);
+}
+
+/** "RMA1 punya 2 barang di antrean: Keep Log (Main), Keep WH (Follow-up #2 · Kelengkapan)". */
+const severalText = (items: ScannableItem[]) =>
+    `${items[0].rmaNumber} punya ${new Set(items.map((i) => i.arrivalId)).size} barang di antrean: ` +
+    items.map((i) => `${i.storage ?? 'Tanpa storage'} (${i.origin ?? 'Main'})`).join(', ');
+
+/**
+ * Barang yang dimaksud scan RMA. Dua barang dari RMA yang sama kodenya sama, jadi yang dipilih adalah yang storage-nya
+ * cocok dengan bin aktif (Issue #139).
+ */
+function pickScanned(found: ScannableItem[], active: PutawayBin | undefined): { items: ScannableItem[] } | { problem: string } {
+    if (new Set(found.map((i) => i.arrivalId)).size < 2) return { items: found };
+    if (!active) return { problem: `${severalText(found)}. Scan raknya dulu, atau centang barangnya di daftar.` };
+    const matches = found.filter((i) => i.binType === active.binType);
+    if (new Set(matches.map((i) => i.arrivalId)).size === 1) return { items: matches };
+    const storage = BIN_TYPE_LABELS[active.binType] ?? active.binType;
+    return { problem: `${severalText(found)}. Bin aktif ${active.code} (${storage}) tidak menunjuk satu barang. Centang barangnya di daftar.` };
 }
 
 /** Hasil satu scan, atau null bila kodenya tidak ada di antrean dan alasannya perlu ditanyakan ke server. */
@@ -170,7 +225,7 @@ export function applyScan(
     { items, bins, awbPackages }: { items: ScannableItem[]; bins: PutawayBin[]; awbPackages: AwbPackage[] }
 ): ScanOutcome | null {
     const bin = findBin(bins, code);
-    if (bin) return scanBin(draft, bin, items);
+    if (bin) return scanBin(draft, bin, { items, bins });
     if (looksLikeBin(code)) {
         return { draft, tone: 'error', text: `Bin ${code} belum terdaftar. Daftarkan dulu di Storage Config.` };
     }
@@ -181,7 +236,10 @@ export function applyScan(
 
     const byRma = items.filter((i) => isSameCode(i.rmaNumber, code));
     const found = byRma.length > 0 ? byRma : items.filter((i) => i.awbs.some((awb) => isSameCode(awb, code)));
-    return found.length > 0 ? addItems(draft, withBoxmates(found, items), bins) : null;
+    if (found.length === 0) return null;
+    const picked = pickScanned(found, bins.find((b) => b.id === draft.activeBinId));
+    if ('problem' in picked) return { draft, tone: 'error', text: picked.problem };
+    return addItems(draft, withBoxmates(picked.items, items), { items, bins });
 }
 
 /** Baca draft dari browser. Bentuk yang tidak dikenal dibuang. */

@@ -8,6 +8,7 @@ import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import { formatKg } from '@/lib/surat-jalan';
 import type { WarehouseManifestView } from '@/types/views';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
@@ -47,7 +48,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                 </span>
               </div>
               <div className="flex items-center gap-3 text-slate-700">
-                <span>{m.totalPackages} RMA · {formatKg(m.totalWeightKg)}</span>
+                <span>{m.totalPackages} paket · {formatKg(m.totalWeightKg)}</span>
                 {!pending && <PrintLink type="qc-sc" id={m.id} />}
               </div>
             </div>
@@ -68,6 +69,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                           {r.rmaNumber}
                         </Link>
                         {r.isReQc && <ReQcTag />}
+                        <OriginTag origin={r.origin} />
                         {r.held && <span className="ml-2 font-semibold text-rose-700">Ditahan saat checklist</span>}
                       </td>
                       <td className="py-2 px-4">
@@ -76,7 +78,7 @@ export function ScHistoryTab({ manifests, pendingIds }: { manifests: WarehouseMa
                       </td>
                       <td className="py-2 px-4">{r.quantity}<PcsNote item={r} /></td>
                       <td className="py-2 px-4 font-semibold">{r.storage ?? '-'}</td>
-                      <td className="py-2 px-4 whitespace-nowrap">{r.isFirstOfRma ? formatKg(r.weightKg) : ''}</td>
+                      <td className="py-2 px-4 whitespace-nowrap">{r.isFirstOfPackage ? formatKg(r.weightKg) : ''}</td>
                     </tr>
                   ))}
                 </tbody>

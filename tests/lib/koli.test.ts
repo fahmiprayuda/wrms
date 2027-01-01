@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+    awbKey,
     boxName,
     boxOrders,
     findBoxes,
@@ -140,22 +141,33 @@ describe('findBoxes', () => {
 });
 
 describe('resolveAwbs', () => {
+    const packed = (rmaNumber: string, instruction: Partial<KoliInstruction> = {}, koliCode = 'K1') => ({ ...item(rmaNumber, instruction), koliCode });
+    const key = (rmaNumber: string, koliCode = 'K1') => awbKey({ koliCode, rmaNumber });
+
     it('memakai AWB dari RL, atau isian Outbound bila RL belum mengisi', () => {
-        const awbs = resolveAwbs([item('R1', { outboundAwb: 'AWB1' }), item('R2')], { R2: ' AWB2 ' });
-        expect(Object.fromEntries(awbs)).toEqual({ R1: 'AWB1', R2: 'AWB2' });
+        const awbs = resolveAwbs([packed('R1', { outboundAwb: 'AWB1' }), packed('R2')], { [key('R2')]: ' AWB2 ' });
+        expect(Object.fromEntries(awbs)).toEqual({ [key('R1')]: 'AWB1', [key('R2')]: 'AWB2' });
     });
 
     it('menolak isian yang berbeda dari AWB RL', () => {
-        expect(() => resolveAwbs([item('R1', { outboundAwb: 'AWB1' })], { R1: 'LAIN' })).toThrow(/tidak sama/);
+        expect(() => resolveAwbs([packed('R1', { outboundAwb: 'AWB1' })], { [key('R1')]: 'LAIN' })).toThrow(/tidak sama/);
     });
 
     it('mewajibkan AWB kecuali Tukar Guling dan IR', () => {
-        expect(() => resolveAwbs([item('R1')], {})).toThrow(/wajib/);
-        const optional = [item('R1', { type: 'EXCHANGE_SUPPLIER' }), item('R2', { type: 'SEND_TO_WAREHOUSE_IR' })];
+        expect(() => resolveAwbs([packed('R1')], {})).toThrow(/wajib/);
+        const optional = [packed('R1', { type: 'EXCHANGE_SUPPLIER' }), packed('R2', { type: 'SEND_TO_WAREHOUSE_IR' })];
         expect([...resolveAwbs(optional, {}).values()]).toEqual([null, null]);
     });
 
     it('menolak satu AWB untuk dua RMA', () => {
-        expect(() => resolveAwbs([item('R1'), item('R2')], { R1: 'X', R2: 'x' })).toThrow(/satu RMA/);
+        expect(() => resolveAwbs([packed('R1'), packed('R2')], { [key('R1')]: 'X', [key('R2')]: 'x' })).toThrow(/satu RMA/);
+    });
+
+    it('dua paket dari RMA yang sama boleh dikirim dengan AWB berbeda, atau satu AWB (Issue #139)', () => {
+        const two = [packed('R1'), packed('R1', {}, 'K2')];
+        const resolved = (a: string, b: string) => [...resolveAwbs(two, { [key('R1')]: a, [key('R1', 'K2')]: b }).values()];
+        expect(resolved('X', 'Y')).toEqual(['X', 'Y']);
+        expect(resolved('X', 'X')).toEqual(['X', 'X']);
+        expect(() => resolveAwbs(two, { [key('R1')]: 'X' })).toThrow(/wajib/);
     });
 });

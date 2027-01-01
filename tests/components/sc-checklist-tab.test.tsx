@@ -17,6 +17,10 @@ const manifest = (physicalPcs: number | null): ScChecklistManifest => ({
     entries: [
         {
             orderId: 'o1',
+            returnItemId: 'i1',
+            arrivalIds: ['s1'],
+            onOrder: true,
+            origin: null,
             rmaNumber: 'RMA1',
             awbs: ['AWB1'],
             isReQc: false,
@@ -64,7 +68,7 @@ describe('ScChecklistTab: isi per qty (Issue #115)', () => {
         open(6);
         expect(screen.getByText('6/12 pcs')).toBeInTheDocument();
         fireEvent.click(tick());
-        expect(await finish()).toEqual([{ result: 'MATCH', orderId: 'o1', countedQty: 1, countedPcs: 6 }]);
+        expect(await finish()).toEqual([{ result: 'MATCH', returnItemId: 'i1', countedQty: 1, countedPcs: 6 }]);
     });
 
     it('mencatat Isi beda dengan hasil hitungan', async () => {
@@ -75,7 +79,7 @@ describe('ScChecklistTab: isi per qty (Issue #115)', () => {
         fireEvent.change(screen.getByLabelText('Catatan selisih'), { target: { value: 'plastiknya sobek' } });
         fireEvent.click(screen.getByRole('button', { name: 'Simpan Selisih' }));
         expect(await finish()).toEqual([
-            { result: 'MISMATCH', orderId: 'o1', reasons: ['PCS'], countedPcs: 5, note: 'plastiknya sobek' },
+            { result: 'MISMATCH', returnItemId: 'i1', reasons: ['PCS'], countedPcs: 5, note: 'plastiknya sobek' },
         ]);
     });
 
@@ -128,8 +132,8 @@ describe('ScChecklistTab: satu box (Issue #123)', () => {
         const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
         m.entries = [
             { ...first, box },
-            { ...first, box, orderId: 'o2', rmaNumber: 'RMA2', items: [{ ...first.items[0], id: 'i2' }] },
-            { ...first, orderId: 'o3', rmaNumber: 'RMA3', items: [{ ...first.items[0], id: 'i3' }] },
+            { ...first, box, returnItemId: 'i2', rmaNumber: 'RMA2', items: [{ ...first.items[0], id: 'i2' }] },
+            { ...first, returnItemId: 'i3', rmaNumber: 'RMA3', items: [{ ...first.items[0], id: 'i3' }] },
         ];
         render(
             <RoleProvider role="OPERATOR">

@@ -3,9 +3,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
 import { koliLabel } from '@/constants/koli';
-import { isSameCode, rmasOfAwb } from '@/lib/shared-awb';
-import { isReQcRound } from '@/lib/qc-form-name';
+import { awbsOfItem, isSameCode, rmasOfAwb } from '@/lib/shared-awb';
+import { isReQcRound, itemOfForm } from '@/lib/qc-form-name';
 import { pendingQcEntries } from '@/lib/qc-queue';
+import { arrivalsOfRound } from '@/lib/re-qc-coverage';
 import { awaitingScanRows, isAwaitingScan } from '@/lib/qc-receive';
 import { isArrivalInspected, matchMissingScan, missingReportBlock, type MissingPackage } from '@/lib/investigation';
 import { ArrivalBadge } from '@/components/inspection/arrival-badge';
@@ -49,11 +50,19 @@ interface QueueEntry {
   item: ReturnItemWithInspection | undefined;
   /** Hasil QC yang dibuka lagi dari Investigasi untuk direvisi. */
   revision: boolean;
-  /** Alasan formnya belum bisa diisi karena QC ulang barang pertamanya. */
+  /** Alasan formnya belum bisa diisi karena menunggu QC ulang yang dimintanya. */
   waitingFor: string | null;
   href: string;
-  /** AWB yang boleh di-scan untuk baris ini. Barang QC ulang bisa membawa label kedatangan mana pun. */
+  /** AWB yang boleh di-scan untuk baris ini. */
   awbs: string[];
+}
+
+/** Barang QC ulang membawa label kedatangannya, dan formnya juga menilai paket yang disatukan dengannya. */
+function scannableAwbs(order: QueueOrder, shipment: ShipmentWithInspection | null, item: ReturnItemWithInspection | undefined): string[] {
+  if (!shipment || !item || !isReQcRound(shipment)) return [shipment?.trackingNumber ?? order.trackingNumber];
+  const shipments = (order.shipments ?? []).map((s) => ({ ...s, broughtItems: order.returnItems.filter((i) => i.arrivalId === s.id) }));
+  const merging = arrivalsOfRound(shipment, shipments).map((s) => s.trackingNumber);
+  return [...new Set([...awbsOfItem({ ...item, returnOrder: { ...order, shipments } }), ...merging])];
 }
 
 const packagesOf = (entries: { rmaNumber: string; awbs: string[] }[]) =>
@@ -106,9 +115,7 @@ export function InspectionClientView({
       revision,
       waitingFor,
       href: qcFormHref(order.rmaNumber, shipment?.id, revision ? item?.id : null),
-      awbs: isReQcRound(shipment)
-        ? [order.trackingNumber, ...(order.shipments ?? []).map((s) => s.trackingNumber)]
-        : [shipment?.trackingNumber ?? order.trackingNumber],
+      awbs: scannableAwbs(order, shipment, item),
     }))
   );
 
@@ -171,8 +178,16 @@ export function InspectionClientView({
         (entry) =>
           isSameCode(entry.order.rmaNumber, code) || entry.awbs.some((awb) => isSameCode(awb, code))
       );
-      // Form QC ulang didahulukan dari form susulan yang menunggunya.
-      const target = matches.find((entry) => !entry.waitingFor) ?? matches[0];
+      // Form QC ulang didahulukan dari form yang menunggunya.
+      const fillable = matches.filter((entry) => !entry.waitingFor);
+      // Beberapa paket RMA yang sama menunggu QC: tampilkan semuanya supaya petugas memilih yang dipegangnya.
+      if (fillable.length > 1) {
+        setNotFoundCode('');
+        setScannedRma('');
+        setSearchQuery(code);
+        return;
+      }
+      const target = fillable[0] ?? matches[0];
 
       if (target) {
         setNotFoundCode('');
@@ -395,6 +410,8 @@ export function InspectionClientView({
                   ) : (
                     filteredEntries.map((entry) => {
                       const { order, shipment, item, revision, waitingFor } = entry;
+                      // Paket susulan yang belum dinilai belum punya qty sendiri.
+                      const counted = itemOfForm(order.returnItems, shipment) && item;
                       const qcValidatorName =
                         shipment?.qcReceivedBy?.name ||
                         order.qcReceivedBy?.name ||
@@ -438,8 +455,8 @@ export function InspectionClientView({
                             </div>
                           </td>
                           <td className="py-3 px-4 text-center font-mono font-semibold text-slate-800 whitespace-nowrap">
-                            {item?.quantity ?? '—'}
-                            {item && <PcsNote item={item} />}
+                            {counted?.quantity ?? '—'}
+                            {counted && <PcsNote item={counted} />}
                           </td>
                           <td className="py-3 px-4 text-center font-mono text-slate-700 whitespace-nowrap">
                             {isReQcRound(shipment) ? '—' : koliLabel(shipment ?? order)}

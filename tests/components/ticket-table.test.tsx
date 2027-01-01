@@ -11,7 +11,7 @@ const ticket = (id: string, type: TicketRow['type'], over: Partial<TicketRow> = 
   reQcSentManifestId: null, reQcReturnManifestId: null, destinationBin: null, createdBy: { name: 'Rani' }, handledBy: null,
   returnItem: {
     sku: 'SKU1', productName: 'Kaos', quantity: 1, pcsPerQty: null, physicalPcs: null,
-    currentBin: { code: 'NOM-01' }, returnOrder: { rmaNumber: `RMA-${id}` },
+    packageContent: null, arrival: null, currentBin: { code: 'NOM-01', binType: 'NOT_MATCH' }, returnOrder: { rmaNumber: `RMA-${id}` },
   },
   ...over,
 });

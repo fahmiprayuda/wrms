@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { prisma } from '@/lib/prisma';
 import { lockOrdersOfItems } from '@/lib/row-lock';
-import { boxesOf, boxTicketProblem, changeBoxSchema, scPlace, type BoxMember, type ScBox } from '@/lib/sc-box';
+import { boxesOf, boxTicketProblem, changeBoxSchema, sameRmaInBoxProblem, scPlace, type BoxMember, type ScBox } from '@/lib/sc-box';
 
 type Tx = Prisma.TransactionClient;
 
@@ -111,6 +111,8 @@ const placedSelect = {
     id: true,
     scBoxId: true,
     returnOrderId: true,
+    arrivalId: true,
+    mergedIntoId: true,
     packingStatus: true,
     outboundReleasedAt: true,
     currentGrade: true,
@@ -133,14 +135,17 @@ const placeOf = (item: Prisma.ReturnItemGetPayload<{ select: typeof placedSelect
         binCode: item.currentBin?.code ?? null,
     });
 
-/** Barang ini beserta barang lain dari RMA yang sama di tempat yang sama. */
+/** Barang ini beserta barang lain dari kedatangan yang sama di tempat yang sama (data lama berisi beberapa SKU). */
 async function loadPlaced(tx: Tx, id: string) {
     const item = await tx.returnItem.findUnique({ where: { id }, select: placedSelect });
     if (!item) throw new Error('Barang tidak ditemukan. Muat ulang halaman.');
     const { rmaNumber } = item.returnOrder;
     const place = placeOf(item);
     if (!place) throw new Error(`${rmaNumber} sudah tidak di Stock Control. Muat ulang halaman.`);
-    const siblings = await tx.returnItem.findMany({ where: { returnOrderId: item.returnOrderId }, select: placedSelect });
+    const siblings = await tx.returnItem.findMany({
+        where: { returnOrderId: item.returnOrderId, arrivalId: item.arrivalId, mergedIntoId: null },
+        select: placedSelect,
+    });
     return { ...item, rmaNumber, place, ids: siblings.filter((s) => placeOf(s) === place).map((s) => s.id) };
 }
 
@@ -169,6 +174,10 @@ export class ScBoxService {
                     );
                 }
                 if (item.scBoxId === null || item.scBoxId !== target.scBoxId) {
+                    const inBox = target.scBoxId
+                        ? await tx.returnItem.count({ where: { scBoxId: target.scBoxId, returnOrderId: item.returnOrderId, id: { notIn: item.ids } } })
+                        : 0;
+                    if (inBox > 0) throw new Error(sameRmaInBoxProblem(item.rmaNumber));
                     await leaveBoxWithinTx(tx, item.ids);
                     // Box tujuan bisa ikut terlepas bila isinya tinggal satu RMA, jadi dibaca ulang.
                     const { scBoxId } = await tx.returnItem.findUniqueOrThrow({ where: { id: target.id }, select: { scBoxId: true } });

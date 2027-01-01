@@ -5,7 +5,10 @@ import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { getItemPosition, POSITION_STAGES, type PositionStage } from '@/lib/item-position';
 import { packageCaseStatus } from '@/lib/investigation';
+import { originLabel, originSelect } from '@/lib/package-content';
 import { isWaitingPutaway } from '@/lib/putaway';
+import { mergeTicketSelect } from '@/lib/re-qc-coverage';
+import { arrivalAwbSelect } from '@/lib/shared-awb';
 import { todayInWib } from '@/lib/wib';
 
 export const INVENTORY_PAGE_SIZE = 50;
@@ -28,8 +31,7 @@ export const positionInclude = {
                 where: { shipmentType: { not: 'RE_QC' } },
                 orderBy: { shipmentSeq: 'asc' },
                 select: {
-                    trackingNumber: true,
-                    shipmentType: true,
+                    ...arrivalAwbSelect,
                     handoverAt: true,
                     qcHandoverAt: true,
                     qcReceivedAt: true,
@@ -38,29 +40,43 @@ export const positionInclude = {
             },
         },
     },
+    arrival: originSelect.arrival,
     currentBin: { select: { code: true, binType: true } },
     inspectionRecords: {
         orderBy: { inspectedAt: 'desc' },
         take: 1,
-        select: { shipment: { select: { warehouseReceivedAt: true } } },
+        select: { shipmentId: true, qcCategoryCode: true, shipment: { select: { warehouseReceivedAt: true } } },
     },
     dispositionActions: { orderBy: { executedAt: 'desc' }, take: 1, select: { executedAt: true, actionType: true } },
     investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { id: true, status: true, source: true } },
     instructions: {
         where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } },
-        select: { type: true, ticketNumber: true, sentToQcAt: true, reQcShipment: { select: { qcReceivedAt: true } } },
+        select: {
+            id: true,
+            type: true,
+            ticketNumber: true,
+            sentToQcAt: true,
+            destinationBin: { select: { binType: true } },
+            reQcShipment: { select: { qcReceivedAt: true, mergeTicket: { select: mergeTicketSelect } } },
+        },
     },
 } satisfies Prisma.ReturnItemInclude;
 
 export type PositionedItem = Prisma.ReturnItemGetPayload<{ include: typeof positionInclude }>;
 
-/** Barang pengganti (datang lagi) mengikuti kedatangan terakhir, bukan kedatangan pertama. */
+/**
+ * Waktu datang dan serah terima QC dari kedatangan yang membawa barang ini. Serah terima paket berikutnya menimpa waktu
+ * di RMA, jadi barang pertama pun dibaca dari kedatangannya sendiri; RMA-nya hanya untuk data lama tanpa kedatangan.
+ */
 function arrivalOf(item: PositionedItem) {
-    const latest = item.previousItemId ? item.returnOrder.shipments.at(-1) : undefined;
+    const { shipments, ...order } = item.returnOrder;
+    const own =
+        shipments.find((s) => s.id === item.arrivalId) ??
+        (item.previousItemId ? shipments.at(-1) : shipments.findLast((s) => s.shipmentType === 'MAIN'));
     return {
-        arrivedAt: latest?.handoverAt ?? item.returnOrder.handoverAt,
-        sentToQc: Boolean(latest ? latest.qcHandoverAt : item.returnOrder.qcHandoverAt),
-        qcReceivedAt: latest ? latest.qcReceivedAt : item.returnOrder.qcReceivedAt,
+        arrivedAt: own?.handoverAt ?? order.handoverAt,
+        sentToQc: Boolean((own ?? order).qcHandoverAt),
+        qcReceivedAt: (own ?? order).qcReceivedAt,
     };
 }
 
@@ -94,6 +110,8 @@ export function daysInWarehouse(since: Date, now: Date = new Date()): number {
 /** Barang yang masih di gudang. */
 const inWarehouseWhere = {
     outboundReleasedAt: null,
+    // Sudah diwakili barang hasil QC ulang (Issue #139).
+    mergedIntoId: null,
     investigations: { none: { status: 'CLOSED_LOST' } },
     returnOrder: { status: { not: 'CANCELLED' } },
     // Registrasi manual belum punya bukti serah terima kurir, tapi barangnya sudah di bin staging.
@@ -155,6 +173,12 @@ export class InventoryService {
         ];
     }
 
+    /** Posisi tiap barang satu RMA, per ID barang, untuk detail RMA. */
+    static async getOrderPositions(returnOrderId: string): Promise<Record<string, string>> {
+        const items = await prisma.returnItem.findMany({ where: { returnOrderId }, include: positionInclude });
+        return Object.fromEntries(items.map((i) => [i.id, i.outboundReleasedAt ? 'Sudah keluar gudang' : positionOf(i).label]));
+    }
+
     static async getInventory({ query, stage, tradeType, page = 1 }: InventoryFilter) {
         const q = query?.trim();
         const contains = q ? { contains: q, mode: 'insensitive' as const } : null;
@@ -204,6 +228,7 @@ export class InventoryService {
                 id: order.id,
                 rmaNumber: order.rmaNumber,
                 awb: order.trackingNumber,
+                origin: null,
                 sku: null,
                 productName: null,
                 quantity: null,
@@ -223,7 +248,8 @@ export class InventoryService {
                 return {
                     id: item.id,
                     rmaNumber: item.returnOrder.rmaNumber,
-                    awb: item.returnOrder.trackingNumber,
+                    awb: item.returnOrder.shipments.find((s) => s.id === item.arrivalId)?.trackingNumber ?? item.returnOrder.trackingNumber,
+                    origin: originLabel(item),
                     sku: item.sku,
                     productName: item.productName,
                     quantity: item.quantity,

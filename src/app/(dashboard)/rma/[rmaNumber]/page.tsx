@@ -2,7 +2,9 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PackageX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
+import { mergeTicketSelect } from '@/lib/re-qc-coverage';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
+import { InventoryService } from '@/services/inventory-service';
 import { RmaDetailClientView } from '@/components/rma/rma-detail-client-view';
 import { withPageAccess } from '@/components/ui/page-access';
 
@@ -54,7 +56,8 @@ async function RmaDetailPage({
           rlInstruction: {
             select: { returnItemId: true, reason: true, qcDoneAt: true, reQcSentManifest: { select: { manifestNumber: true } } },
           },
-          investigations: { select: { status: true, openedAt: true, resolvedAt: true } },
+          mergeTicket: { select: mergeTicketSelect },
+          investigations: { select: { status: true } },
           receivedBy: { select: { name: true } },
           qcReceivedBy: { select: { name: true } },
           warehouseHandoverBy: { select: { name: true } },
@@ -81,6 +84,7 @@ async function RmaDetailPage({
         },
       },
       returnItems: {
+        orderBy: { createdAt: 'asc' },
         include: {
           currentBin: true,
           instructions: {
@@ -158,7 +162,9 @@ async function RmaDetailPage({
     },
   });
 
-  return <RmaDetailClientView order={order} auditLogs={auditLogs} rejections={rejections} />;
+  const positions = await InventoryService.getOrderPositions(order.id);
+
+  return <RmaDetailClientView order={order} positions={positions} auditLogs={auditLogs} rejections={rejections} />;
 }
 
 export default withPageAccess('/rma', RmaDetailPage);

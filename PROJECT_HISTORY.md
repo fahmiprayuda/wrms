@@ -507,3 +507,17 @@
   - Migrasi membetulkan RMA yang sudah terlanjur salah. Waktu dan manifest serah terima ke QC yang asli dibaca dari audit log, karena serah terima paket berikutnya menimpanya di `return_orders`.
   - Register Inbound bisa dicari dengan No RMA atau AWB. Pencariannya mencakup semua tanggal, karena RMA yang sama bisa datang di hari berbeda, dan ikut dipakai Export Excel. Yang tampil paling banyak 500 kedatangan terbaru.
   - **Belum:** stok barang dari kedatangan kedua masih menimpa stok kedatangan pertama kalau storage-nya berbeda.
+
+- **[2027-01-01] Milestone: Stok Terpisah per Kedatangan (Issue #139)**:
+  - Paket susulan sekarang punya barang sendiri sejak hasil QC-nya pertama disimpan. Qty, storage, dan tujuannya tidak lagi menimpa barang yang datang lebih dulu. RMA1 yang ada di Keep Log lalu datang lagi dan masuk Notmatch tercatat di dua storage.
+  - Form paket susulan menghitung isi paket itu saja, dan menanyakan Isi paket: Produk utama, Kelengkapan, atau Lainnya. Jawabannya tampil di bawah No RMA di layar SC, Putaway, Storage, RL, Packer, dan Outbound.
+  - Satu RMA tidak bisa punya dua stok di jenis storage yang sama. QC yang memilih storage yang sudah terisi diarahkan ke Minta QC Ulang dari pesan itu juga. Putaway dan Relokasi ikut menolak.
+  - Tiket QC Ulang hanya menunggu dan menyatukan form yang memintanya. QC Ulang dari RL tidak lagi mengunci atau menutup form susulan.
+  - Paket susulan yang diputuskan Send MP atau Send Cust masuk Packer sendiri. Barang yang sudah di rak tetap Available, jadi keterangan rak di Siap Diserahkan (Issue #133) dihapus.
+  - Kalau kode yang di-scan cocok dengan beberapa barang, petugas memilih barangnya. File upload RL punya kolom Storage, hanya wajib untuk RMA yang punya lebih dari satu stok.
+  - Stok di Laporan Harian dihitung per barang, sama dengan Available di Rekap.
+  - **ADR:** satu baris `ReturnItem` untuk satu barang fisik. `arrivalId` mencatat kedatangan yang membawanya, kosong untuk barang dari kedatangan pertama. Baris susulan dibuat saat hasil QC disimpan, bukan saat paket diterima, karena sebelum dinilai belum diketahui isinya.
+  - **ADR:** barang yang disatukan tidak dihapus. Barisnya diberi `mergedIntoId`, lalu dikeluarkan dari semua antrean dan stok. Form yang menunggu dicatat di `mergeTicketId` pada kedatangannya, bukan disimpulkan dari urutan waktu seperti di Issue #135.
+  - **ADR:** aturan storage sama ada di `src/lib/same-storage.ts` dan dipakai form, service QC, putaway, serta Relokasi. Yang dihitung termasuk storage yang baru direncanakan, supaya dua barang yang belum di rak tidak berakhir di tempat yang sama.
+  - Migrasi tidak mengubah qty, stok, atau status. Paket susulan yang dulu dinilai bersama QC Ulang ditautkan ke tiketnya. RMA yang stoknya sudah terlanjur tertimpa tidak dipisah lagi.
+  - **Belum:** menyatukan dua barang yang keduanya masih di QC. Barang pertama harus sampai di rak dulu, baru bisa diminta QC Ulang.

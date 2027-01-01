@@ -15,13 +15,14 @@ import { generateHandoverManifestNumber } from '@/constants/rma';
 import { arrivalsOnly } from '@/lib/qc-form-name';
 import { pickProblem } from '@/lib/re-qc-picking';
 import { lockOrdersOfItems } from '@/lib/row-lock';
-import { awbsOf, isSameCode } from '@/lib/shared-awb';
+import { awbsOfItem, isSameCode } from '@/lib/shared-awb';
 import { startOfWibDay } from '@/lib/wib';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { openInvestigationWithinTx } from '@/services/investigation-service';
 import { positionInclude, positionOf } from '@/services/inventory-service';
 import { boxWorkProblem } from '@/lib/sc-box';
 import { assertBoxTickets, assertWholeBoxes, boxMembersWithinTx, leaveBoxWithinTx, loadBoxes } from '@/services/sc-box-service';
+import { assertStorageFree } from '@/services/same-storage-service';
 import { createPackerHandoverWithinTx } from '@/services/packer-service';
 import { ensureFirstArrival } from '@/services/qc-rejection-service';
 import { leaveStockControlWithinTx, relocateStayWithinTx, resolvePicWithinTx } from '@/services/stock-control-service';
@@ -59,6 +60,7 @@ async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string
     const bin = await tx.inventoryBin.findFirst({ where: { code: { equals: binCode, mode: 'insensitive' } } });
     if (!bin) throw new Error(`Bin "${binCode}" tidak ditemukan.`);
     if (bin.id === item.currentBinId) return bin;
+    await assertStorageFree(tx, { ...item, rmaNumber: item.returnOrder.rmaNumber }, bin.binType);
 
     await tx.inventoryBin.update({
         where: { id: bin.id },
@@ -206,7 +208,7 @@ export class RlExecutionService {
                 if (pick.method === 'SCAN') {
                     // Satu scan berlaku untuk seluruh isi box (Issue #123).
                     const owner = [{ item, rmaNumber }, ...loaded.filter((l) => l.item.scBoxId !== null && l.item.scBoxId === item.scBoxId)].find(
-                        (l) => [l.rmaNumber, ...awbsOf(l.item.returnOrder)].some((code) => isSameCode(code, pick.scannedCode!))
+                        (l) => [l.rmaNumber, ...awbsOfItem(l.item)].some((code) => isSameCode(code, pick.scannedCode!))
                     );
                     if (!owner) throw new Error(`Kode scan "${pick.scannedCode}" tidak cocok dengan ${rmaNumber}.`);
                     await assertNotSharedAwb(tx, pick.scannedCode!, owner.rmaNumber);
@@ -226,7 +228,11 @@ export class RlExecutionService {
 
                 await leaveStockControlWithinTx(tx, item.id, { reason: 'RE_QC', picId: picOut, at: now });
 
-                const lastArrival = arrivalsOnly(shipments).at(-1)!;
+                const arrivals = arrivalsOnly(shipments);
+                const lastArrival = arrivals.at(-1)!;
+                // Resinya milik kedatangan yang membawa barang ini, bukan paket lain dari RMA yang sama (Issue #139).
+                const carrier =
+                    arrivals.find((s) => s.id === item.arrivalId) ?? arrivals.findLast((s) => s.shipmentType === 'MAIN') ?? lastArrival;
                 const reQcSeq = Math.max(...shipments.map((s) => s.reQcSeq)) + 1;
                 await tx.returnShipment.create({
                     data: {
@@ -235,8 +241,8 @@ export class RlExecutionService {
                         shipmentSeq: lastArrival.shipmentSeq,
                         reQcSeq,
                         rlInstructionId: ticket.id,
-                        trackingNumber: lastArrival.trackingNumber,
-                        courierName: lastArrival.courierName,
+                        trackingNumber: carrier.trackingNumber,
+                        courierName: carrier.courierName,
                         boxId: item.scBoxId,
                         handoverAt: now,
                         qcHandoverAt: now,

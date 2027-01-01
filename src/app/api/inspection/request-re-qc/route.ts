@@ -4,7 +4,7 @@ import { canInspect } from '@/lib/qc-form';
 import { REQUEST_RE_QC_ROLE_MESSAGE } from '@/lib/re-qc-request';
 import { RlInstructionService } from '@/services/rl-instruction-service';
 
-/** QC meminta barang pertama diturunkan dari rak (Issue #135). Body: { shipmentId, reason } */
+/** QC meminta barang di rak diturunkan untuk disatukan (Issue #135, #139). Body: { shipmentId, returnItemId, reason } */
 export async function POST(req: NextRequest) {
   const user = await requireUser();
   if (user.response) return user.response;

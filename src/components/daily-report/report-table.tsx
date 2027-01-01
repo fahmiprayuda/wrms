@@ -49,7 +49,7 @@ const COLUMNS: Column[] = [
   },
   {
     key: 'stock',
-    caption: (periodEnd) => `RMA di ${periodEnd}`,
+    caption: (periodEnd) => `barang di ${periodEnd}`,
     details: [
       { key: 'stockIn', label: 'masuk' },
       { key: 'stockOut', label: 'keluar' },

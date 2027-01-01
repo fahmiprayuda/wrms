@@ -34,12 +34,32 @@ export function qcFormName(shipment?: ArrivalRef | null): string {
         : `Form QC ${shipment?.shipmentSeq ?? 1} (${arrivalLabel(shipment)})`;
 }
 
-/** Barang yang dinilai di form ini: barang di tiketnya untuk QC ulang, selain itu barang utama RMA. */
-export function itemOfForm<T extends { id: string }>(
+interface FormItem {
+    id: string;
+    /** Kedatangan yang membawa barang ini; null untuk kedatangan pertama. */
+    arrivalId: string | null;
+    inspectionRecords?: { shipmentId?: string | null }[];
+}
+
+/** Barang dari kedatangan pertama. Paket susulan yang belum dinilai memakai SKU dan nama produknya. */
+export const mainItemOf = <T extends Pick<FormItem, 'arrivalId'>>(items: T[]): T | undefined => items.find((i) => !i.arrivalId) ?? items[0];
+
+/**
+ * Barang yang dinilai di form ini, atau undefined bila paket susulannya belum punya barang: barisnya baru dibuat saat
+ * hasil QC pertamanya disimpan (Issue #139).
+ */
+export function itemOfForm<T extends FormItem>(
     items: T[],
-    shipment: { shipmentType: string; rlInstruction?: { returnItemId: string } | null } | null | undefined
+    shipment: { id: string; shipmentType: string; rlInstruction?: { returnItemId: string } | null } | null | undefined
 ): T | undefined {
-    return isReQcRound(shipment) ? items.find((i) => i.id === shipment?.rlInstruction?.returnItemId) : items[0];
+    if (!shipment) return mainItemOf(items);
+    if (isReQcRound(shipment)) return items.find((i) => i.id === shipment.rlInstruction?.returnItemId);
+    return (
+        items.find((i) => i.arrivalId === shipment.id) ??
+        // Data lama: hasil paket susulan tercatat di barang pertama.
+        items.find((i) => i.inspectionRecords?.some((r) => r.shipmentId === shipment.id)) ??
+        (shipment.shipmentType === 'SUPPLEMENTARY' ? undefined : mainItemOf(items))
+    );
 }
 
 /** Hasil QC terakhir untuk satu form; hasil edit tidak menambah nomor form. `inspectionRecords` urut dari yang terbaru. */

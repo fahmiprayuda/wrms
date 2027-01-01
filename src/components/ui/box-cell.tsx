@@ -24,6 +24,8 @@ export function BoxTag({ box, rmaNumber, inline = false }: { box: ScBox | null; 
 export interface BoxOption {
   id: string;
   rmaNumber: string;
+  /** Keterangan untuk barang dari paket susulan (Issue #139). */
+  origin?: string | null;
 }
 
 const SOLO = 'SOLO';
@@ -60,7 +62,7 @@ export function BoxCell({ box, rmaNumber, options, disabled = false, onJoin, onL
       >
         <option value="" disabled>Pilih...</option>
         {box && <option value={SOLO}>Box sendiri</option>}
-        {choices.map((o) => <option key={o.id} value={o.id}>Satu box dengan {o.rmaNumber}</option>)}
+        {choices.map((o) => <option key={o.id} value={o.id}>Satu box dengan {o.rmaNumber}{o.origin && ` (${o.origin})`}</option>)}
       </select>
     );
   }

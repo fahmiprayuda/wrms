@@ -5,6 +5,9 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { BoxTag } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
+import { originLabel, type ItemOrigin } from '@/lib/package-content';
+import { storageLabel } from '@/lib/storage';
 import { PicSelect } from '@/components/ui/pic-select';
 import type { PicOption } from '@/lib/pic';
 import { withBoxmates, type ScBox } from '@/lib/sc-box';
@@ -42,10 +45,10 @@ export interface TicketRow {
   destinationBin: { code: string } | null;
   createdBy: { name: string };
   handledBy: { name: string } | null;
-  returnItem: QtyWithPcs & {
+  returnItem: QtyWithPcs & ItemOrigin & {
     sku: string;
     productName: string;
-    currentBin: { code: string } | null;
+    currentBin: { code: string; binType: string } | null;
     returnOrder: { rmaNumber: string };
   };
 }
@@ -200,10 +203,11 @@ export function TicketTable({
                     {t.returnItem.returnOrder.rmaNumber}
                     <BoxTag box={t.box} rmaNumber={t.returnItem.returnOrder.rmaNumber} inline />
                   </div>
+                  <OriginTag origin={originLabel(t.returnItem)} />
                   <div>{t.returnItem.productName}</div>
                   <div className="text-slate-500">
                     {t.returnItem.sku} · {qtyText(t.returnItem)}
-                    {t.returnItem.currentBin && ` · bin ${t.returnItem.currentBin.code}`}
+                    {t.returnItem.currentBin && ` · ${[storageLabel(t.returnItem.currentBin), t.returnItem.currentBin.code].filter(Boolean).join(' ')}`}
                   </div>
                 </td>
                 <td className="py-2.5 px-3 font-semibold">{INSTRUCTION_TYPE_LABELS[t.type]}</td>

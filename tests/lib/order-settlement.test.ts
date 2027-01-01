@@ -20,6 +20,10 @@ describe('isItemFinished', () => {
         expect(isItemFinished(item({ packingStatus: 'HANDED_TO_OUTBOUND', outboundReleasedAt: at(3) }))).toBe(true);
     });
 
+    it('selesai bila sudah disatukan dengan barang lain lewat QC ulang (Issue #139)', () => {
+        expect(isItemFinished(item({ mergedIntoId: 'i1' }))).toBe(true);
+    });
+
     it('selesai bila dinyatakan hilang', () => {
         expect(isItemFinished(item({ investigations: [{ status: 'CLOSED_LOST' }] }))).toBe(true);
     });

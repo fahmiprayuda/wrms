@@ -7,6 +7,8 @@ import type { RmaStatus } from '@/types/domain';
 
 export interface SettlementItem {
   packingStatus: string;
+  /** Terisi bila barangnya sudah diwakili barang hasil QC ulang (Issue #139). */
+  mergedIntoId?: string | null;
   currentBinId: string | null;
   outboundReleasedAt: Date | null;
   /** Disposisi terbaru. */
@@ -17,9 +19,9 @@ export interface SettlementItem {
   instructions?: { closedAt: Date | null }[];
 }
 
-/** Barang selesai: sudah keluar gudang, tersimpan lewat Stock Control, atau dinyatakan hilang. */
+/** Barang selesai: sudah keluar gudang, tersimpan lewat Stock Control, disatukan dengan barang lain, atau dinyatakan hilang. */
 export function isItemFinished(item: SettlementItem): boolean {
-  if (item.outboundReleasedAt) return true;
+  if (item.outboundReleasedAt || item.mergedIntoId) return true;
   if (item.investigations?.some((i) => i.status === 'CLOSED_LOST')) return true;
   if (item.packingStatus !== 'NOT_APPLICABLE' || !item.currentBinId) return false;
   const action = item.dispositionActions[0];
@@ -52,11 +54,13 @@ export async function settleOrderIfComplete(
       needsReQc: true,
       shipments: {
         orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
-        select: { shipmentType: true, investigations: { select: { status: true } } },
+        select: { id: true, shipmentType: true, investigations: { select: { status: true } } },
       },
       returnItems: {
         select: {
+          arrivalId: true,
           previousItemId: true,
+          mergedIntoId: true,
           currentGrade: true,
           packingStatus: true,
           currentBinId: true,

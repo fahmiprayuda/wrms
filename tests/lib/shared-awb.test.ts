@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { koliLabel } from '@/constants/koli';
-import { assignBoxes, findKoliProblem, groupByAwb, missingBoxmates, rmasOfAwb } from '@/lib/shared-awb';
+import { assignBoxes, awbsOfItem, findKoliProblem, groupByAwb, missingBoxmates, rmasOfAwb } from '@/lib/shared-awb';
 
 const pkg = (rmaNumber: string, trackingNumber: string, koliCount = 1) => ({ id: rmaNumber, rmaNumber, trackingNumber, koliCount });
 
@@ -75,5 +75,39 @@ describe('missingBoxmates', () => {
         const [a, b, c] = assignBoxes([pkg('RMA1', 'JNE1', 1), pkg('RMA2', 'JNE1', 0), pkg('RMA3', 'JNE1', 1)]);
         expect(missingBoxmates([a], [a, b, c])).toEqual([b]);
         expect(missingBoxmates([a, b], [a, b, c])).toEqual([]);
+    });
+});
+
+describe('awbsOfItem (Issue #139)', () => {
+    type Shipment = Parameters<typeof awbsOfItem>[0]['returnOrder']['shipments'][number];
+    const shipment = (id: string, shipmentType: string, over: Partial<Shipment> = {}): Shipment => ({
+        id, trackingNumber: `AWB-${id}`, shipmentType, broughtItems: [], mergeTicket: null, _count: { inspectionRecords: 0 }, ...over,
+    });
+    const awbs = (id: string, arrivalId: string | null, ...shipments: Shipment[]) =>
+        awbsOfItem({ id, arrivalId, returnOrder: { trackingNumber: 'AWB-s1', shipments } });
+    const main = shipment('s1', 'MAIN');
+    const own = shipment('s2', 'SUPPLEMENTARY', { broughtItems: [{ id: 'i2', mergedIntoId: null }], _count: { inspectionRecords: 1 } });
+
+    it('tiap barang memakai AWB paketnya sendiri', () => {
+        expect(awbs('i1', null, main, own)).toEqual(['AWB-s1']);
+        expect(awbs('i2', 's2', main, own)).toEqual(['AWB-s2']);
+    });
+
+    it('paket susulan yang belum dinilai bukan AWB barang pertama', () => {
+        expect(awbs('i1', null, main, shipment('s2', 'SUPPLEMENTARY'))).toEqual(['AWB-s1']);
+    });
+
+    it('barang hasil QC ulang dikenali dari semua paket yang disatukan', () => {
+        const done = { returnItemId: 'i1', qcDoneAt: new Date() };
+        const merged = { ...own, broughtItems: [{ id: 'i2', mergedIntoId: 'i1' }] };
+        const ungraded = shipment('s3', 'SUPPLEMENTARY', { mergeTicket: done });
+        expect(awbs('i1', null, main, merged, ungraded)).toEqual(['AWB-s1', 'AWB-s2', 'AWB-s3']);
+        expect(awbs('i9', 's9', main, merged, ungraded)).toEqual([]);
+        expect(awbs('i1', null, main, shipment('s3', 'SUPPLEMENTARY', { mergeTicket: { ...done, qcDoneAt: null } }))).toEqual(['AWB-s1']);
+    });
+
+    it('data lama: susulan yang hasilnya tercatat di barang pertama; putaran QC ulang bukan paket', () => {
+        const old = shipment('s2', 'SUPPLEMENTARY', { _count: { inspectionRecords: 1 } });
+        expect(awbs('i1', null, main, old, shipment('r1', 'RE_QC', { _count: { inspectionRecords: 1 } }))).toEqual(['AWB-s1', 'AWB-s2']);
     });
 });

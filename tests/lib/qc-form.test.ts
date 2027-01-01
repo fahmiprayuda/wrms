@@ -3,11 +3,13 @@ import {
     canInspect,
     NORMAL_CHOICES,
     QC_REQUIRED_FIELDS,
+    asksPackageContent,
     createInspectionSchema,
     describeChecks,
     qcDraftSchema,
     destinationLabel,
     gradeFromChecks,
+    packageContentProblem,
     systemQuantityOf,
     type QcChecks,
 } from '@/lib/qc-form';
@@ -124,16 +126,44 @@ describe('gradeFromChecks', () => {
 
 describe('systemQuantityOf', () => {
     it('memakai qty sistem dari hasil QC karena qty barang sudah dikoreksi', () => {
-        expect(systemQuantityOf({ quantity: 2 }, [])).toBe(2);
-        expect(systemQuantityOf({ quantity: 1 }, [{ systemQuantity: 2 }])).toBe(2);
+        const item = (quantity: number) => ({ quantity, packageContent: null });
+        expect(systemQuantityOf(item(2), [])).toBe(2);
+        expect(systemQuantityOf(item(1), [{ systemQuantity: 2 }])).toBe(2);
         // Hasil QC sebelum Issue #89 tidak mencatat qty.
-        expect(systemQuantityOf({ quantity: 3 }, [{ systemQuantity: null }])).toBe(3);
+        expect(systemQuantityOf(item(3), [{ systemQuantity: null }])).toBe(3);
+    });
+
+    it('barang dari paket susulan tidak dibandingkan dengan sistem (Issue #139)', () => {
+        expect(systemQuantityOf({ quantity: 1, packageContent: 'ACCESSORY' }, [{ systemQuantity: null }])).toBeNull();
+        expect(gradeFromChecks({ ...good, physicalQuantity: 1 }, null, noPcs)).toBe('GRADE_A');
+        expect(gradeFromChecks({ ...good, physicalQuantity: 1, isComplete: false }, null, noPcs)).toBe('GRADE_B');
+    });
+});
+
+describe('Isi paket (Issue #139)', () => {
+    const supplementary = { shipmentType: 'SUPPLEMENTARY' };
+
+    it('wajib untuk paket susulan, tidak ditanyakan untuk kedatangan lain dan data lama', () => {
+        expect(asksPackageContent(undefined, supplementary)).toBe(true);
+        expect(asksPackageContent({ packageContent: 'OTHER' }, supplementary)).toBe(true);
+        // QC ulang barang dari paket susulan tetap menanyakannya.
+        expect(asksPackageContent({ packageContent: 'ACCESSORY' }, { shipmentType: 'RE_QC' })).toBe(true);
+        expect(asksPackageContent({ packageContent: null }, { shipmentType: 'MAIN' })).toBe(false);
+        expect(asksPackageContent({ packageContent: null }, supplementary)).toBe(false);
+        expect(packageContentProblem(true, null)).toBe('Isi paket belum dipilih.');
+        expect(packageContentProblem(true, 'ACCESSORY')).toBeNull();
+        expect(packageContentProblem(false, null)).toBeNull();
+    });
+
+    it('tertulis di hasil QC', () => {
+        const rows = describeChecks({ ...good, ...noPcs, packageContent: 'ACCESSORY', systemQuantity: null, expiryDate: null, serialNumbers: [] });
+        expect(rows.slice(0, 2)).toEqual([{ label: 'Isi paket', value: 'Kelengkapan' }, { label: 'Qty fisik', value: `${good.physicalQuantity} qty` }]);
     });
 });
 
 describe('describeChecks', () => {
     it('menandai qty yang berbeda dari sistem', () => {
-        const rows = describeChecks({ ...good, ...noPcs, physicalQuantity: 1, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
+        const rows = describeChecks({ ...good, ...noPcs, packageContent: null, physicalQuantity: 1, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
         expect(rows[0]).toEqual({ label: 'Qty fisik', value: '1 qty (sistem 2)' });
         expect(rows).toContainEqual({ label: 'Kondisi barang', value: 'Bagus' });
         expect(rows).toHaveLength(8);
@@ -142,14 +172,14 @@ describe('describeChecks', () => {
     it('menulis tanggal expired setelah jenis barang', () => {
         // Prisma mengirim Date, API mengirim teks ISO.
         for (const expiryDate of [new Date('2027-05-12'), '2027-05-12T00:00:00.000Z']) {
-            const rows = describeChecks({ ...good, ...noPcs, goodsType: 'CG', systemQuantity: 2, expiryDate, serialNumbers: [] });
+            const rows = describeChecks({ ...good, ...noPcs, packageContent: null, goodsType: 'CG', systemQuantity: 2, expiryDate, serialNumbers: [] });
             expect(rows[2]).toEqual({ label: 'Jenis barang', value: 'CG' });
             expect(rows[3]).toEqual({ label: 'Tanggal expired', value: '12 Mei 2027' });
         }
     });
 
     it('menulis semua SN / IMEI setelah jenis barang', () => {
-        const rows = describeChecks({ ...good, ...noPcs, systemQuantity: 2, expiryDate: null, serialNumbers: ['356789012345671', 'SN-01'] });
+        const rows = describeChecks({ ...good, ...noPcs, packageContent: null, systemQuantity: 2, expiryDate: null, serialNumbers: ['356789012345671', 'SN-01'] });
         expect(rows[3]).toEqual({ label: 'SN / IMEI', value: '356789012345671, SN-01' });
     });
 
@@ -157,7 +187,7 @@ describe('describeChecks', () => {
         const old = {
             matchesSystem: null, physicalQuantity: null, systemQuantity: null, goodsType: null,
             itemDamaged: null, functionCheck: null, isComplete: null, sealIntact: false, matchesDescription: true,
-            expiryDate: null, serialNumbers: [], ...noPcs,
+            expiryDate: null, serialNumbers: [], packageContent: null, ...noPcs,
         };
         expect(describeChecks(old)).toEqual([
             { label: 'Kemasan / segel', value: 'Terbuka / rusak' },
@@ -227,7 +257,7 @@ describe('isi per qty (Issue #115)', () => {
     });
 
     it('ditulis setelah qty di hasil cek', () => {
-        const rows = describeChecks({ ...good, pcsPerQty: 12, physicalPcs: 18, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
+        const rows = describeChecks({ ...good, packageContent: null, pcsPerQty: 12, physicalPcs: 18, systemQuantity: 2, expiryDate: null, serialNumbers: [] });
         expect(rows.slice(0, 2)).toEqual([
             { label: 'Qty fisik', value: '2 qty' },
             { label: 'Isi (pcs)', value: '18/24 pcs · 12 per qty' },

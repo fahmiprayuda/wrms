@@ -16,6 +16,8 @@ const ticket = (n: number, over: Partial<ReQcTicket> = {}): ReQcTicket => ({
   sentToQcAt: null,
   position: { stage: 'STORED', label: `WH-0${n}` },
   rmaNumber: `RMA${n}`,
+  origin: null,
+  storage: 'Notmatch',
   awbs: [`AWB${n}`],
   sku: `SKU${n}`,
   productName: `Produk ${n}`,

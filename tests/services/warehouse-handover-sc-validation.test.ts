@@ -7,11 +7,12 @@ import {
     isStaleMatch,
     judgeChecklistEntry,
     resolveDiscrepancySchema,
+    scGroups,
 } from '@/lib/sc-checklist';
 import { createScHandoverSchema, scManifestRows } from '@/services/warehouse-handover-service';
 
-const match = { result: 'MATCH' as const, orderId: 'o1', countedQty: 2 };
-const mismatch = { result: 'MISMATCH' as const, orderId: 'o1', reasons: ['ITEM' as const], note: 'warna beda' };
+const match = { result: 'MATCH' as const, returnItemId: 'o1', countedQty: 2 };
+const mismatch = { result: 'MISMATCH' as const, returnItemId: 'o1', reasons: ['ITEM' as const], note: 'warna beda' };
 const parses = (entry: unknown) => completeChecklistSchema.safeParse({ manifestId: 'm1', entries: [entry] }).success;
 
 describe('schema checklist SC (Issue #67)', () => {
@@ -36,7 +37,7 @@ describe('schema checklist SC (Issue #67)', () => {
     });
 
     it('mewajibkan catatan saat selisih diselesaikan, berat boleh kosong', () => {
-        const base = { orderId: 'o1', countedQty: 2 };
+        const base = { returnItemId: 'o1', countedQty: 2 };
         expect(resolveDiscrepancySchema.safeParse({ ...base, note: 'ketemu di meja QC' }).success).toBe(true);
         expect(resolveDiscrepancySchema.safeParse({ ...base, note: '' }).success).toBe(false);
     });
@@ -47,14 +48,14 @@ describe('catatan SC (Issue #99)', () => {
 
     it('boleh tidak ada, dan boleh untuk RMA yang tidak dicentang', () => {
         expect(completeChecklistSchema.parse({ manifestId: 'm1', entries: [] }).scNotes).toEqual([]);
-        expect(parse([{ orderId: 'o1', note: ' dus penyok ' }]).data?.scNotes).toEqual([{ orderId: 'o1', note: 'dus penyok' }]);
+        expect(parse([{ returnItemId: 'o1', note: ' dus penyok ' }]).data?.scNotes).toEqual([{ returnItemId: 'o1', note: 'dus penyok' }]);
     });
 
     it('menolak catatan kosong, terlalu panjang, dan ganda', () => {
-        expect(parse([{ orderId: 'o1', note: ' ' }]).success).toBe(false);
-        expect(parse([{ orderId: 'o1', note: 'x'.repeat(500) }]).success).toBe(true);
-        expect(parse([{ orderId: 'o1', note: 'x'.repeat(501) }]).success).toBe(false);
-        expect(parse([{ orderId: 'o1', note: 'a' }, { orderId: 'o1', note: 'b' }]).success).toBe(false);
+        expect(parse([{ returnItemId: 'o1', note: ' ' }]).success).toBe(false);
+        expect(parse([{ returnItemId: 'o1', note: 'x'.repeat(500) }]).success).toBe(true);
+        expect(parse([{ returnItemId: 'o1', note: 'x'.repeat(501) }]).success).toBe(false);
+        expect(parse([{ returnItemId: 'o1', note: 'a' }, { returnItemId: 'o1', note: 'b' }]).success).toBe(false);
     });
 });
 
@@ -127,7 +128,7 @@ describe('berat opsional (Issue #94)', () => {
 
     it('serah terima menerima berat kosong dan menolak berat di luar batas', () => {
         const parse = (weightKg?: unknown) =>
-            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: [{ orderId: 'o1', weightKg }] });
+            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: [{ returnItemId: 'o1', weightKg }] });
         expect(parse().data?.items[0].weightKg).toBeNull();
         expect(parse(null).data?.items[0].weightKg).toBeNull();
         expect(parse(1000).success).toBe(true);
@@ -138,7 +139,7 @@ describe('berat opsional (Issue #94)', () => {
 describe('box bersama saat serah terima (Issue #123)', () => {
     it('isi box harus ikut diserahkan, minimal dua RMA, dan tidak ganda', () => {
         const parse = (boxes?: string[][]) =>
-            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: ['o1', 'o2', 'o3'].map((orderId) => ({ orderId })), boxes });
+            createScHandoverSchema.safeParse({ receivedByScId: 'u1', items: ['o1', 'o2', 'o3'].map((returnItemId) => ({ returnItemId })), boxes });
         const error = (boxes: string[][]) => parse(boxes).error?.issues[0].message;
         expect(parse().data?.boxes).toEqual([]);
         expect(parse([['o1', 'o2']]).success).toBe(true);
@@ -198,6 +199,32 @@ describe('scManifestRows', () => {
     });
 });
 
+describe('scGroups: satu baris per barang (Issue #139)', () => {
+    const arrival = (id: string, shipmentType = 'MAIN', returnItemId?: string) => ({ id, shipmentType, rlInstruction: returnItemId ? { returnItemId } : null });
+    const first = { id: 'i1', arrivalId: null };
+    const second = { id: 'i2', arrivalId: 's2' };
+    const groups = (items: { id: string; arrivalId: string | null }[], arrivals: ReturnType<typeof arrival>[]) =>
+        scGroups(items, arrivals).map((g) => [g.returnItemId, g.items.map((i) => i.id), g.arrivals.map((a) => a.id)]);
+
+    it('paket pertama dan susulannya jadi dua baris dengan kedatangan masing-masing', () => {
+        expect(groups([first, second], [arrival('s1'), arrival('s2', 'SUPPLEMENTARY')])).toEqual([
+            ['i1', ['i1'], ['s1']],
+            ['i2', ['i2'], ['s2']],
+        ]);
+    });
+
+    it('putaran QC ulang membawa barang di tiketnya', () => {
+        expect(groups([first, second], [arrival('r1', 'RE_QC', 'i2')])).toEqual([['i2', ['i2'], ['r1']]]);
+    });
+
+    it('data lama: susulan tanpa barang sendiri ikut baris barang pertama, dan beberapa SKU tetap bersama', () => {
+        const sku2 = { id: 'i9', arrivalId: null };
+        expect(groups([first, sku2], [arrival('s1'), arrival('s2', 'SUPPLEMENTARY')])).toEqual([['i1', ['i1', 'i9'], ['s1', 's2']]]);
+        expect(groups([first], [])).toEqual([['i1', ['i1'], []]]);
+        expect(groups([], [])).toEqual([]);
+    });
+});
+
 describe('isScPending', () => {
     const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
     const item = {
@@ -212,6 +239,7 @@ describe('isScPending', () => {
         expect(isScPending(item)).toBe(true);
         expect(isScPending({ ...item, packingStatus: 'PENDING_PACKING' })).toBe(false);
         expect(isScPending({ ...item, outboundReleasedAt: at(2) })).toBe(false);
+        expect(isScPending({ ...item, mergedIntoId: 'i1' })).toBe(false);
         expect(isScPending({ ...item, investigations: [{ status: 'CLOSED_LOST' }] })).toBe(false);
         const stored = { ...item, currentBinId: 'b1', dispositionActions: [{ actionType: 'RESTOCK', executedAt: at(2) }] };
         expect(isScPending(stored)).toBe(false);

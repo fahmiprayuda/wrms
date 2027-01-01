@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lockSequence } from '@/lib/sequence-lock';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay, wibDateStamp } from '@/lib/wib';
+import { comebackItems, releasedItems } from '@/lib/comeback';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { prisma } from '@/lib/prisma';
 import { lockOrders } from '@/lib/row-lock';
@@ -58,7 +59,10 @@ export function detectRepeatShipmentContext(order: {
   rmaNumber: string;
   returnItems?: Array<{
     id: string;
+    arrivalId: string | null;
     previousItemId: string | null;
+    mergedIntoId: string | null;
+    outboundReleasedAt?: Date | null;
     instructions?: Array<{ type: string; closedAt?: Date | string | null }>;
     inspectionRecords?: Array<{
       qcActionCode?: string | null;
@@ -72,7 +76,8 @@ export function detectRepeatShipmentContext(order: {
   }>;
 }): SuggestedReturnContext {
   // Barang yang sudah kembali punya baris baru, jadi tiket pada baris lamanya tidak dipakai lagi.
-  const [firstItem] = currentItemsFirst(order.returnItems ?? []);
+  const items = order.returnItems ?? [];
+  const firstItem = releasedItems(items)[0] ?? currentItemsFirst(items)[0];
   const lastTicket = firstItem?.instructions?.at(-1);
   const lastTicketType = lastTicket?.type;
   if (lastTicketType === 'EXCHANGE_SUPPLIER') {
@@ -138,23 +143,30 @@ export function detectRepeatShipmentContext(order: {
 }
 
 /**
- * Barang yang sudah keluar lalu datang lagi mendapat baris baru; baris lama tetap sebagai riwayat.
+ * Barang yang sudah keluar lalu datang lagi mendapat baris baru; baris lama tetap sebagai riwayat. Barang lain dari
+ * RMA yang sama tidak ikut (Issue #139).
  * `previousItemId` yang unik mencegah satu barang lama digandakan dua kali.
  */
 export async function recreateReleasedItemsWithinTx(
   tx: Prisma.TransactionClient,
   orderId: string,
+  arrival: { id: string; shipmentType: string },
   reason: string
 ) {
-  const items = await tx.returnItem.findMany({ where: { returnOrderId: orderId } });
-  const replaced = new Set(items.map((i) => i.previousItemId));
-  const gone = items.filter((i) => i.outboundReleasedAt && !replaced.has(i.id));
+  const items = await tx.returnItem.findMany({
+    where: { returnOrderId: orderId },
+    orderBy: { createdAt: 'asc' },
+    include: { instructions: { where: { status: 'DONE' }, orderBy: { closedAt: 'asc' }, select: { type: true } } },
+  });
+  const gone = comebackItems(items, arrival.shipmentType);
   if (gone.length === 0) return 0;
 
   await tx.returnItem.createMany({
     data: gone.map((i) => ({
       returnOrderId: orderId,
       previousItemId: i.id,
+      arrivalId: arrival.id,
+      packageContent: i.packageContent,
       sku: i.sku,
       productName: i.productName,
       quantity: i.quantity,
@@ -359,7 +371,7 @@ export class HandoverService {
               EXCHANGE_REPLACEMENT: 'Barang pengganti tukar guling',
             };
 
-            await tx.returnShipment.create({
+            const arrival = await tx.returnShipment.create({
               data: {
                 returnOrderId: existing.id,
                 shipmentSeq: nextSeq,
@@ -395,7 +407,7 @@ export class HandoverService {
             });
 
             if (COMEBACK_SHIPMENT_TYPES.includes(resolvedShipmentType)) {
-              await recreateReleasedItemsWithinTx(tx, existing.id, defaultNotesMap[resolvedShipmentType]);
+              await recreateReleasedItemsWithinTx(tx, existing.id, arrival, defaultNotesMap[resolvedShipmentType]);
             }
 
             updatedOrderIds.push(existing.id);

@@ -25,6 +25,12 @@ describe('matchScan', () => {
         expect(matchScan(entries, 'SHARED1')).toMatchObject({ problem: 'SHARED_AWB', message: expect.stringContaining('RMA1002, RMA1003') });
         expect(matchScan(entries, 'RMA9')).toMatchObject({ problem: 'NOT_FOUND' });
     });
+
+    it('dua barang dari RMA yang sama: No RMA meminta pilihan, AWB paketnya langsung menunjuk (Issue #139)', () => {
+        const two = [...entries, { rmaNumber: 'RMA1001', awbs: ['JNE-2'] }];
+        expect(matchScan(two, 'RMA1001')).toEqual({ choices: [two[0], two[3]] });
+        expect(matchScan(two, 'JNE-2')).toEqual({ entry: two[3] });
+    });
 });
 
 describe('weightProblem dan toKg', () => {

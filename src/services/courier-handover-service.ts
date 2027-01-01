@@ -7,8 +7,9 @@ import { latestOf } from '@/lib/age';
 import { prisma } from '@/lib/prisma';
 import { generateHandoverManifestNumber } from '@/constants/rma';
 import { startOfWibDay } from '@/lib/wib';
-import { boxName, koliMixReason, orderBox, resolveAwbs, rmasOf, sameText } from '@/lib/koli';
+import { awbKey, boxName, koliMixReason, orderBox, resolveAwbs, rmasOf, sameText } from '@/lib/koli';
 import { ACTIVE_INSTRUCTION_STATUSES, isShippingType } from '@/lib/rl-instruction';
+import { originLabel, originSelect } from '@/lib/package-content';
 import { shipOutInclude, toKoliItem } from '@/lib/ship-out';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 
@@ -17,7 +18,7 @@ export const courierHandoverSchema = z.object({
     logisticsPartner: z.string().trim().min(1, 'Logistik wajib diisi.').max(100),
     courierName: z.string().trim().min(1, 'Nama kurir / penerima wajib diisi.').max(100),
     packageCodes: z.array(z.string().min(1)).min(1, 'Pilih minimal 1 koli.').max(200),
-    /** AWB per No RMA, hanya dipakai bila instruksi RL belum mengisinya. */
+    /** AWB per RMA di tiap box (`awbKey`), hanya dipakai bila instruksi RL belum mengisinya. */
     awbs: z.record(z.string(), z.string().trim().max(100)).optional().default({}),
 });
 
@@ -25,6 +26,7 @@ const koliInclude = {
     items: {
         include: {
             returnOrder: { select: { rmaNumber: true, senderName: true } },
+            arrival: originSelect.arrival,
             ...shipOutInclude,
             outboundHandoverManifest: { select: { outboundConfirmedAt: true } },
         },
@@ -80,6 +82,8 @@ export class CourierHandoverService {
             items: orderBox(koli.items).map((i) => ({
                 id: i.id,
                 rmaNumber: i.returnOrder.rmaNumber,
+                /** Keterangan untuk barang dari paket susulan (Issue #139). */
+                origin: originLabel(i),
                 boxOrder: i.boxOrder,
                 productName: i.productName,
                 quantity: i.quantity,
@@ -107,7 +111,7 @@ export class CourierHandoverService {
                 if (reason) throw new Error(`${boxName(rmasOf(koli.items))}: ${reason}`);
             }
 
-            const items = kolis.flatMap((k) => k.items);
+            const items = kolis.flatMap((k) => k.items.map((i) => ({ ...i, koliCode: k.code })));
             const otherLogistics = items.find((i) => {
                 const planned = i.instructions[0].logisticsPartner;
                 return planned && !sameText(planned, data.logisticsPartner);
@@ -118,8 +122,11 @@ export class CourierHandoverService {
                 );
             }
 
-            const awbs = resolveAwbs(items.map(toKoliItem), data.awbs);
-            for (const [rmaNumber, awb] of awbs) {
+            const awbs = resolveAwbs(items.map((i) => ({ ...toKoliItem(i), koliCode: i.koliCode })), data.awbs);
+            const awbOf = (i: (typeof items)[number]) => awbs.get(awbKey({ koliCode: i.koliCode, rmaNumber: i.returnOrder.rmaNumber })) ?? null;
+            for (const item of items) {
+                const awb = awbOf(item);
+                const { rmaNumber } = item.returnOrder;
                 if (!awb) continue;
                 const clash = await tx.returnItem.findFirst({
                     where: {
@@ -153,7 +160,7 @@ export class CourierHandoverService {
 
             for (const item of items) {
                 const ticket = item.instructions[0];
-                const awb = awbs.get(item.returnOrder.rmaNumber) ?? null;
+                const awb = awbOf(item);
                 const closed = await tx.rlInstruction.updateMany({
                     where: { id: ticket.id, status: { in: ACTIVE_INSTRUCTION_STATUSES } },
                     data: {

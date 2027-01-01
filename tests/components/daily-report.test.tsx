@@ -51,8 +51,8 @@ describe('ReportTable (Issue #131)', () => {
     show();
     const cells = (name: RegExp) => within(row(name)).getAllByRole('cell')[5].textContent;
     expect([cells(/Rabu, 30 Des/), cells(/Kamis, 31 Des/)]).toEqual(['21 masuk', '11 keluar']);
-    expect(screen.getByRole('link', { name: 'Stock Control Rabu, 30 Des 2026: 2 RMA' })).toHaveAttribute('href', `${base}&open=2026-12-30.stock`);
-    expect(screen.getByRole('link', { name: 'Stock Control, keluar Kamis, 31 Des 2026: 1 RMA' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Stock Control Rabu, 30 Des 2026: 2 barang' })).toHaveAttribute('href', `${base}&open=2026-12-30.stock`);
+    expect(screen.getByRole('link', { name: 'Stock Control, keluar Kamis, 31 Des 2026: 1 barang' })).toBeInTheDocument();
   });
 
   it('daftarnya memuat sebanyak angkanya, tiap nomor membuka Detail RMA, dan angkanya menutup daftar itu', () => {
@@ -100,11 +100,11 @@ describe('ReportChart (Issue #131)', () => {
     render(<ReportChart view="day" rows={sample()} />);
     const bars = screen.getByRole('list', { name: 'Barang masuk, keluar, dan stok per periode' });
     expect(within(bars).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual([
-      'Rabu, 30 Des 2026: Inbound 3 paket, Done QC 0 paket, Outbound 0 RMA, Stock Control 2 RMA',
-      'Kamis, 31 Des 2026: Inbound 0 paket, Done QC 1 paket, Outbound 0 RMA, Stock Control 1 RMA',
+      'Rabu, 30 Des 2026: Inbound 3 paket, Done QC 0 paket, Outbound 0 RMA, Stock Control 2 barang',
+      'Kamis, 31 Des 2026: Inbound 0 paket, Done QC 1 paket, Outbound 0 RMA, Stock Control 1 barang',
     ]);
     expect(screen.getByText('Masuk dan keluar').parentElement).toHaveTextContent('3 paket masuk, 0 RMA keluar');
-    expect(screen.getByText('Stok di Stock Control').parentElement).toHaveTextContent('dari 2 jadi 1 RMA');
+    expect(screen.getByText('Stok di Stock Control').parentElement).toHaveTextContent('dari 2 jadi 1 barang');
     expect(screen.getByText('Warna muda: masih berjalan')).toBeInTheDocument();
   });
 

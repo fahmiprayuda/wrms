@@ -1,5 +1,6 @@
 /** Aturan form QC: hasil cek, tujuan barang, dan grade (Issue #89). Murni, aman di client. */
 import { z } from 'zod';
+import { PACKAGE_CONTENT_LABELS, PACKAGE_CONTENTS, type PackageContent } from '@/lib/package-content';
 import { pcsGap, pcsText, type ItemPcs } from '@/lib/units';
 import { InspectionGrade } from '@/types/domain';
 
@@ -83,6 +84,8 @@ const pcsRule = (field: 'pcsPerQty' | 'physicalPcs', message: string) => ({
 export const createInspectionSchema = z.object({
     returnItemId: z.string('Barang wajib dipilih.').min(1, 'Barang wajib dipilih.'),
     shipmentId: z.string().nullish(),
+    /** Wajib untuk barang dari paket susulan; diperiksa lewat `packageContentProblem` (Issue #139). */
+    packageContent: z.enum(PACKAGE_CONTENTS, 'Isi paket tidak dikenal.').nullish(),
     checks: qcChecksSchema,
     pcsPerQty: wholeNumber('Isi per qty', 2, 9999).nullish(),
     physicalPcs: wholeNumber('Total pcs fisik', 1, 999_999).nullish(),
@@ -108,7 +111,7 @@ export const createInspectionSchema = z.object({
         .min(1, 'Lampirkan minimal 1 foto.')
         .max(MAX_QC_PHOTOS, `Maksimal ${MAX_QC_PHOTOS} foto.`),
     destination: qcDestinationSchema,
-    /** Paket susulan yang disebut di form QC ulang, supaya tidak ada paket yang dianggap dinilai tanpa ikut dihitung (Issue #135). */
+    /** Kedatangan lain yang disebut di form QC ulang, supaya tidak ada barang yang disatukan tanpa ikut dihitung (Issue #135). */
     includedArrivalIds: z.array(z.string().min(1)).max(100).optional().default([]),
 })
     .refine((v) => v.pcsPerQty != null || v.physicalPcs == null, pcsRule('pcsPerQty', 'Isi per qty wajib diisi.'))
@@ -134,6 +137,8 @@ export type CreateInspectionInput = z.infer<typeof createInspectionSchema>;
 export const qcDraftSchema = z.object({
     choices: qcChecksSchema.omit({ physicalQuantity: true }).partial(),
     quantity: z.string(),
+    // Draft dari sebelum Issue #139 belum punya isian ini.
+    packageContent: z.enum(PACKAGE_CONTENTS).nullable().default(null),
     // Draft dari sebelum Issue #115 belum punya isian ini.
     pcsPerQty: z.string().default(''),
     physicalPcs: z.string().default(''),
@@ -176,6 +181,18 @@ export const QC_REQUIRED_FIELDS: { key: string; label: string }[] = [
     { key: 'destination', label: 'Tujuan barang' },
 ];
 
+/** Isian wajib tambahan untuk barang dari paket susulan (Issue #139). */
+export const PACKAGE_CONTENT_FIELD = { key: 'packageContent', label: 'Isi paket' } as const;
+
+/** Form ini menanyakan Isi paket: paket susulan yang belum punya barang, atau barang yang dulu datang lewat paket susulan. */
+export const asksPackageContent = (
+    item: { packageContent: PackageContent | null } | null | undefined,
+    shipment: { shipmentType: string } | null | undefined
+) => (item ? item.packageContent !== null : shipment?.shipmentType === 'SUPPLEMENTARY');
+
+export const packageContentProblem = (asked: boolean, content: PackageContent | null | undefined) =>
+    asked && !content ? 'Isi paket belum dipilih.' : null;
+
 /** Wajib bila salah satunya diisi. */
 export const QC_PCS_FIELDS: { key: keyof ItemPcs; label: string }[] = [
     { key: 'pcsPerQty', label: 'Isi per qty' },
@@ -197,6 +214,7 @@ export const NORMAL_CHOICES = {
 /** Hasil cek yang tersimpan. Kolomnya null untuk hasil QC sebelum Issue #89. */
 export type StoredChecks = { [K in keyof QcChecks]: QcChecks[K] | null } & ItemPcs & {
     systemQuantity: number | null;
+    packageContent: PackageContent | null;
     expiryDate: string | Date | null;
     serialNumbers: string[];
 };
@@ -207,6 +225,7 @@ const expiryText = (date: string | Date) =>
 
 /** Baris hasil cek untuk detail dan slip. Hasil lama hanya menampilkan yang memang pernah dicatat. */
 export function describeChecks(record: StoredChecks): { label: string; value: string }[] {
+    const content = record.packageContent ? [{ label: 'Isi paket', value: PACKAGE_CONTENT_LABELS[record.packageContent] }] : [];
     const rows = QC_CHECK_FIELDS.flatMap(({ key, label, options }) => {
         const option = options.find((o) => o.value === record[key]);
         const checked = option ? [{ label, value: option.label }] : [];
@@ -217,10 +236,11 @@ export function describeChecks(record: StoredChecks): { label: string; value: st
             ...(record.serialNumbers.length > 0 ? [{ label: 'SN / IMEI', value: record.serialNumbers.join(', ') }] : []),
         ];
     });
-    if (record.physicalQuantity === null) return rows;
+    if (record.physicalQuantity === null) return [...content, ...rows];
     const pcs = pcsText({ ...record, quantity: record.physicalQuantity });
     const differs = record.systemQuantity !== null && record.systemQuantity !== record.physicalQuantity;
     return [
+        ...content,
         { label: 'Qty fisik', value: `${record.physicalQuantity} qty${differs ? ` (sistem ${record.systemQuantity})` : ''}` },
         ...(pcs ? [{ label: 'Isi (pcs)', value: `${pcs} · ${record.pcsPerQty} per qty` }] : []),
         ...rows,
@@ -229,14 +249,19 @@ export function describeChecks(record: StoredChecks): { label: string; value: st
 
 /**
  * Qty menurut sistem. `ReturnItem.quantity` berisi qty fisik setelah QC pertama, jadi angka aslinya
- * dibaca dari hasil QC. `records` diurutkan dari yang terbaru.
+ * dibaca dari hasil QC. `records` diurutkan dari yang terbaru. Paket susulan bisa berisi sebagian saja, jadi barangnya
+ * tidak punya qty sistem (Issue #139).
  */
-export function systemQuantityOf(item: { quantity: number }, records: { systemQuantity: number | null }[]): number {
+export function systemQuantityOf(
+    item: { quantity: number; packageContent: PackageContent | null },
+    records: { systemQuantity: number | null }[]
+): number | null {
+    if (item.packageContent) return null;
     return records.find((r) => r.systemQuantity !== null)?.systemQuantity ?? item.quantity;
 }
 
 /** Grade hanya bergantung pada hasil cek. Storage bebas dipilih QC, jadi tidak ikut menentukan. */
-export function gradeFromChecks(checks: QcChecks, systemQuantity: number, pcs: ItemPcs): InspectionGrade {
+export function gradeFromChecks(checks: QcChecks, systemQuantity: number | null, pcs: ItemPcs): InspectionGrade {
     const faulty = checks.functionCheck === 'FAULTY';
     if (checks.itemDamaged && faulty) return InspectionGrade.GRADE_D;
     if (checks.itemDamaged || faulty) return InspectionGrade.GRADE_C;
@@ -244,7 +269,7 @@ export function gradeFromChecks(checks: QcChecks, systemQuantity: number, pcs: I
         checks.matchesSystem &&
         checks.isComplete &&
         checks.sealIntact &&
-        checks.physicalQuantity === systemQuantity &&
+        (systemQuantity === null || checks.physicalQuantity === systemQuantity) &&
         pcsGap({ ...pcs, quantity: checks.physicalQuantity }) === 0;
     return flawless ? InspectionGrade.GRADE_A : InspectionGrade.GRADE_B;
 }

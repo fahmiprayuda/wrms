@@ -8,7 +8,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { Button } from '@/components/ui/button';
-import { AWB_OPTIONAL_TYPES, boxName, findBoxes, groupBoxes, type BoxedItem } from '@/lib/koli';
+import { AWB_OPTIONAL_TYPES, awbKey, boxName, findBoxes, groupBoxes, type BoxedItem } from '@/lib/koli';
+import { originLabel, type ItemOrigin } from '@/lib/package-content';
 import { INSTRUCTION_TYPE_LABELS, type InstructionType } from '@/lib/rl-instruction';
 import { qtyText, type QtyWithPcs } from '@/lib/units';
 
@@ -17,7 +18,7 @@ export interface PendingManifest {
   manifestNumber: string;
   receivedByOutboundName: string | null;
   handedOverBy: { name: string };
-  returnItems: (QtyWithPcs & BoxedItem & { id: string; productName: string })[];
+  returnItems: (QtyWithPcs & BoxedItem & ItemOrigin & { id: string; productName: string })[];
 }
 
 export interface OutboundKoli {
@@ -30,6 +31,8 @@ export interface OutboundKoli {
   items: (QtyWithPcs & {
     id: string;
     rmaNumber: string;
+    /** Keterangan untuk barang dari paket susulan (Issue #139). */
+    origin: string | null;
     boxOrder: string;
     productName: string;
     type: InstructionType | null;
@@ -58,11 +61,15 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
 
   // Pilihan lama yang koli-nya sudah hilang atau tertahan tidak ikut terkirim.
   const selected = kolis.filter((k) => picked.includes(k.code) && !k.blockReason);
-  const selectedItems = selected.flatMap((k) => k.items);
-  const rmas = [...new Set(selectedItems.map((i) => i.rmaNumber))].map((rmaNumber) => {
-    const items = selectedItems.filter((i) => i.rmaNumber === rmaNumber);
+  const selectedItems = selected.flatMap((k) => k.items.map((i) => ({ ...i, koliCode: k.code })));
+  const parcels = [...new Set(selectedItems.map(awbKey))].map((key) => {
+    const items = selectedItems.filter((i) => awbKey(i) === key);
+    const { rmaNumber } = items[0];
+    // Satu RMA di dua box: sebut isinya supaya AWB-nya tidak tertukar.
+    const repeated = selectedItems.some((i) => i.rmaNumber === rmaNumber && awbKey(i) !== key);
     return {
-      rmaNumber,
+      key,
+      label: repeated ? `${rmaNumber} (${[...new Set(items.map((i) => i.origin ?? i.productName))].join(', ')})` : rmaNumber,
       fromRl: items.find((i) => i.outboundAwb)?.outboundAwb ?? null,
       optional: items.every((i) => i.type && AWB_OPTIONAL_TYPES.includes(i.type)),
     };
@@ -186,7 +193,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                   <li key={box.code} className="py-1.5 space-y-1">
                     {box.items.map((i) => (
                       <div key={i.id}>
-                        <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.returnOrder.rmaNumber}</span> · {i.productName} · {qtyText(i)}
+                        <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.returnOrder.rmaNumber}</span>{originLabel(i) && ` (${originLabel(i)})`} · {i.productName} · {qtyText(i)}
                       </div>
                     ))}
                   </li>
@@ -230,7 +237,7 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                   </div>
                   {k.items.map((i) => (
                     <div key={i.id} className="text-slate-700">
-                      <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.rmaNumber}</span> · {i.productName} · {qtyText(i)}
+                      <span className="font-mono"><strong>{i.boxOrder}</strong> · {i.rmaNumber}</span>{i.origin && ` (${i.origin})`} · {i.productName} · {qtyText(i)}
                       {i.type && ` · ${INSTRUCTION_TYPE_LABELS[i.type]} → ${i.destinationName ?? '-'}`}
                       {i.logisticsPartner && ` · ${i.logisticsPartner}`}
                       {i.outboundAwb && ` · AWB ${i.outboundAwb}`}
@@ -252,15 +259,15 @@ export function OutboundClientView({ manifests, kolis }: { manifests: PendingMan
                 <input required value={courierName} onChange={(e) => setCourierName(e.target.value)} aria-label="Nama kurir / penerima" placeholder="Nama kurir / penerima" className={inputClass} />
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
-                {rmas.map((r) => (
-                  <label key={r.rmaNumber} className="flex flex-col gap-1 font-medium text-slate-600">
-                    AWB {r.rmaNumber}{r.optional && ' (opsional)'}
+                {parcels.map((r) => (
+                  <label key={r.key} className="flex flex-col gap-1 font-medium text-slate-600">
+                    AWB {r.label}{r.optional && ' (opsional)'}
                     <input
                       className={clsx(inputClass, r.fromRl && 'text-slate-500')}
                       readOnly={Boolean(r.fromRl)}
                       required={!r.fromRl && !r.optional}
-                      value={r.fromRl ?? awbs[r.rmaNumber] ?? ''}
-                      onChange={(e) => setAwbs((p) => ({ ...p, [r.rmaNumber]: e.target.value }))}
+                      value={r.fromRl ?? awbs[r.key] ?? ''}
+                      onChange={(e) => setAwbs((p) => ({ ...p, [r.key]: e.target.value }))}
                     />
                   </label>
                 ))}

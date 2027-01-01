@@ -46,11 +46,11 @@ export function InstructionForm({
     setV({ ...v, [key]: e.target.value });
   const shipping = isShippingType(v.type);
   const blocked = v.type === 'RE_QC' ? items.filter((i) => i.reQcIneligibleReason) : [];
-  const chosenRmas = new Set(items.map((i) => i.rmaNumber));
+  const chosenIn = (boxId: string) => new Set(items.filter((i) => i.box?.id === boxId).map((i) => i.rmaNumber));
   const splitBoxes = [
-    ...new Map(items.flatMap((i) => (i.box ? [[i.box.id, i.boxWaiting.filter((rma) => !chosenRmas.has(rma))] as const] : []))),
+    ...new Map(items.flatMap(({ box, boxWaiting }) => (box ? [[box.id, boxWaiting.filter((rma) => !chosenIn(box.id).has(rma))] as const] : []))),
   ].filter(([, left]) => left.length > 0);
-  const boxRmas = (id: string) => [...new Set(items.filter((i) => i.box?.id === id).map((i) => i.rmaNumber))].join(', ');
+  const boxRmas = (id: string) => [...chosenIn(id)].join(', ');
 
   const field = (label: string, key: keyof InstructionDetails, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">

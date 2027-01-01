@@ -12,8 +12,11 @@ import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-servic
 import { positionInclude, positionOf } from '@/services/inventory-service';
 import { boxMembersWithinTx, loadBoxes } from '@/services/sc-box-service';
 import { executeDispositionWithinTx } from '@/services/disposition-execution-service';
+import { assertStorageFree, loadStorageClaims } from '@/services/same-storage-service';
+import { originLabel, originSelect } from '@/lib/package-content';
 
 const putawayInclude = {
+    arrival: originSelect.arrival,
     currentBin: { select: { binType: true } },
     returnOrder: { select: { rmaNumber: true, trackingNumber: true, warehouseReceivedAt: true, scNotes: true } },
     inspectionRecords: {
@@ -44,6 +47,7 @@ export class PutawayService {
                 where: {
                     packingStatus: 'NOT_APPLICABLE',
                     outboundReleasedAt: null,
+                    mergedIntoId: null,
                     returnOrder: {
                         status: { in: PUTAWAY_STATUSES },
                         OR: [
@@ -63,7 +67,7 @@ export class PutawayService {
         ]);
         const categoryByCode = new Map(categories.map((c) => [c.code, c]));
         const waiting = items.filter(isWaiting);
-        const boxes = await loadBoxes(waiting);
+        const [boxes, claims] = await Promise.all([loadBoxes(waiting), loadStorageClaims(prisma, [...new Set(waiting.map((i) => i.returnOrderId))])]);
 
         return waiting.map((item) => {
             const qc = item.inspectionRecords[0];
@@ -71,7 +75,12 @@ export class PutawayService {
             return {
                 id: item.id,
                 rmaNumber: item.returnOrder.rmaNumber,
-                awbs: [...new Set([item.returnOrder.trackingNumber, qc?.shipment?.trackingNumber].filter((a) => a != null))],
+                /** Keterangan untuk barang dari paket susulan (Issue #139). */
+                origin: originLabel(item),
+                arrivalId: item.arrivalId,
+                claims: claims.get(item.returnOrderId) ?? [],
+                // AWB paket susulan hanya milik barangnya sendiri.
+                awbs: [...new Set([item.arrivalId ? null : item.returnOrder.trackingNumber, qc?.shipment?.trackingNumber].filter((a) => a != null))],
                 sku: item.sku,
                 productName: item.productName,
                 quantity: item.quantity,
@@ -177,6 +186,8 @@ export class PutawayService {
                     throw new Error(`${item.returnOrder.rmaNumber} (${item.sku}) tidak sedang menunggu putaway. Muat ulang halaman.`);
                 }
 
+                const bin = await tx.inventoryBin.findUnique({ where: { id: destinationBinId }, select: { binType: true } });
+                if (bin) await assertStorageFree(tx, { ...item, rmaNumber: item.returnOrder.rmaNumber }, bin.binType);
                 const result = await executeDispositionWithinTx(
                     tx,
                     { returnItemId, destinationBinId, actionType: 'STORED', notes: '' },

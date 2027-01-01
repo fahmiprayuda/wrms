@@ -53,7 +53,7 @@ export interface InvestigationRow {
     rmaNumber: string;
     trackingNumber: string;
     /** Null bila data barang RMA-nya belum dilengkapi. */
-    item: (QtyWithPcs & { sku: string; productName: string }) | null;
+    item: (Omit<QtyWithPcs, 'quantity'> & { sku: string; productName: string; origin: string | null; quantity: number | null }) | null;
     shipment: { shipmentSeq: number; shipmentType: string } | null;
     packerManifest: { id: string; manifestNumber: string; receivedByPackerName: string | null } | null;
     openedBy: { id: string; name: string };
@@ -222,7 +222,7 @@ export function QcInvestigationTab({ active, closed, currentRole }: QcInvestigat
                                     <div>
                                         <span className="font-mono font-bold text-slate-800">{inv.rmaNumber}</span>
                                         <span className="text-slate-500">
-                                            {' '}· {inv.item ? `${inv.item.productName} (${inv.item.sku}) · ${qtyText(inv.item)}` : INCOMPLETE_ITEM_LABEL}
+                                            {' '}· {inv.item ? `${[`${inv.item.productName} (${inv.item.sku})`, inv.item.quantity === null ? null : qtyText({ ...inv.item, quantity: inv.item.quantity }), inv.item.origin].filter(Boolean).join(' · ')}` : INCOMPLETE_ITEM_LABEL}
                                             {foundAt && <> · AWB <span className="font-mono">{inv.trackingNumber}</span></>}
                                             {inv.shipment && inv.shipment.shipmentSeq > 1 && ` · kedatangan #${inv.shipment.shipmentSeq}`}
                                         </span>

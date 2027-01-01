@@ -9,11 +9,13 @@ import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { PicSelect } from '@/components/ui/pic-select';
 import { ScBoxEditor } from '@/components/ui/sc-box-editor';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { PrintLink } from '@/components/surat-jalan/print-link';
 import { deniedMessage } from '@/lib/permissions';
 import type { PicOption } from '@/lib/pic';
 import { formatKg } from '@/lib/surat-jalan';
+import { ScanChoices } from '@/components/ui/scan-choices';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
@@ -29,12 +31,15 @@ import type { ScChecklistManifest } from '@/types/views';
 
 type Entry = ScChecklistManifest['entries'][number];
 type Marks = Record<string, ChecklistEntry>;
-/** Catatan SC per orderId. */
+/** Catatan SC per barang. */
 type Notes = Record<string, string>;
 interface Message {
     type: 'success' | 'error';
     text: string;
 }
+
+/** Nama baris, dibedakan dari barang lain dengan RMA yang sama. */
+const nameOf = (entry: Entry) => [entry.rmaNumber, entry.origin].filter(Boolean).join(' ');
 
 const inputClass =
     'h-9 px-3 rounded border border-slate-300 bg-white text-xs focus:outline-hidden focus:ring-2 focus:ring-[#0A66C2]';
@@ -45,7 +50,7 @@ const noSubscription = () => () => {};
 function readDraft(manifest: ScChecklistManifest): { marks: Marks; unlisted: string[]; notes: Notes } {
     try {
         const draft = JSON.parse(window.localStorage.getItem(draftKey(manifest.id)) ?? 'null');
-        const known = new Map(manifest.entries.map((e) => [e.orderId, e]));
+        const known = new Map(manifest.entries.map((e) => [e.returnItemId, e]));
         return {
             // Yang datanya berubah setelah dicentang harus dicek lagi.
             marks: Object.fromEntries(
@@ -90,11 +95,11 @@ function QtyForm({ entry, onSubmit, onCancel }: { entry: Entry; onSubmit: (qty: 
                 onSubmit(Number(qty));
             }}
         >
-            <label className="font-semibold text-slate-700" htmlFor={`qty-${entry.orderId}`}>
-                Hitung qty fisik {entry.rmaNumber}:
+            <label className="font-semibold text-slate-700" htmlFor={`qty-${entry.returnItemId}`}>
+                Hitung qty fisik {nameOf(entry)}:
             </label>
             <input
-                id={`qty-${entry.orderId}`}
+                id={`qty-${entry.returnItemId}`}
                 autoFocus
                 required
                 type="number"
@@ -131,11 +136,11 @@ function NoteForm({
                 onSubmit(note.trim());
             }}
         >
-            <label className="font-semibold text-slate-700" htmlFor={`note-${entry.orderId}`}>
-                Catatan SC {entry.rmaNumber}:
+            <label className="font-semibold text-slate-700" htmlFor={`note-${entry.returnItemId}`}>
+                Catatan SC {nameOf(entry)}:
             </label>
             <input
-                id={`note-${entry.orderId}`}
+                id={`note-${entry.returnItemId}`}
                 autoFocus
                 autoComplete="off"
                 maxLength={MAX_NOTE_LENGTH}
@@ -181,7 +186,7 @@ function MismatchForm({
                 e.preventDefault();
                 onSubmit({
                     result: 'MISMATCH',
-                    orderId: entry.orderId,
+                    returnItemId: entry.returnItemId,
                     reasons,
                     ...(reasons.includes('QTY') ? { countedQty: Number(qty) } : {}),
                     ...(reasons.includes('PCS') ? { countedPcs: Number(pcs) } : {}),
@@ -191,7 +196,7 @@ function MismatchForm({
             }}
         >
             <fieldset className="flex flex-wrap items-center gap-4">
-                <legend className="sr-only">Jenis selisih {entry.rmaNumber}</legend>
+                <legend className="sr-only">Jenis selisih {nameOf(entry)}</legend>
                 {MISMATCH_REASONS.filter((reason) => !unavailable.includes(reason)).map((reason) => (
                     <label key={reason} className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                         <input type="checkbox" checked={reasons.includes(reason)} onChange={() => toggle(reason)} />
@@ -278,9 +283,11 @@ function Checklist({
     const [marks, setMarks] = useState<Marks>(draft.marks);
     const [unlisted, setUnlisted] = useState<string[]>(draft.unlisted);
     const [notes, setNotes] = useState<Notes>(draft.notes);
-    const [open, setOpen] = useState<{ orderId: string; form: 'QTY' | 'MISMATCH' | 'NOTE'; qty?: number } | null>(null);
+    const [open, setOpen] = useState<{ returnItemId: string; form: 'QTY' | 'MISMATCH' | 'NOTE'; qty?: number } | null>(null);
     const [scan, setScan] = useState('');
     const [message, setMessage] = useState<Message | null>(null);
+    /** Barang-barang yang cocok dengan kode terakhir, menunggu petugas memilih. */
+    const [choices, setChoices] = useState<Entry[]>([]);
     const [confirming, setConfirming] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [picId, setPicId] = useState(currentUserId ?? '');
@@ -294,8 +301,8 @@ function Checklist({
         }
     }, [manifest.id, marks, unlisted, notes]);
 
-    const matched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MATCH').length;
-    const mismatched = manifest.entries.filter((e) => marks[e.orderId]?.result === 'MISMATCH').length;
+    const matched = manifest.entries.filter((e) => marks[e.returnItemId]?.result === 'MATCH').length;
+    const mismatched = manifest.entries.filter((e) => marks[e.returnItemId]?.result === 'MISMATCH').length;
     const unchecked = manifest.entries.length - matched - mismatched;
 
     const closeForm = () => {
@@ -303,25 +310,25 @@ function Checklist({
         scanRef.current?.focus();
     };
     const mark = (value: ChecklistEntry) => {
-        setMarks((prev) => ({ ...prev, [value.orderId]: value }));
+        setMarks((prev) => ({ ...prev, [value.returnItemId]: value }));
         setConfirming(false);
         closeForm();
     };
-    const unmark = (orderId: string) => {
-        setMarks((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== orderId)));
+    const unmark = (returnItemId: string) => {
+        setMarks((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== returnItemId)));
         setConfirming(false);
     };
-    const saveNote = (orderId: string, note: string) => {
+    const saveNote = (returnItemId: string, note: string) => {
         setNotes((prev) => {
-            const rest = Object.fromEntries(Object.entries(prev).filter(([id]) => id !== orderId));
-            return note ? { ...rest, [orderId]: note } : rest;
+            const rest = Object.fromEntries(Object.entries(prev).filter(([id]) => id !== returnItemId));
+            return note ? { ...rest, [returnItemId]: note } : rest;
         });
         closeForm();
     };
     const markMatch = (entry: Entry) =>
-        mark({ result: 'MATCH', orderId: entry.orderId, countedQty: entry.quantity, countedPcs: entry.physicalPcs });
+        mark({ result: 'MATCH', returnItemId: entry.returnItemId, countedQty: entry.quantity, countedPcs: entry.physicalPcs });
     const check = (entry: Entry) => {
-        if (entry.quantity > 1) setOpen({ orderId: entry.orderId, form: 'QTY' });
+        if (entry.quantity > 1) setOpen({ returnItemId: entry.returnItemId, form: 'QTY' });
         else markMatch(entry);
     };
 
@@ -332,14 +339,18 @@ function Checklist({
         setScan('');
         setConfirming(false);
         const result = matchScan(manifest.entries, code);
-        if ('problem' in result) {
+        const left = 'choices' in result ? result.choices.filter((c) => !marks[c.returnItemId]) : [];
+        setChoices(left);
+        if ('choices' in result) {
+            setMessage(left.length > 0 ? null : { type: 'error', text: `Semua barang ${result.choices[0].rmaNumber} sudah dicek.` });
+        } else if ('problem' in result) {
             if (result.problem === 'SHARED_AWB') {
                 setMessage({ type: 'error', text: result.message });
                 return;
             }
             setUnlisted((prev) => (prev.includes(code) ? prev : [...prev, code]));
             setMessage({ type: 'error', text: `${code} tidak ada di manifest ini. Kembalikan ke QC untuk manifest baru.` });
-        } else if (marks[result.entry.orderId]) {
+        } else if (marks[result.entry.returnItemId]) {
             setMessage({ type: 'error', text: `${result.entry.rmaNumber} sudah dicek.` });
         } else {
             setMessage(null);
@@ -358,7 +369,7 @@ function Checklist({
                     manifestId: manifest.id,
                     entries: Object.values(marks),
                     unlistedCodes: unlisted,
-                    scNotes: Object.entries(notes).map(([orderId, note]) => ({ orderId, note })),
+                    scNotes: Object.entries(notes).map(([returnItemId, note]) => ({ returnItemId, note })),
                     picId: picId || undefined,
                 }),
             });
@@ -400,6 +411,24 @@ function Checklist({
                         className={clsx(inputClass, 'w-full h-10 font-mono text-sm')}
                     />
                     {message && <MessageBox message={message} />}
+                    {choices.length > 0 && (
+                        <ScanChoices
+                            text={`${choices[0].rmaNumber} punya beberapa barang di manifest ini. Pilih yang Anda pegang.`}
+                            choices={choices.map((c) => ({
+                                id: c.returnItemId,
+                                label: [c.origin ?? (c.isReQc ? 'QC Ulang' : 'Main'), c.items[0].storage].filter(Boolean).join(' · '),
+                            }))}
+                            onPick={(id) => {
+                                const entry = choices.find((c) => c.returnItemId === id)!;
+                                setChoices([]);
+                                check(entry);
+                            }}
+                            onCancel={() => {
+                                setChoices([]);
+                                scanRef.current?.focus();
+                            }}
+                        />
+                    )}
                 </form>
             )}
 
@@ -411,8 +440,8 @@ function Checklist({
                     </span>
                     <strong className="text-slate-900">
                         {readOnly
-                            ? `${manifest.entries.length} RMA menunggu dicek`
-                            : `${matched + mismatched}/${manifest.entries.length} RMA dicek`}
+                            ? `${manifest.entries.length} barang menunggu dicek`
+                            : `${matched + mismatched}/${manifest.entries.length} barang dicek`}
                     </strong>
                 </div>
                 <div className="overflow-x-auto">
@@ -425,11 +454,11 @@ function Checklist({
                             </tr>
                         </thead>
                         {manifest.entries.map((entry) => {
-                            const value = marks[entry.orderId];
-                            const isOpen = open?.orderId === entry.orderId;
+                            const value = marks[entry.returnItemId];
+                            const isOpen = open?.returnItemId === entry.returnItemId;
                             return (
                                 <tbody
-                                    key={entry.orderId}
+                                    key={entry.returnItemId}
                                     className={clsx(
                                         'border-t border-slate-200 text-slate-800',
                                         value?.result === 'MATCH' && 'bg-emerald-50/70',
@@ -444,17 +473,18 @@ function Checklist({
                                                         <input
                                                             type="checkbox"
                                                             className="w-4 h-4"
-                                                            aria-label={`${entry.rmaNumber} cocok`}
+                                                            aria-label={`${nameOf(entry)} cocok`}
                                                             checked={value?.result === 'MATCH'}
                                                             disabled={readOnly}
                                                             onChange={() =>
-                                                                value?.result === 'MATCH' ? unmark(entry.orderId) : check(entry)
+                                                                value?.result === 'MATCH' ? unmark(entry.returnItemId) : check(entry)
                                                             }
                                                         />
                                                     </td>
                                                     <td rowSpan={entry.items.length} className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                                                         {entry.rmaNumber}
                                                         {entry.isReQc && <ReQcTag />}
+                                                        <OriginTag origin={entry.origin} />
                                                     </td>
                                                 </>
                                             )}
@@ -477,14 +507,14 @@ function Checklist({
                                                         box={entry.box}
                                                         disabled={readOnly || submitting}
                                                         options={manifest.entries
-                                                            .filter((e) => e !== entry)
-                                                            .map((e) => ({ id: e.items[0].id, rmaNumber: e.rmaNumber }))}
+                                                            .filter((e) => e.rmaNumber !== entry.rmaNumber)
+                                                            .map((e) => ({ id: e.items[0].id, rmaNumber: e.rmaNumber, origin: e.origin }))}
                                                     />
                                                 </td>
                                             )}
                                             <td className="py-2.5 px-3 max-w-56 break-words">
-                                                {item.notes || (index === 0 && notes[entry.orderId] ? null : '-')}
-                                                {index === 0 && <ScNote note={notes[entry.orderId]} />}
+                                                {item.notes || (index === 0 && notes[entry.returnItemId] ? null : '-')}
+                                                {index === 0 && <ScNote note={notes[entry.returnItemId]} />}
                                             </td>
                                             {index === 0 && (
                                                 <td rowSpan={entry.items.length} className="py-2.5 px-3 text-right whitespace-nowrap">
@@ -493,20 +523,20 @@ function Checklist({
                                                             size="sm"
                                                             variant="outline"
                                                             className="mr-2"
-                                                            onClick={() => setOpen({ orderId: entry.orderId, form: 'NOTE' })}
+                                                            onClick={() => setOpen({ returnItemId: entry.returnItemId, form: 'NOTE' })}
                                                         >
-                                                            {notes[entry.orderId] ? 'Edit Notes' : 'Add Notes'}
+                                                            {notes[entry.returnItemId] ? 'Edit Notes' : 'Add Notes'}
                                                         </Button>
                                                     )}
                                                     {readOnly ? null : value?.result === 'MISMATCH' ? (
-                                                        <Button size="sm" variant="ghost" onClick={() => unmark(entry.orderId)}>
+                                                        <Button size="sm" variant="ghost" onClick={() => unmark(entry.returnItemId)}>
                                                             Batalkan selisih
                                                         </Button>
                                                     ) : (
                                                         <Button
                                                             size="sm"
                                                             variant="outline"
-                                                            onClick={() => setOpen({ orderId: entry.orderId, form: 'MISMATCH' })}
+                                                            onClick={() => setOpen({ returnItemId: entry.returnItemId, form: 'MISMATCH' })}
                                                         >
                                                             Selisih
                                                         </Button>
@@ -528,8 +558,8 @@ function Checklist({
                                                 {open.form === 'NOTE' ? (
                                                     <NoteForm
                                                         entry={entry}
-                                                        initialNote={notes[entry.orderId] ?? ''}
-                                                        onSubmit={(note) => saveNote(entry.orderId, note)}
+                                                        initialNote={notes[entry.returnItemId] ?? ''}
+                                                        onSubmit={(note) => saveNote(entry.returnItemId, note)}
                                                         onCancel={closeForm}
                                                     />
                                                 ) : open.form === 'QTY' ? (
@@ -539,7 +569,7 @@ function Checklist({
                                                         onSubmit={(qty) =>
                                                             qty === entry.quantity
                                                                 ? markMatch(entry)
-                                                                : setOpen({ orderId: entry.orderId, form: 'MISMATCH', qty })
+                                                                : setOpen({ returnItemId: entry.returnItemId, form: 'MISMATCH', qty })
                                                         }
                                                     />
                                                 ) : (
@@ -635,7 +665,7 @@ export function ScChecklistTab({
     return (
         <div className="space-y-4">
             <p className="text-xs text-slate-600">
-                Cocokkan fisik dengan daftar QC di area QC, sebelum barang dibawa ke gudang. RMA yang tidak dicentang masuk
+                Cocokkan fisik dengan daftar QC di area QC, sebelum barang dibawa ke gudang. Barang yang tidak dicentang masuk
                 Selisih.
             </p>
             {finished && (
@@ -649,7 +679,7 @@ export function ScChecklistTab({
                     <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)} className={inputClass}>
                         {pending.map((m) => (
                             <option key={m.id} value={m.id}>
-                                {m.manifestNumber} ({m.entries.length} RMA)
+                                {m.manifestNumber} ({m.entries.length} barang)
                             </option>
                         ))}
                     </select>
