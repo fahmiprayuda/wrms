@@ -45,6 +45,27 @@ describe('TaskService: hanya yang bisa dikerjakan sekarang (Issue #117)', () => 
         expect(await rows('OPERATOR')).toEqual({ INBOUND_HANDOVER: [2, at(22), '1 ditolak QC dan perlu dicari'] });
     });
 
+    it('paket susulan yang menunggu barang pertama dari SC tidak dihitung di Pending QC (Issue #135)', async () => {
+        const paket = (id: string, shipmentType: string) => ({ id, shipmentType, shipmentSeq: 1, qcHandoverAt: at(1), qcReceivedAt: at(2) });
+        const order = (status: string) => ({
+            needsReQc: false,
+            lockedShipmentIds: [],
+            shipments: [paket('s1', 'MAIN'), paket('s2', 'SUPPLEMENTARY')],
+            returnItems: [{
+                id: 'i1',
+                previousItemId: null,
+                currentGrade: 'A',
+                inspectionRecords: [{ shipmentId: 's1' }],
+                investigations: [],
+                instructions: [{ ticketNumber: 'TKT-1', status, sentToQcAt: null }],
+            }],
+        });
+        queues.getInspectionQueue.mockResolvedValue([order('OPEN')]);
+        expect(await rows('QC_INSPECTOR')).toEqual({});
+        queues.getInspectionQueue.mockResolvedValue([order('OPEN'), order('REJECTED')]);
+        expect(await rows('QC_INSPECTOR')).toEqual({ QC_QUEUE: [1, at(2)] });
+    });
+
     it('barang yang belum dinilai QC tidak dihitung di Putaway', async () => {
         queues.getQueue.mockResolvedValue([{ graded: true, receivedAt: at(3) }, { graded: false, receivedAt: at(1) }]);
         expect(await rows('OPERATOR')).toEqual({ PUTAWAY: [1, at(3)] });

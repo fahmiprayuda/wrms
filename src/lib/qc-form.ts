@@ -108,6 +108,8 @@ export const createInspectionSchema = z.object({
         .min(1, 'Lampirkan minimal 1 foto.')
         .max(MAX_QC_PHOTOS, `Maksimal ${MAX_QC_PHOTOS} foto.`),
     destination: qcDestinationSchema,
+    /** Paket susulan yang disebut di form QC ulang, supaya tidak ada paket yang dianggap dinilai tanpa ikut dihitung (Issue #135). */
+    includedArrivalIds: z.array(z.string().min(1)).max(100).optional().default([]),
 })
     .refine((v) => v.pcsPerQty != null || v.physicalPcs == null, pcsRule('pcsPerQty', 'Isi per qty wajib diisi.'))
     .refine((v) => v.physicalPcs != null || v.pcsPerQty == null, pcsRule('physicalPcs', 'Total pcs fisik wajib diisi.'))

@@ -164,7 +164,7 @@ export function pickListHtml(tickets: ReQcTicket[], printedAt: string): string {
       <h1>DAFTAR AMBIL QC ULANG</h1>
       <p>${tickets.length} barang · dicetak ${escapeHtml(printedAt)} WIB · bukan surat jalan</p>
       <table>
-        <thead><tr><th></th><th>Bin</th><th>No RMA</th><th>Produk</th><th>Qty</th><th>Alasan RL</th></tr></thead>
+        <thead><tr><th></th><th>Bin</th><th>No RMA</th><th>Produk</th><th>Qty</th><th>Alasan</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <script>window.onload = function () { window.print(); };</script>

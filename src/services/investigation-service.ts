@@ -27,6 +27,7 @@ import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
 import { settleOrderIfComplete } from '@/lib/order-settlement';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { isReQcRound } from '@/lib/qc-form-name';
+import { coveringRound } from '@/lib/re-qc-coverage';
 import { lockOrders } from '@/lib/row-lock';
 import { awbsOf } from '@/lib/shared-awb';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
@@ -424,13 +425,19 @@ export class InvestigationService {
                 include: {
                     qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
                     returnItems: {
-                        select: { id: true, inspectionRecords: { select: { shipmentId: true } }, investigations: { select: { status: true } } },
+                        select: {
+                            id: true,
+                            previousItemId: true,
+                            inspectionRecords: { select: { shipmentId: true } },
+                            investigations: { select: { status: true } },
+                        },
+                        orderBy: { createdAt: 'asc' },
                     },
                     shipments: {
                         include: {
                             qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
-                            investigations: { select: { status: true } },
-                            rlInstruction: { select: { returnItemId: true } },
+                            investigations: { select: { status: true, openedAt: true, resolvedAt: true } },
+                            rlInstruction: { select: { returnItemId: true, qcDoneAt: true } },
                         },
                     },
                 },
@@ -443,11 +450,13 @@ export class InvestigationService {
                 ? order.returnItems.find((i) => i.id === shipment?.rlInstruction?.returnItemId)
                 : undefined;
             const arrival = shipment ?? order;
+            const carried = currentItemsFirst(order.returnItems)[0];
+            const coveredByReQc = Boolean(shipment && carried && coveringRound(shipment, order, carried.id));
             const blocked = missingReportBlock({
                 rmaNumber: order.rmaNumber,
                 qcReceivedAt: arrival.qcReceivedAt,
                 manifest: arrival.qcHandoverManifest,
-                inspected: isArrivalInspected(order.returnItems.flatMap((i) => i.inspectionRecords), shipment ?? null),
+                inspected: coveredByReQc || isArrivalInspected(order.returnItems.flatMap((i) => i.inspectionRecords), shipment ?? null),
                 investigations: reQcItem ? reQcItem.investigations : shipment?.investigations,
                 reQc: Boolean(reQcItem),
             });

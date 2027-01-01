@@ -5,6 +5,7 @@ import { arrivalsOnly, qcFormName } from '@/lib/qc-form-name';
 import { containsPattern, parseInspectedRange, qcEditLock } from '@/lib/qc-result';
 import { utc } from '@/lib/sql';
 import { missingPackageLock, packageCaseStatus } from '@/lib/investigation';
+import { coveringRound, reQcWait } from '@/lib/re-qc-coverage';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 
 export const QC_RESULT_PAGE_SIZE = 50;
@@ -15,6 +16,13 @@ export const qcLockItemInclude = {
         where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } },
         orderBy: { openedAt: 'desc' },
         select: { status: true, rootCause: true, source: true, updatedAt: true },
+    },
+    /** Tiket QC ulang terakhir. */
+    instructions: {
+        where: { type: 'RE_QC' },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { ticketNumber: true, status: true, sentToQcAt: true, rejectReason: true, closedAt: true },
     },
 } satisfies Prisma.ReturnItemInclude;
 
@@ -27,6 +35,7 @@ const scHandoverSelect = {
 /** Data RMA yang dibutuhkan aturan kunci edit. */
 export const qcLockOrderSelect = {
     ...scHandoverSelect,
+    returnItems: { select: { id: true, previousItemId: true } },
     shipments: {
         orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
         select: {
@@ -36,9 +45,12 @@ export const qcLockOrderSelect = {
             reQcSeq: true,
             qcReceivedAt: true,
             ...scHandoverSelect,
-            investigations: { where: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } }, select: { status: true } },
-            /** Hanya untuk putaran QC ulang: tiket RL asalnya. */
-            rlInstruction: { select: { id: true, ticketNumber: true, returnItemId: true, reason: true, qcDoneAt: true } },
+            /** Yang sudah selesai ikut dibaca, supaya paket yang sedang dicari saat QC ulang tidak dianggap ikut dinilai. */
+            investigations: { select: { status: true, openedAt: true, resolvedAt: true } },
+            /** Hanya untuk putaran QC ulang: tiket asalnya. */
+            rlInstruction: {
+                select: { id: true, ticketNumber: true, returnItemId: true, reason: true, qcDoneAt: true, createdBy: { select: { name: true } } },
+            },
             _count: { select: { inspectionRecords: true } },
         },
     },
@@ -49,6 +61,9 @@ type LockOrder = Prisma.ReturnOrderGetPayload<{ select: typeof qcLockOrderSelect
 
 /** Form lain untuk barang yang sudah masuk QC ulang (Issue #113). Hasil yang berlaku adalah form QC ulang terakhirnya. */
 function reQcLock(item: LockItem, shipments: LockOrder['shipments'], shipmentId: string | null | undefined): string | null {
+    // Setelah barangnya di QC, yang menentukan adalah putarannya.
+    const wait = reQcWait(item);
+    if (wait && !item.instructions[0].sentToQcAt) return wait;
     const last = shipments.findLastIndex((s) => s.rlInstruction?.returnItemId === item.id);
     const target = shipments.findIndex((s) => s.id === shipmentId);
     if (last < 0) return null;
@@ -73,6 +88,12 @@ export function getQcEditLock(item: LockItem, order: LockOrder, shipmentId: stri
         ...(packageCase ? [{ status: packageCase }] : []),
     ]);
     if (missing) return missing;
+
+    const target = order.shipments.find((s) => s.id === shipmentId);
+    if (target && target._count.inspectionRecords === 0) {
+        const round = coveringRound(target, order, item.id);
+        if (round) return `Paket ini sudah dinilai bersama ${qcFormName(round)}.`;
+    }
 
     const locked = qcEditLock({
         ...item,

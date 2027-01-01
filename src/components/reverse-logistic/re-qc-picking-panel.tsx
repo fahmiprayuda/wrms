@@ -284,7 +284,7 @@ export function ReQcPickingPanel({ tickets: serverTickets, awbPackages, officers
             <table className="w-full text-left">
               <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
                 <tr>
-                  {['Bin', 'No RMA', 'Produk', 'Qty', 'Alasan RL', 'Pengambilan'].map((h) => (
+                  {['Bin', 'No RMA', 'Produk', 'Qty', 'Alasan', 'Pengambilan'].map((h) => (
                     <th key={h} className="py-2 px-3 font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>

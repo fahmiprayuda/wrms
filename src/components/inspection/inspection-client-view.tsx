@@ -49,6 +49,8 @@ interface QueueEntry {
   item: ReturnItemWithInspection | undefined;
   /** Hasil QC yang dibuka lagi dari Investigasi untuk direvisi. */
   revision: boolean;
+  /** Alasan formnya belum bisa diisi karena QC ulang barang pertamanya. */
+  waitingFor: string | null;
   href: string;
   /** AWB yang boleh di-scan untuk baris ini. Barang QC ulang bisa membawa label kedatangan mana pun. */
   awbs: string[];
@@ -96,12 +98,13 @@ export function InspectionClientView({
   }, [activeTab]);
 
   const queueEntries: QueueEntry[] = orders.flatMap((order) =>
-    pendingQcEntries(order).map(({ shipment, item, revision }) => ({
+    pendingQcEntries(order).map(({ shipment, item, revision, waitingFor }) => ({
       entryKey: `${order.id}-${shipment?.id ?? ''}-${item?.id ?? ''}`,
       order,
       shipment,
       item,
       revision,
+      waitingFor,
       href: qcFormHref(order.rmaNumber, shipment?.id, revision ? item?.id : null),
       awbs: isReQcRound(shipment)
         ? [order.trackingNumber, ...(order.shipments ?? []).map((s) => s.trackingNumber)]
@@ -164,10 +167,12 @@ export function InspectionClientView({
         return;
       }
 
-      const target = queueEntries.find(
+      const matches = queueEntries.filter(
         (entry) =>
           isSameCode(entry.order.rmaNumber, code) || entry.awbs.some((awb) => isSameCode(awb, code))
       );
+      // Form QC ulang didahulukan dari form susulan yang menunggunya.
+      const target = matches.find((entry) => !entry.waitingFor) ?? matches[0];
 
       if (target) {
         setNotFoundCode('');
@@ -389,7 +394,7 @@ export function InspectionClientView({
                     </tr>
                   ) : (
                     filteredEntries.map((entry) => {
-                      const { order, shipment, item, revision } = entry;
+                      const { order, shipment, item, revision, waitingFor } = entry;
                       const qcValidatorName =
                         shipment?.qcReceivedBy?.name ||
                         order.qcReceivedBy?.name ||
@@ -421,6 +426,7 @@ export function InspectionClientView({
                                 </span>
                               )}
                             </div>
+                            {waitingFor && <p className="mt-1 max-w-64 whitespace-normal text-[11px] font-medium text-amber-800">{waitingFor}</p>}
                           </td>
                           <td className="py-3 px-4 max-w-xs">
                             <div className="font-medium text-slate-900 truncate" title={item?.productName}>
@@ -447,7 +453,7 @@ export function InspectionClientView({
                           <td className="py-3 px-4 text-right">
                             <QueueActionMenu
                               inspectHref={entry.href}
-                              inspectLabel={revision ? 'Revisi QC' : item ? 'Inspect QC' : 'Lengkapi Data'}
+                              inspectLabel={revision ? 'Revisi QC' : waitingFor ? 'Lihat Form' : item ? 'Inspect QC' : 'Lengkapi Data'}
                               report={
                                 inspected || revision
                                   ? null

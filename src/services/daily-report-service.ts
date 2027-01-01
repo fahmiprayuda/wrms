@@ -15,6 +15,7 @@ import { prisma } from '@/lib/prisma';
 import { utc } from '@/lib/sql';
 import { todayInWib } from '@/lib/wib';
 import { registerRangeSchema } from '@/services/inbound-register-service';
+import { coveredAtSql } from '@/services/re-qc-coverage-service';
 
 /** Membaca filter dari URL. Dipakai halaman dan export supaya isinya selalu sama. */
 export function parseReportFilter(params: URLSearchParams, now: Date = new Date()): ReportFilter {
@@ -52,7 +53,8 @@ const findArrivals = (start: Date, end: Date) => prisma.$queryRaw<ArrivalFact[]>
     arrivals AS (
         SELECT s.id, s."returnOrderId", s."handoverAt" AS "arrivedAt", s."koliCount" AS koli,
             COALESCE(s."qcHandoverAt", s."qcReceivedAt") AS "sentToQcAt",
-            LEAST(q."firstQcAt", CASE WHEN s."shipmentSeq" = 1 THEN old."firstQcAt" END) AS "firstQcAt"
+            -- Susulan yang diperiksa bersama QC ulang tidak punya form sendiri (Issue #135).
+            COALESCE(LEAST(q."firstQcAt", CASE WHEN s."shipmentSeq" = 1 THEN old."firstQcAt" END), ${coveredAtSql}) AS "firstQcAt"
         FROM return_shipments s
         LEFT JOIN by_arrival q ON q."shipmentId" = s.id
         LEFT JOIN by_order old ON old."returnOrderId" = s."returnOrderId"

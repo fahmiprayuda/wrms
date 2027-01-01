@@ -52,8 +52,9 @@ async function RmaDetailPage({
         orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
         include: {
           rlInstruction: {
-            select: { returnItemId: true, reason: true, reQcSentManifest: { select: { manifestNumber: true } } },
+            select: { returnItemId: true, reason: true, qcDoneAt: true, reQcSentManifest: { select: { manifestNumber: true } } },
           },
+          investigations: { select: { status: true, openedAt: true, resolvedAt: true } },
           receivedBy: { select: { name: true } },
           qcReceivedBy: { select: { name: true } },
           warehouseHandoverBy: { select: { name: true } },
@@ -84,7 +85,7 @@ async function RmaDetailPage({
           currentBin: true,
           instructions: {
             where: { type: 'RE_QC', status: { in: ACTIVE_INSTRUCTION_STATUSES } },
-            select: { reason: true, sentToQcAt: true },
+            select: { reason: true, sentToQcAt: true, createdBy: { select: { name: true } } },
           },
           inspectionRecords: {
             orderBy: { inspectedAt: 'desc' },

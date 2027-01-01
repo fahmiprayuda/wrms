@@ -20,12 +20,22 @@ import {
     type ParsedInstruction,
     instructionInputSchema,
 } from '@/lib/rl-instruction';
+import { canInspect } from '@/lib/qc-form';
+import { currentItemsFirst } from '@/lib/qc-result';
 import type { ReQcTicket } from '@/lib/re-qc-picking';
+import {
+    REQUEST_RE_QC_ROLE_MESSAGE,
+    reQcRequestSchema,
+    requestArrivalProblem,
+    requestItemProblem,
+    type ReQcRequestOption,
+} from '@/lib/re-qc-request';
 import { awbsOf } from '@/lib/shared-awb';
 import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
 import { BLOCKING_INVESTIGATION_STATUSES, packageMissingWhere } from '@/services/investigation-service';
 import { releaseHoldWithinTx } from '@/services/outbound-handover-service';
+import { qcLockOrderSelect } from '@/services/qc-result-service';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { boxTicketProblem, boxWorkProblem, type BoxMember } from '@/lib/sc-box';
 import { assertBoxTickets, loadBoxes, type BoxContents } from '@/services/sc-box-service';
@@ -117,6 +127,115 @@ const withProposed = (members: BoxMember[], proposed: Map<string, ParsedInstruct
             },
         };
     });
+
+/** Jalankan pembuatan tiket. Unique index `activeKey` menolak barang yang baru saja diberi tiket user lain. */
+async function createTickets<T>(create: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    try {
+        return await prisma.$transaction(create, { timeout: 60_000 });
+    } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            throw new Error('Ada barang yang baru saja diberi tiket oleh user lain. Muat ulang lalu coba lagi.');
+        }
+        throw error;
+    }
+}
+
+async function createInstructionsWithinTx(
+    tx: Prisma.TransactionClient,
+    instructions: ParsedInstruction[],
+    userId: string,
+    auditAction: 'RL_INSTRUCTION_CREATED' | 'RE_QC_REQUESTED'
+) {
+    const ids = instructions.map((i) => i.returnItemId);
+    // Status HOLD dibaca setelah terkunci, supaya konfirmasi terima yang sedang berjalan tidak terlewat.
+    await lockOrdersOfItems(tx, ids);
+    const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: itemInclude });
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const created: string[] = [];
+    let releasedCount = 0;
+
+    for (const data of instructions) {
+        const item = byId.get(data.returnItemId);
+        if (!item) throw new Error('Barang tidak ditemukan.');
+        const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
+        const reason = reasonFor(item) ?? (data.type === 'RE_QC' ? reQcReasonFor(item) : null);
+        if (reason) throw new Error(`${label}: ${reason}`);
+
+        let destinationBinId: string | null = null;
+        if (data.type === 'RELOCATION') {
+            const bin = await tx.inventoryBin.findFirst({
+                where: { code: { equals: data.destinationBinCode, mode: 'insensitive' } },
+            });
+            if (!bin) throw new Error(`${label}: bin "${data.destinationBinCode}" tidak ditemukan.`);
+            if (bin.id === item.currentBinId) throw new Error(`${label}: barang sudah ada di bin ${bin.code}.`);
+            destinationBinId = bin.id;
+        }
+
+        const ticketNumber = `TKT-${wibDateStamp()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+        const ticket = await tx.rlInstruction.create({
+            data: {
+                ticketNumber,
+                returnItemId: item.id,
+                activeKey: item.id,
+                type: data.type,
+                destinationName: data.destinationName || null,
+                scheduledDate: data.scheduledDate ? new Date(data.scheduledDate) : null,
+                destinationBinId,
+                reason: data.reason || null,
+                logisticsPartner: data.logisticsPartner || null,
+                outboundAwb: data.outboundAwb || null,
+                createdById: userId,
+            },
+        });
+        await tx.auditLog.create({
+            data: {
+                entityType: 'ReturnItem',
+                entityId: item.id,
+                action: auditAction,
+                newState: { ticketNumber, type: data.type },
+                performedById: userId,
+            },
+        });
+        if (await releaseHoldWithinTx(tx, item, ticket, userId)) releasedCount += 1;
+        created.push(ticket.ticketNumber);
+    }
+    await assertBoxTickets(tx, ids);
+    return { tickets: created, releasedCount };
+}
+
+/** Barang yang harus diberi tiket bila QC Ulang diminta dari paket susulan ini; yang pertama adalah barang RMA-nya sendiri. */
+async function loadReQcRequest(db: Prisma.TransactionClient, shipmentId: string) {
+    const shipment = await db.returnShipment.findUnique({
+        where: { id: shipmentId },
+        select: {
+            returnOrder: {
+                select: {
+                    rmaNumber: true,
+                    shipments: qcLockOrderSelect.shipments,
+                    returnItems: { orderBy: { createdAt: 'asc' }, include: itemInclude },
+                },
+            },
+        },
+    });
+    const order = shipment?.returnOrder;
+    const item = order && currentItemsFirst(order.returnItems)[0];
+    const arrival = order?.shipments.find((s) => s.id === shipmentId);
+    if (!item || !arrival) throw new Error('Paket susulan tidak ditemukan. Muat ulang halaman.');
+
+    const members = (await loadBoxes([item], db)).get(item.scBoxId ?? '')?.members ?? [];
+    const boxmates = members.filter((m) => m.itemId !== item.id);
+    const problem =
+        requestArrivalProblem(arrival, order, item.id) ??
+        requestItemProblem({ ticket: item.instructions[0] ?? null, ineligibleReason: reasonFor(item) ?? reQcReasonFor(item), boxmates });
+    return {
+        problem,
+        itemIds: [item.id, ...boxmates.map((m) => m.itemId)],
+        tickets: [
+            { itemId: item.id, rmaNumber: order.rmaNumber },
+            ...boxmates.filter((m) => !m.ticket).map(({ itemId, rmaNumber }) => ({ itemId, rmaNumber })),
+        ],
+    };
+}
 
 export class RlInstructionService {
     /** Cari barang berdasarkan No RMA atau AWB. */
@@ -278,70 +397,32 @@ export class RlInstructionService {
 
         const ids = instructions.map((i) => i.returnItemId);
         if (new Set(ids).size !== ids.length) throw new Error('Satu barang tidak boleh muncul dua kali.');
+        return await createTickets((tx) => createInstructionsWithinTx(tx, instructions, userId, 'RL_INSTRUCTION_CREATED'));
+    }
 
-        try {
-            return await prisma.$transaction(async (tx) => {
-                // Status HOLD dibaca setelah terkunci, supaya konfirmasi terima yang sedang berjalan tidak terlewat.
-                await lockOrdersOfItems(tx, ids);
-                const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: itemInclude });
-                const byId = new Map(items.map((i) => [i.id, i]));
-                const created: string[] = [];
-                let releasedCount = 0;
+    /** Yang ditampilkan di form paket susulan sebelum QC Ulang diminta (Issue #135). */
+    static async getReQcRequest(shipmentId: string): Promise<ReQcRequestOption> {
+        const { problem, tickets } = await loadReQcRequest(prisma, shipmentId);
+        return { problem, boxmates: [...new Set(tickets.slice(1).map((t) => t.rmaNumber))] };
+    }
 
-                for (const data of instructions) {
-                    const item = byId.get(data.returnItemId);
-                    if (!item) throw new Error('Barang tidak ditemukan.');
-                    const label = `${item.returnOrder.rmaNumber} / ${item.sku}`;
-                    const reason = reasonFor(item) ?? (data.type === 'RE_QC' ? reQcReasonFor(item) : null);
-                    if (reason) throw new Error(`${label}: ${reason}`);
+    /**
+     * QC meminta barang pertama diturunkan untuk diperiksa bersama paket susulannya (Issue #135). Tiketnya langsung ke
+     * SC tanpa persetujuan RL, karena barangnya belum dikirim ke mana-mana.
+     */
+    static async requestReQc(input: unknown, userId: string, role?: string | null) {
+        if (!canInspect(role)) throw new Error(REQUEST_RE_QC_ROLE_MESSAGE);
+        const { shipmentId, reason } = reQcRequestSchema.parse(input);
 
-                    let destinationBinId: string | null = null;
-                    if (data.type === 'RELOCATION') {
-                        const bin = await tx.inventoryBin.findFirst({
-                            where: { code: { equals: data.destinationBinCode, mode: 'insensitive' } },
-                        });
-                        if (!bin) throw new Error(`${label}: bin "${data.destinationBinCode}" tidak ditemukan.`);
-                        if (bin.id === item.currentBinId) throw new Error(`${label}: barang sudah ada di bin ${bin.code}.`);
-                        destinationBinId = bin.id;
-                    }
-
-                    const ticketNumber = `TKT-${wibDateStamp()}-${randomUUID().slice(0, 6).toUpperCase()}`;
-                    const ticket = await tx.rlInstruction.create({
-                        data: {
-                            ticketNumber,
-                            returnItemId: item.id,
-                            activeKey: item.id,
-                            type: data.type,
-                            destinationName: data.destinationName || null,
-                            scheduledDate: data.scheduledDate ? new Date(data.scheduledDate) : null,
-                            destinationBinId,
-                            reason: data.reason || null,
-                            logisticsPartner: data.logisticsPartner || null,
-                            outboundAwb: data.outboundAwb || null,
-                            createdById: userId,
-                        },
-                    });
-                    await tx.auditLog.create({
-                        data: {
-                            entityType: 'ReturnItem',
-                            entityId: item.id,
-                            action: 'RL_INSTRUCTION_CREATED',
-                            newState: { ticketNumber, type: data.type },
-                            performedById: userId,
-                        },
-                    });
-                    if (await releaseHoldWithinTx(tx, item, ticket, userId)) releasedCount += 1;
-                    created.push(ticket.ticketNumber);
-                }
-                await assertBoxTickets(tx, ids);
-                return { tickets: created, releasedCount };
-            }, { timeout: 60_000 });
-        } catch (error) {
-            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-                throw new Error('Ada barang yang baru saja diberi tiket oleh user lain. Muat ulang lalu coba lagi.');
-            }
-            throw error;
-        }
+        return await createTickets(async (tx) => {
+            const { itemIds } = await loadReQcRequest(tx, shipmentId);
+            await lockOrdersOfItems(tx, itemIds);
+            // Dibaca ulang setelah terkunci: tiket RL atau hasil QC bisa baru saja masuk.
+            const { problem, tickets } = await loadReQcRequest(tx, shipmentId);
+            if (problem) throw new Error(problem);
+            const instructions = tickets.map((t) => instructionInputSchema.parse({ returnItemId: t.itemId, type: 'RE_QC', reason }));
+            return await createInstructionsWithinTx(tx, instructions, userId, 'RE_QC_REQUESTED');
+        });
     }
 
     /** Cocokkan baris file upload dengan barang. Tidak menulis apa pun. */

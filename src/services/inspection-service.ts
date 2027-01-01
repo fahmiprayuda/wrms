@@ -11,8 +11,10 @@ import { isPackageMissing, packageCaseStatus } from '@/lib/investigation';
 import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
 import { arrivalLabel, isReQcRound, itemOfForm, qcFormName } from '@/lib/qc-form-name';
 import { currentItemsFirst } from '@/lib/qc-result';
+import { arrivalsOfRound } from '@/lib/re-qc-coverage';
 import { qtySelect } from '@/lib/units';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
+import { findCoveredArrivalIds } from '@/services/re-qc-coverage-service';
 import { leaveBoxWithinTx } from '@/services/sc-box-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
 import { prisma } from '@/lib/prisma';
@@ -65,7 +67,7 @@ export class InspectionService {
         where: { id: validated.returnItemId },
         include: {
           ...qcLockItemInclude,
-          returnOrder: { include: { shipments: qcLockOrderSelect.shipments } },
+          returnOrder: { include: { shipments: qcLockOrderSelect.shipments, returnItems: qcLockOrderSelect.returnItems } },
           inspectionRecords: { orderBy: { inspectedAt: 'desc' }, select: { systemQuantity: true } },
         },
       });
@@ -91,6 +93,15 @@ export class InspectionService {
       // Data lama yang sudah pernah dinilai bisa tidak punya catatan penerimaan.
       if (!received && item.inspectionRecords.length === 0) {
         throw new Error(`Paket ${order.rmaNumber} belum di-scan terima QC, jadi belum bisa dinilai.`);
+      }
+
+      // Hasil QC ulang berlaku juga untuk paket susulan yang ikut diperiksa, jadi daftarnya harus sama dengan yang dilihat petugas.
+      const included = shipment ? arrivalsOfRound(shipment, order) : [];
+      if (shipment && isReQcForm && !shipment.rlInstruction?.qcDoneAt) {
+        const seen = new Set(validated.includedArrivalIds);
+        if (included.length !== seen.size || included.some((s) => !seen.has(s.id))) {
+          throw new Error(`Daftar paket susulan ${order.rmaNumber} berubah sejak form dibuka. Muat ulang halaman, lalu hitung lagi qty totalnya.`);
+        }
       }
 
       // Label dibaca dari konfigurasi supaya hasil QC tidak bisa memuat pilihan yang tidak ada.
@@ -315,6 +326,7 @@ export class InspectionService {
             systemQuantity,
             ...target,
             form: qcFormName(shipment),
+            ...(included.length > 0 ? { includedArrivals: included.map(arrivalLabel) } : {}),
             rmaStatus: nextOrderStatus,
             shipOut: autoExecutedToPacker,
             dispositionRecommendation: {
@@ -412,6 +424,7 @@ export class InspectionService {
         { shipments: { none: {} }, qcReceivedAt: { not: null } },
       ],
     };
+    const coveredIds = await findCoveredArrivalIds();
     // Yang sudah selesai dilihat di QC Result (Issue #69).
     const unfinished: Prisma.ReturnOrderWhereInput = {
       OR: [
@@ -419,6 +432,7 @@ export class InspectionService {
         {
           shipments: {
             some: {
+              id: { notIn: coveredIds },
               qcReceivedAt: { not: null },
               inspectionRecords: { none: {} },
               investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
@@ -734,8 +748,6 @@ export class InspectionService {
     const scannedCode = validated.scannedCode || null;
     const manualReason = method === 'MANUAL' ? validated.manualReason || null : null;
 
-    const now = new Date();
-
     return await prisma.$transaction(async (tx) => {
       let receivedCount = 0;
 
@@ -746,6 +758,8 @@ export class InspectionService {
       const targetIds = [...targetShipments.map((s) => s.returnOrderId), ...targetOrders.map((o) => o.id)];
       await lockQcManifests(tx, [...targetShipments, ...targetOrders].flatMap((t) => t.qcHandoverManifestId ?? []));
       if (targetIds.length > 0) await lockOrders(tx, targetIds);
+      // Diambil setelah kunci didapat: susulan yang di-scan setelah hasil QC ulang disimpan harus tercatat lebih baru.
+      const now = new Date();
 
       if (shipmentIds.length > 0) {
         const shipments = await tx.returnShipment.findMany({
