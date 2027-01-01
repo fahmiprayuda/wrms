@@ -5,6 +5,7 @@ import { AlertTriangle, Download } from 'lucide-react';
 import {
   countedRows,
   InboundRegisterService,
+  MAX_SEARCH_ROWS,
   parseInboundRegisterFilter,
   type InboundRegisterFilter,
 } from '@/services/inbound-register-service';
@@ -63,18 +64,19 @@ async function InboundRegisterPage({
     filterError = (error as Error).message;
   }
 
-  const [{ all, rows }, pendingCount] = await Promise.all([
-    filter ? InboundRegisterService.getRegister(filter) : { all: [], rows: [] },
+  const [{ all, rows, truncated }, pendingCount] = await Promise.all([
+    filter ? InboundRegisterService.getRegister(filter) : { all: [], rows: [], truncated: false },
     InboundRegisterService.countPending(),
   ]);
   const today = todayInWib();
-  const range = filter && !filter.pending ? filter.range : { from: today, to: today };
-  const status = (filter && !filter.pending && filter.status) || '';
-  const showPending = filter?.pending ?? false;
+  const range = filter?.view === 'RANGE' ? filter.range : { from: today, to: today };
+  const status = (filter?.view === 'RANGE' && filter.status) || '';
+  const showPending = filter?.view === 'PENDING';
+  const search = filter?.view === 'SEARCH' ? filter.query : null;
   const counts = countByInboundStatus(countedRows(all));
   const exportQuery = showPending
     ? 'pending=1'
-    : new URLSearchParams({ ...range, ...(status ? { status } : {}) }).toString();
+    : new URLSearchParams(search ? { q: search } : { ...range, ...(status ? { status } : {}) }).toString();
   const counted = countedRows(rows);
   const totalKoli = counted.reduce((sum, r) => sum + r.koli, 0);
 
@@ -87,6 +89,29 @@ async function InboundRegisterPage({
             Barang masuk dari kurir, satu baris per kedatangan (RMA + AWB). Tanggal mengikuti WIB, urut dari yang paling awal diterima.
           </p>
         </div>
+
+        {/* Form sendiri, tanpa tanggal: RMA yang sama bisa datang di hari yang berbeda. */}
+        <form method="get" role="search" className="flex flex-wrap items-end gap-3">
+          <label className="text-xs font-medium text-slate-600 flex flex-col gap-1 w-full sm:w-80">
+            Cari RMA atau AWB (semua tanggal)
+            <input
+              key={params.get('q')}
+              type="search"
+              name="q"
+              defaultValue={params.get('q') ?? ''}
+              placeholder="Scan atau ketik No RMA / AWB"
+              className={inputClass}
+            />
+          </label>
+          <button type="submit" className="h-9 px-4 rounded-md bg-[#0A66C2] text-white text-xs font-semibold hover:bg-[#004182]">
+            Cari
+          </button>
+          {params.get('q') && (
+            <Link href="/inbound-register" className="h-9 inline-flex items-center text-xs font-semibold text-[#0A66C2] underline">
+              Kembali ke register hari ini
+            </Link>
+          )}
+        </form>
 
         <div className="flex flex-wrap items-end justify-between gap-3">
           <form method="get" className="flex flex-wrap items-end gap-3">
@@ -144,6 +169,7 @@ async function InboundRegisterPage({
       <div className="rounded-lg bg-white border border-slate-200 shadow-2xs overflow-x-auto">
         <p className="px-4 py-3 text-xs text-slate-600 border-b border-slate-200">
           {showPending && <strong className="text-slate-900">Paket Pending, semua tanggal: </strong>}
+          {search && <strong className="text-slate-900">Hasil pencarian &quot;{search}&quot;, semua tanggal: </strong>}
           <strong className="text-slate-900">{counted.length}</strong> paket ·{' '}
           <strong className="text-slate-900">{totalKoli}</strong> koli
           {counted.length < rows.length && ` (${rows.length - counted.length} salah input / belum sampai tidak dihitung)`}
@@ -154,6 +180,11 @@ async function InboundRegisterPage({
               </span>
             ))}
         </p>
+        {truncated && (
+          <p className="px-4 py-2 text-xs font-medium text-amber-900 bg-amber-50 border-b border-amber-200">
+            Hanya {MAX_SEARCH_ROWS} kedatangan terbaru yang tampil. Ketik nomor yang lebih lengkap.
+          </p>
+        )}
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
@@ -185,7 +216,11 @@ async function InboundRegisterPage({
             {rows.length === 0 && (
               <tr>
                 <td colSpan={HEADERS.length} className="py-8 text-center text-slate-500">
-                  {showPending ? 'Tidak ada paket Pending.' : 'Tidak ada barang masuk yang cocok dengan filter ini.'}
+                  {showPending
+                    ? 'Tidak ada paket Pending.'
+                    : search
+                      ? 'RMA atau AWB ini belum pernah diterima di Inbound.'
+                      : 'Tidak ada barang masuk yang cocok dengan filter ini.'}
                 </td>
               </tr>
             )}

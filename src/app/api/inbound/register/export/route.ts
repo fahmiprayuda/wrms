@@ -25,9 +25,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const { rows } = await InboundRegisterService.getRegister(filter);
-    const name = filter.pending
-      ? `pending_${todayInWib()}`
-      : [filter.range.from, filter.range.to, filter.status?.toLowerCase()].filter(Boolean).join('_');
+    const name =
+      filter.view === 'RANGE'
+        ? [filter.range.from, filter.range.to, filter.status?.toLowerCase()].filter(Boolean).join('_')
+        : `${filter.view === 'PENDING' ? 'pending' : 'pencarian'}_${todayInWib()}`;
     const buffer = await writeXlsxFile(buildInboundRegisterSheet(rows), {
       sheet: 'Register Inbound',
       columns: INBOUND_REGISTER_COLUMNS,
