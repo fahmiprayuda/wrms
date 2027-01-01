@@ -65,12 +65,9 @@ describe('pencarian hasil QC', () => {
 });
 
 describe('currentItemsFirst', () => {
-    it('menaruh barang yang sudah digantikan di akhir', () => {
-        const items = [
-            { id: 'lama', previousItemId: null },
-            { id: 'baru', previousItemId: 'lama' },
-            { id: 'lain', previousItemId: null },
-        ];
-        expect(currentItemsFirst(items).map((i) => i.id)).toEqual(['baru', 'lain', 'lama']);
+    it('menaruh barang yang sudah digantikan atau disatukan di akhir', () => {
+        const item = (id: string, previousItemId: string | null = null, mergedIntoId: string | null = null) => ({ id, previousItemId, mergedIntoId });
+        const items = [item('lama'), item('disatukan', null, 'lain'), item('baru', 'lama'), item('lain')];
+        expect(currentItemsFirst(items).map((i) => i.id)).toEqual(['baru', 'lain', 'lama', 'disatukan']);
     });
 });

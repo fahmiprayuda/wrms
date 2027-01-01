@@ -7,6 +7,7 @@ import { clsx } from 'clsx';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BoxTag } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { withBoxmates } from '@/lib/sc-box';
 import type { InstructionItemRow } from '@/services/rl-instruction-service';
@@ -77,6 +78,7 @@ function ItemTable({
               <td className="py-2 px-3 font-mono">
                 {item.rmaNumber}
                 <BoxTag box={item.box} rmaNumber={item.rmaNumber} inline />
+                <OriginTag origin={item.origin} />
                 <div className="text-slate-500">{item.trackingNumber}</div>
               </td>
               <td className="py-2 px-3">
@@ -84,7 +86,10 @@ function ItemTable({
                 <div className="text-slate-500">{item.sku}</div>
               </td>
               <td className="py-2 px-3">{item.quantity}<PcsNote item={item} /></td>
-              <td className="py-2 px-3">{item.location}</td>
+              <td className="py-2 px-3">
+                {item.location}
+                {item.storage && <div className="text-slate-500">{item.storage}</div>}
+              </td>
               <td className="py-2 px-3">
                 {showAge
                   ? ageInDays(item.receivedAt) === null ? '-' : `${ageInDays(item.receivedAt)} hari`
@@ -311,7 +316,7 @@ export function ReverseLogisticClientView({ waiting, tickets, bins, canManage }:
             </button>
           </div>
           <p className="text-xs text-slate-500">
-            {[...selected.values()].slice(0, 8).map((i) => `${i.rmaNumber}/${i.sku}`).join(', ')}
+            {[...selected.values()].slice(0, 8).map((i) => `${i.rmaNumber}/${i.sku}${i.origin ? ` (${i.origin})` : ''}`).join(', ')}
             {selected.size > 8 && `, +${selected.size - 8} lagi`}
           </p>
           <InstructionForm

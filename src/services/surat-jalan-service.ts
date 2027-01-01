@@ -2,6 +2,7 @@
 import type { Prisma } from '@prisma/client';
 import { boxLabel } from '@/constants/koli';
 import { boxContentsSelect, groupBoxes, type Box } from '@/lib/koli';
+import { originLabel, originSelect, type ItemOrigin } from '@/lib/package-content';
 import { rowsByBox } from '@/lib/sc-box';
 import { groupByAwb } from '@/lib/shared-awb';
 import { printStatusLabel } from '@/lib/print-notification';
@@ -42,6 +43,10 @@ const itemCells = (rmaNumber: string, i: { sku: string; productName: string } & 
     i.productName,
     qtyCell(i),
 ];
+/** No RMA beserta keterangan paket susulannya, supaya RMA yang tertulis dua kali tetap bisa dibedakan (Issue #139). */
+const rmaCell = ({ rmaNumber, origin }: { rmaNumber: string; origin: string | null }) => (origin ? `${rmaNumber} (${origin})` : rmaNumber);
+const rmaOf = (item: ItemOrigin & { returnOrder: { rmaNumber: string } }) =>
+    rmaCell({ rmaNumber: item.returnOrder.rmaNumber, origin: originLabel(item) });
 const itemTotals = (items: { quantity: number }[]) => [`${items.length} barang`, `${sumQty(items)} qty`];
 
 interface Package {
@@ -155,18 +160,24 @@ async function inboundQc(id: string) {
     };
 }
 
-/** Isi box yang diterima SC saat checklist, per RMA. Kosong untuk manifest sebelum Issue #125. */
-async function boxesAtChecklist(m: { manifestNumber: string }, rmas: { orderId: string }[]): Promise<string[][]> {
+/** Isi box yang diterima SC saat checklist, per barang. Kosong untuk manifest sebelum Issue #125. */
+async function withBoxesAtChecklist<T extends { orderId: string; returnItemId: string }>(m: { manifestNumber: string }, rows: T[]) {
     const logs = await prisma.auditLog.findMany({
         where: {
             entityType: 'ReturnOrder',
-            entityId: { in: rmas.map((r) => r.orderId) },
+            entityId: { in: rows.map((r) => r.orderId) },
             action: 'SC_VALIDATION_MATCHED',
             newState: { path: ['manifestNumber'], equals: m.manifestNumber },
         },
-        select: { newState: true },
+        select: { entityId: true, newState: true },
     });
-    return logs.map((l) => (l.newState as { boxRmaNumbers?: string[] } | null)?.boxRmaNumbers ?? []);
+    const states = logs.map((l) => ({ orderId: l.entityId, ...(l.newState as { returnItemId?: string; boxRmaNumbers?: string[] }) }));
+    return rows.map((row) => {
+        // Checklist sebelum Issue #139 mencatat per RMA, tanpa ID barang.
+        const state =
+            states.find((s) => s.returnItemId === row.returnItemId) ?? states.find((s) => !s.returnItemId && s.orderId === row.orderId);
+        return { ...row, boxRmaNumbers: state?.boxRmaNumbers ?? [] };
+    });
 }
 
 async function qcSc(id: string) {
@@ -177,10 +188,9 @@ async function qcSc(id: string) {
     // Barang yang diterima baru pasti setelah SC mencocokkan fisiknya.
     if (!m || pending.length > 0) return null;
 
-    const manifestRows = scManifestRows(m);
-    const rows = rowsByBox(manifestRows, await boxesAtChecklist(m, manifestRows));
+    const rows = rowsByBox(await withBoxesAtChecklist(m, scManifestRows(m)));
     const boxed = rows.some((r) => r.boxOrder);
-    const heldCount = rows.filter((r) => r.isFirstOfRma && r.held).length;
+    const heldCount = rows.filter((r) => r.isFirstOfPackage && r.held).length;
     const checker = scCheckerName(m) ?? m.receivedByScName;
     return {
         number: m.manifestNumber,
@@ -191,17 +201,17 @@ async function qcSc(id: string) {
         columns: [...(boxed ? ['Isi Box'] : []), ...ITEM_COLUMNS, 'Storage', 'Notes', 'Berat Paket', 'Checklist SC'],
         rows: rows.map((r) => [
             ...(boxed ? [r.boxOrder ?? '-'] : []),
-            ...itemCells(r.rmaNumber, r),
+            ...itemCells(rmaCell(r), r),
             r.storage ?? '-',
             [r.notes, r.scNotes && `SC: ${r.scNotes}`].filter(Boolean).join(' · ') || '-',
-            // Berat dicatat per paket, jadi hanya ditulis di baris pertama RMA.
-            r.isFirstOfRma ? formatKg(r.weightKg) : '',
+            // Berat dicatat per paket, jadi hanya ditulis di baris pertamanya.
+            r.isFirstOfPackage ? formatKg(r.weightKg) : '',
             r.held ? 'DITAHAN (selisih)' : 'Diterima',
         ]),
         totals: [
             ...itemTotals(rows),
             formatKg(m.totalWeightKg || null),
-            ...(heldCount > 0 ? [`${heldCount} RMA ditahan`] : []),
+            ...(heldCount > 0 ? [`${heldCount} barang ditahan`] : []),
         ],
         notes: m.notes,
     };
@@ -228,7 +238,7 @@ async function packer(id: string) {
     ]);
     const found = await prisma.returnItem.findMany({
         where: { id: { in: [...handed, ...m.returnItems.map((i) => i.id)] } },
-        include: { returnOrder: { select: { rmaNumber: true } }, inspectionRecords: countRecords },
+        include: { returnOrder: { select: { rmaNumber: true } }, arrival: originSelect.arrival, inspectionRecords: countRecords },
         orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
     });
     const items = found.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
@@ -241,7 +251,7 @@ async function packer(id: string) {
         meta: [['Asal', origin]] as [string, string][],
         columns: [...ITEM_COLUMNS, 'Keterangan'],
         rows: items.map((i) => [
-            ...itemCells(i.returnOrder.rmaNumber, i),
+            ...itemCells(rmaOf(i), i),
             returned.includes(i.id) ? 'Tidak diterima Packer' : '',
         ]),
         totals: itemTotals(items),
@@ -264,7 +274,7 @@ async function packerOutbound(id: string) {
         include: {
             handedOverBy: person,
             returnItems: {
-                include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect, inspectionRecords: countRecords },
+                include: { returnOrder: { select: { rmaNumber: true } }, arrival: originSelect.arrival, koli: boxContentsSelect, inspectionRecords: countRecords },
                 orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
             },
         },
@@ -279,7 +289,7 @@ async function packerOutbound(id: string) {
         to: { role: 'Outbound', name: m.receivedByOutboundName ?? '' },
         meta: [] as [string, string][],
         columns: [...BOX_COLUMNS, ...ITEM_COLUMNS],
-        rows: boxes.flatMap((b) => b.items.map((i) => [...boxCells(b, i), ...itemCells(i.returnOrder.rmaNumber, i)])),
+        rows: boxes.flatMap((b) => b.items.map((i) => [...boxCells(b, i), ...itemCells(rmaOf(i), i)])),
         merge: boxMerge(boxes),
         totals: [...boxTotals(boxes), ...itemTotals(items)],
         notes: m.notes,
@@ -294,7 +304,7 @@ async function outboundCourier(id: string) {
     if (!m) return null;
     const found = await prisma.returnItem.findMany({
         where: { koli: { courierManifestId: m.id } },
-        include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect, inspectionRecords: countRecords },
+        include: { returnOrder: { select: { rmaNumber: true } }, arrival: originSelect.arrival, koli: boxContentsSelect, inspectionRecords: countRecords },
         orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
     });
     const items = found.map((i) => ({ ...i, ...countAt(i, m.createdAt) }));
@@ -310,7 +320,7 @@ async function outboundCourier(id: string) {
         ] as [string, string][],
         columns: [...BOX_COLUMNS, 'No AWB', ...ITEM_COLUMNS],
         rows: boxes.flatMap((b) =>
-            b.items.map((i) => [...boxCells(b, i), i.outboundAwb ?? '-', ...itemCells(i.returnOrder.rmaNumber, i)])
+            b.items.map((i) => [...boxCells(b, i), i.outboundAwb ?? '-', ...itemCells(rmaOf(i), i)])
         ),
         merge: boxMerge(boxes),
         totals: [...boxTotals(boxes), ...itemTotals(items)],
@@ -325,6 +335,7 @@ async function reQc(id: string) {
             returnItem: {
                 include: {
                     returnOrder: { select: { rmaNumber: true } },
+                    arrival: originSelect.arrival,
                     inspectionRecords: { orderBy: { inspectedAt: 'desc' as const } },
                 },
             },
@@ -352,7 +363,7 @@ async function reQc(id: string) {
         rows: list.map(({ item, result, ...t }) => {
             return [
                 t.ticketNumber,
-                ...itemCells(item.returnOrder.rmaNumber, item),
+                ...itemCells(rmaOf(item), item),
                 toQc
                     ? (t.reason ?? '')
                     : [result?.grade.replace('_', ' '), result?.qcCategoryLabel, result?.qcActionLabel].filter(Boolean).join(' · '),

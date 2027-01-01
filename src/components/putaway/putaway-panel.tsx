@@ -8,11 +8,13 @@ import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
 import { BoxTag } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
 import {
     addItems,
     applyScan,
+    binConflict,
     binProblem,
     EMPTY_PUTAWAY,
     findBin,
@@ -206,6 +208,11 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
         if (!bin || binProblem(bin)) return handleCode(code);
         const moved = withBoxmates([itemById.get(itemId)!], items);
         const ids = new Set(moved.map((i) => i.id));
+        const conflict = moved.map((i) => binConflict(live, i, bin, { items, bins })).find((problem) => problem !== null);
+        if (conflict) {
+            setFeedback({ tone: 'error', text: conflict });
+            return focusScan();
+        }
         update({ ...live, rows: live.rows.map((r) => (ids.has(r.itemId) ? { ...r, binId: bin.id } : r)) });
         setFeedback({ tone: 'ok', text: `${[...new Set(moved.map((i) => i.rmaNumber))].join(', ')} pindah ke ${bin.code}.` });
         focusScan();
@@ -218,7 +225,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
             update({ ...live, rows: live.rows.filter((r) => !together.some((i) => i.id === r.itemId)) });
             setFeedback(null);
         } else {
-            show(addItems(live, together, bins));
+            show(addItems(live, together, { items, bins }));
         }
         focusScan();
     };
@@ -393,6 +400,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                         <tr key={row.itemId} className={clsx('align-top', !bin && 'bg-amber-50/60')}>
                                             <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                                                 {item.rmaNumber}
+                                                <OriginTag origin={item.origin} />
                                                 <BoxTag box={item.box} rmaNumber={item.rmaNumber} />
                                             </td>
                                             <ProductCell item={item} />
@@ -515,6 +523,7 @@ export function PutawayPanel({ items: allItems, bins, awbPackages, userId }: Put
                                     </td>
                                     <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
                                         {item.rmaNumber}
+                                        <OriginTag origin={item.origin} />
                                         <BoxTag box={item.box} rmaNumber={item.rmaNumber} />
                                         {!item.graded && <div className="font-sans font-medium text-amber-800">Belum dinilai QC</div>}
                                     </td>

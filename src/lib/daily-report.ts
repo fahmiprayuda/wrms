@@ -164,9 +164,10 @@ export const REPORT_KEY_LABELS: Record<ReportKey, string> = {
 export const isReportKey = (key: string): key is ReportKey => Object.hasOwn(REPORT_KEY_LABELS, key);
 export const isRemaining = (key: ReportKey): key is RemainingKey => (REMAINING_KEYS as readonly string[]).includes(key);
 
-/** Satu RMA bisa datang lebih dari satu paket, dan tiap paket punya form QC sendiri. */
+/** Satu RMA bisa datang lebih dari satu paket. Tiap paket punya form QC dan, sejak Issue #139, stok sendiri. */
 const PACKAGE_KEYS: ReportKey[] = ['inbound', 'doneQc', 'pendingQc', 'atInbound'];
-export const reportUnit = (key: ReportKey) => (PACKAGE_KEYS.includes(key) ? 'paket' : 'RMA');
+const STOCK_KEYS: ReportKey[] = ['stock', 'stockIn', 'stockOut'];
+export const reportUnit = (key: ReportKey) => (PACKAGE_KEYS.includes(key) ? 'paket' : STOCK_KEYS.includes(key) ? 'barang' : 'RMA');
 
 /** Yang bisa tercatat berkali-kali untuk satu RMA: beberapa kasus, atau beberapa koli. Dihitung sekali. */
 const ONCE_PER_RMA: ReportKey[] = ['investigation', 'opened', 'closed', 'lost', 'outbound'];

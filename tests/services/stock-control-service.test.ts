@@ -34,17 +34,24 @@ describe('stayWhere (Issue #121)', () => {
 describe('export rekap SC', () => {
     const row: RecapRow = {
         id: 's1', rmaNumber: 'RMA1', orderItemId: null, sku: 'SKU1', productName: 'Kaos', quantity: 2, pcsPerQty: null, physicalPcs: null,
-        storage: 'Notmatch · NOM-01-01-01', enteredAt: new Date('2026-12-29T03:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available', box: null,
+        storage: 'Notmatch · NOM-01-01-01', enteredAt: new Date('2026-12-29T03:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available', origin: null, box: null,
     };
     const values = (r: RecapRow) => buildRecapSheet([r])[1].map((cell) => (cell as { value?: unknown } | null)?.value ?? null);
 
     it('kolomnya sama dengan judul dan jamnya WIB', () => {
         const [header, first] = buildRecapSheet([row]);
-        expect([header.length, first.length, RECAP_COLUMNS.length]).toEqual([12, 12, 12]);
-        expect(RECAP_SHEET_HEADERS.slice(-3)).toEqual(['Keterangan', 'Isi Box', 'RMA Satu Box']);
+        expect([header.length, first.length, RECAP_COLUMNS.length]).toEqual([13, 13, 13]);
+        expect(RECAP_SHEET_HEADERS.slice(-3)).toEqual(['Isi Box', 'RMA Satu Box', 'Asal Paket']);
         expect(values(row)).toEqual([
-            'RMA1', '', 'Kaos', 2, 'Notmatch · NOM-01-01-01', new Date('2026-12-29T10:00:00Z'), 'Budi', null, '', 'Available', '', '',
+            'RMA1', '', 'Kaos', 2, 'Notmatch · NOM-01-01-01', new Date('2026-12-29T10:00:00Z'), 'Budi', null, '', 'Available', '', '', '',
         ]);
+    });
+
+    it('barang dari paket susulan menyebut asalnya (Issue #139)', () => {
+        const at = RECAP_SHEET_HEADERS.indexOf('Asal Paket');
+        expect(at).toBeGreaterThan(-1);
+        expect(values({ ...row, origin: 'Follow-up #2 · Kelengkapan' })[at]).toBe('Follow-up #2 · Kelengkapan');
+        expect(values(row)[at]).toBe('');
     });
 
     it('barang keluar memuat tanggal keluar dan PIC Out', () => {
@@ -54,7 +61,7 @@ describe('export rekap SC', () => {
 
     it('RMA satu box memuat urutannya dan daftar RMA yang sama di setiap baris (Issue #125)', () => {
         const box = { id: 'b1', rmaNumbers: ['RMA1', 'RMA2'] };
-        expect(values({ ...row, box }).slice(-2)).toEqual(['1/2', 'RMA1, RMA2']);
-        expect(values({ ...row, rmaNumber: 'RMA2', box }).slice(-2)).toEqual(['2/2', 'RMA1, RMA2']);
+        expect(values({ ...row, box }).slice(-3, -1)).toEqual(['1/2', 'RMA1, RMA2']);
+        expect(values({ ...row, rmaNumber: 'RMA2', box }).slice(-3, -1)).toEqual(['2/2', 'RMA1, RMA2']);
     });
 });

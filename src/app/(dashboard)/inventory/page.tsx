@@ -6,6 +6,7 @@ import { InventoryService } from '@/services/inventory-service';
 import { POSITION_STAGES } from '@/lib/item-position';
 import type { InspectionGrade, TradeType } from '@/types/domain';
 import { withPageAccess } from '@/components/ui/page-access';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 
 export const metadata = {
@@ -101,6 +102,7 @@ async function InventoryPage({
                   <Link href={`/rma/${encodeURIComponent(r.rmaNumber)}`} className="text-[#0A66C2] hover:underline">
                     {r.rmaNumber}
                   </Link>
+                  <OriginTag origin={r.origin} />
                 </td>
                 <td className="py-2.5 px-4 font-mono">{r.awb || '-'}</td>
                 <td className="py-2.5 px-4 font-mono">{r.sku ?? '-'}</td>

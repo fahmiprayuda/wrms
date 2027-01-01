@@ -31,6 +31,9 @@ const item = (n: number): PutawayItem => ({
     scNotes: n === 1 ? 'dus penyok' : null,
     receivedAt: null,
     box: null,
+    origin: null,
+    arrivalId: null,
+    claims: [],
 });
 const items = [item(1), item(2), item(3)];
 const bins = [

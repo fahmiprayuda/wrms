@@ -19,6 +19,7 @@ const koli = (code: string, rmas: [string, string | null][], over: Partial<Outbo
   items: rmas.map(([rmaNumber, outboundAwb], i) => ({
     id: `${code}-${rmaNumber}`,
     rmaNumber,
+    origin: null,
     boxOrder: `${i + 1}/${rmas.length}`,
     productName: `Produk ${rmaNumber}`,
     quantity: 1,
@@ -89,6 +90,8 @@ describe('Outbound tanpa nomor PKG (Issue #119)', () => {
       quantity: 1,
       pcsPerQty: null,
       physicalPcs: null,
+      packageContent: null,
+      arrival: null,
       packageCode: 'PKG-A',
       returnOrder: { rmaNumber },
       koli: { weightKg: 1, items: contents },

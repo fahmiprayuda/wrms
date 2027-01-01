@@ -1,7 +1,7 @@
 'use client';
 
 import { koliLabel } from '@/constants/koli';
-import type { ArrivalRef } from '@/lib/qc-form-name';
+import { itemOfForm, mainItemOf, type ArrivalRef } from '@/lib/qc-form-name';
 import { groupByAwb, isSameCode, rmasOfAwb, sharedAwbMessage } from '@/lib/shared-awb';
 import React, { useState, useRef, useEffect } from 'react';
 import { useUrlTab } from '@/lib/use-url-tab';
@@ -39,6 +39,8 @@ export interface IncomingManifestItemOrder {
     id: string;
     sku: string;
     productName: string;
+    arrivalId: string | null;
+    inspectionRecords?: { shipmentId: string | null }[];
   })[];
 }
 
@@ -59,6 +61,8 @@ export interface IncomingManifestShipment {
   awbs?: string[];
   /** Hanya untuk QC ulang: belum di-scan dan sedang dicari di Investigasi. */
   missing?: boolean;
+  /** Hanya untuk QC ulang: barang yang diperiksa di putaran ini. */
+  rlInstruction?: { returnItemId: string } | null;
   returnOrder: IncomingManifestItemOrder;
 }
 
@@ -114,7 +118,7 @@ interface QcManifestReceiptPanelProps {
 
 function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
   const shipmentRows: ManifestRow[] = manifest.returnShipments.map((sh) => {
-    const firstItem = sh.returnOrder.returnItems[0];
+    const main = mainItemOf(sh.returnOrder.returnItems);
     return {
       rowKey: `sh-${sh.id}`,
       kind: 'shipment',
@@ -130,16 +134,17 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       awbs: sh.awbs ?? [sh.trackingNumber],
       missing: Boolean(sh.missing),
       returnOrderId: sh.returnOrder.id,
-      productName: firstItem?.productName ?? null,
-      sku: firstItem?.sku || '—',
-      count: firstItem ?? null,
+      productName: main?.productName ?? null,
+      sku: main?.sku || '—',
+      // Isi paket susulan baru diketahui setelah dinilai (Issue #139).
+      count: itemOfForm(sh.returnOrder.returnItems, sh) ?? null,
       qcReceivedAt: sh.qcReceivedAt,
       qcReceivedByName: sh.qcReceivedBy?.name || null,
     };
   });
 
   const legacyOrderRows: ManifestRow[] = manifest.returnOrders.map((ord) => {
-    const firstItem = ord.returnItems[0];
+    const main = mainItemOf(ord.returnItems);
     return {
       rowKey: `ord-${ord.id}`,
       kind: 'order',
@@ -152,9 +157,9 @@ function mapManifestRows(manifest: IncomingQcManifest): ManifestRow[] {
       awbs: [ord.trackingNumber],
       missing: false,
       returnOrderId: ord.id,
-      productName: firstItem?.productName ?? null,
-      sku: firstItem?.sku || '—',
-      count: firstItem ?? null,
+      productName: main?.productName ?? null,
+      sku: main?.sku || '—',
+      count: main ?? null,
       qcReceivedAt: ord.qcReceivedAt,
       qcReceivedByName: ord.qcReceivedBy?.name || null,
     };

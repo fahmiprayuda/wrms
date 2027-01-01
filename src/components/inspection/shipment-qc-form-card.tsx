@@ -2,33 +2,41 @@
 
 import React, { useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Camera, CheckCheck, CheckCircle2, Minus, Plus, Printer, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCheck, CheckCircle2, Info, Minus, Plus, Printer, ShieldCheck, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { koliLabel } from '@/constants/koli';
 import { Button } from '@/components/ui/button';
 import { DraftNotice } from '@/components/ui/draft-notice';
 import { QcCheckList } from '@/components/inspection/qc-check-list';
+import { RequestReQcButton } from '@/components/inspection/request-re-qc-button';
 import { SerialNumberFields } from '@/components/inspection/serial-number-fields';
 import { GradeBadge, StatusBadge, TradeTypeBadge } from '@/components/ui/badge';
 import { InspectionGrade, TradeType, RmaStatus, ItemOwnership } from '@/types/domain';
 import { generateBarcodeSvgString } from '@/lib/barcode';
 import { errorMessage } from '@/lib/error-message';
-import { arrivalLabel, isReQcRound, qcFormName, recordOfForm } from '@/lib/qc-form-name';
-import { arrivalsOfRound, type ReQcTicketRef } from '@/lib/re-qc-coverage';
+import { PACKAGE_CONTENT_LABELS, PACKAGE_CONTENTS, type PackageContent } from '@/lib/package-content';
+import { arrivalLabel, isReQcRound, itemOfForm, mainItemOf, qcFormName, recordOfForm } from '@/lib/qc-form-name';
+import { arrivalsOfRound, type MergeTicket } from '@/lib/re-qc-coverage';
+import { defaultReQcReason, type ReQcTarget } from '@/lib/re-qc-request';
+import { INSTRUCTION_STATUS_LABELS } from '@/lib/rl-instruction';
+import { sameStorageClaim, sameStorageProblem, type StorageClaim } from '@/lib/same-storage';
 import { formatInspectedAt, printQcResultSlip } from '@/lib/qc-slip';
 import { useFormDraft } from '@/lib/use-form-draft';
 import {
   EXPIRY_DATE_RANGE,
   MAX_QC_PHOTOS,
   NORMAL_CHOICES,
+  PACKAGE_CONTENT_FIELD,
   QC_CHECK_FIELDS,
   QC_PCS_FIELDS,
   QC_REQUIRED_FIELDS,
   SHIP_OUT_ACTION_CODES,
+  asksPackageContent,
   createInspectionSchema,
   destinationLabel,
   gradeFromChecks,
   isPcsShort,
+  packageContentProblem,
   qcChecksSchema,
   qcDraftSchema,
   systemQuantityOf,
@@ -75,9 +83,11 @@ export interface ReturnItemWithInspection extends QtyWithPcs {
   currentGrade: InspectionGrade | null;
   currentBinId: string | null;
   previousItemId?: string | null;
+  /** Kedatangan yang membawa barang ini; null untuk kedatangan pertama. */
+  arrivalId: string | null;
+  packageContent: PackageContent | null;
+  mergedIntoId: string | null;
   inspectionRecords?: InspectionRecordItem[];
-  /** Tiket QC ulang terakhir. */
-  instructions?: (ReQcTicketRef & { rejectReason: string | null; closedAt: string | Date | null })[];
 }
 
 export interface ShipmentWithInspection {
@@ -85,6 +95,9 @@ export interface ShipmentWithInspection {
   shipmentSeq: number;
   reQcSeq: number;
   shipmentType: string;
+  rlInstructionId?: string | null;
+  /** Tiket QC ulang yang diminta dari form ini. */
+  mergeTicket?: MergeTicket | null;
   /** Tiket asal putaran QC ulang. */
   rlInstruction?: {
     ticketNumber: string;
@@ -159,8 +172,8 @@ function activeDestination(
   return actions.some((a) => a.code === destination?.actionCode) ? destination : null;
 }
 
-/** Isian awal: kosong, atau hasil QC yang sedang diubah. Isi per qty milik produknya, jadi diteruskan dari hasil sebelumnya. */
-function initialDraft(record: InspectionRecordItem | null, pcsPerQty: number | null): QcDraft {
+/** Isian awal: kosong, atau hasil QC yang sedang diubah. Isi per qty dan isi paketnya diteruskan dari hasil sebelumnya. */
+function initialDraft(record: InspectionRecordItem | null, pcsPerQty: number | null, packageContent: PackageContent | null): QcDraft {
   const actionCode = SHIP_OUT_ACTION_CODES.find((c) => c === record?.qcActionCode);
   // "Kurang" yang otomatis karena isinya kurang bukan jawaban petugas, jadi ditanyakan lagi bila isinya dikoreksi.
   const autoIncomplete = record && record.physicalQuantity !== null && isPcsShort(record.physicalQuantity, record);
@@ -171,6 +184,7 @@ function initialDraft(record: InspectionRecordItem | null, pcsPerQty: number | n
       )
     ),
     quantity: record?.physicalQuantity?.toString() ?? '',
+    packageContent: record?.packageContent ?? packageContent,
     pcsPerQty: (record ? record.pcsPerQty : pcsPerQty)?.toString() ?? '',
     physicalPcs: record?.physicalPcs?.toString() ?? '',
     expiryDate: record?.expiryDate ? new Date(record.expiryDate).toISOString().slice(0, 10) : '',
@@ -277,7 +291,7 @@ function ReQcComparison({
   order: ReturnOrderWithItems;
   item: ReturnItemWithInspection;
   round: ShipmentWithInspection;
-  /** Paket susulan yang diperiksa bersama. */
+  /** Kedatangan lain yang barangnya disatukan di form ini. */
   included: ShipmentWithInspection[];
 }) {
   const sentAt = new Date(round.qcHandoverAt ?? round.handoverAt);
@@ -294,13 +308,13 @@ function ReQcComparison({
       </div>
       {included.length > 0 && (
         <div className="px-3 py-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900">
-          <p className="font-semibold">Periksa bersama paket susulan</p>
+          <p className="font-semibold">Disatukan dengan</p>
           <ul className="mt-0.5">
             {included.map((s) => (
               <li key={s.id}>{arrivalLabel(s)} · <span className="font-mono">{s.trackingNumber}</span></li>
             ))}
           </ul>
-          <p className="mt-1 text-xs">Hasil di form ini berlaku untuk semuanya. Paket susulannya tidak perlu diisi lagi.</p>
+          <p className="mt-1 text-xs">Hasil di form ini berlaku untuk semuanya. Formnya tidak perlu diisi lagi.</p>
         </div>
       )}
       {previous ? (
@@ -336,12 +350,16 @@ function ReQcComparison({
 
 interface ShipmentQcFormCardProps {
   order: ReturnOrderWithItems;
-  item: ReturnItemWithInspection;
+  /** Kosong untuk paket susulan yang belum dinilai; barisnya dibuat saat hasilnya disimpan (Issue #139). */
+  item: ReturnItemWithInspection | undefined;
   shipment: ShipmentWithInspection | null;
   qcCategories: QcOptionItem[];
   qcActions: QcOptionItem[];
   /** Pemeriksaan baru: hasil sebelumnya tidak dipakai sebagai isian awal. */
   startBlank?: boolean;
+  /** Barang lain dari RMA ini yang bisa diminta turun dari rak. */
+  reQcTargets?: ReQcTarget[];
+  storageClaims?: StorageClaim[];
   /** Halaman tujuan setelah hasil disimpan. */
   returnHref: string;
   /** Pemilik draft isian. `null` untuk form terkunci, yang isiannya tidak disimpan. */
@@ -350,11 +368,13 @@ interface ShipmentQcFormCardProps {
 
 export function ShipmentQcFormCard({
   order,
-  item,
+  item: ownItem,
   shipment,
   qcCategories,
   qcActions,
   startBlank = false,
+  reQcTargets = [],
+  storageClaims = [],
   returnHref,
   draftOwnerId,
 }: ShipmentQcFormCardProps) {
@@ -362,28 +382,33 @@ export function ShipmentQcFormCard({
   const formId = useId();
   const expiryRef = useRef<HTMLInputElement>(null);
   const isReQc = isReQcRound(shipment);
-  const included = shipment ? arrivalsOfRound(shipment, { shipments: order.shipments ?? [], returnItems: order.returnItems }) : [];
-  /** Qty dan pcs dihitung dari semua kedatangan. */
-  const countsAllArrivals = shipment?.shipmentType === 'SUPPLEMENTARY' || included.length > 0;
-  const latestRec = recordOfForm(item, shipment);
+  const included = shipment ? arrivalsOfRound(shipment, order.shipments ?? []) : [];
+  /** Paket susulan yang belum dinilai memakai SKU dan nama produk barang pertama. */
+  const item = (ownItem ?? mainItemOf(order.returnItems))!;
+  const asksContent = asksPackageContent(ownItem, shipment);
+  const latestRec = recordOfForm(ownItem, shipment);
   const existingRec = startBlank ? null : latestRec;
-  const systemQuantity = systemQuantityOf(item, item.inspectionRecords ?? []);
+  /** Paket susulan bisa berisi sebagian saja, jadi qty-nya tidak dibandingkan dengan sistem. */
+  const systemQuantity = ownItem ? systemQuantityOf(ownItem, ownItem.inspectionRecords ?? []) : null;
 
   const withActiveDestination = (draft: QcDraft): QcDraft => ({
     ...draft,
     destination: activeDestination(draft.destination, qcCategories, qcActions),
   });
   const { values, setValues, restored, reset, discard } = useFormDraft<QcDraft>({
-    key: draftOwnerId && `wrms_qc_form_${draftOwnerId}_${item.id}_${shipment?.id ?? 'none'}`,
+    key: draftOwnerId && `wrms_qc_form_${draftOwnerId}_${ownItem?.id ?? 'new'}_${shipment?.id ?? 'none'}`,
     // Draft dari sebelum hasil QC terakhir, atau dari mode Edit saat ini QC ulang, tidak dipakai.
     base: `${startBlank ? 'new' : 'edit'}:${latestRec?.id ?? ''}`,
-    initial: () => withActiveDestination(initialDraft(existingRec, item.inspectionRecords?.[0]?.pcsPerQty ?? null)),
+    initial: () =>
+      withActiveDestination(
+        initialDraft(existingRec, item.inspectionRecords?.[0]?.pcsPerQty ?? null, ownItem?.packageContent ?? null)
+      ),
     parse: (saved) => {
       const draft = qcDraftSchema.safeParse(saved);
       return draft.success ? withActiveDestination(draft.data) : null;
     },
   });
-  const { quantity, expiryDate, serialNumbers, notes, photoUrls, destination } = values;
+  const { quantity, packageContent, expiryDate, serialNumbers, notes, photoUrls, destination } = values;
   const update = (patch: Partial<QcDraft>) => setValues((prev) => ({ ...prev, ...patch }));
 
   const [pcsOpened, setPcsOpened] = useState(false);
@@ -402,6 +427,7 @@ export function ShipmentQcFormCard({
   const payload = {
     returnItemId: item.id,
     shipmentId: shipment?.id,
+    packageContent: asksContent ? packageContent : null,
     checks,
     ...pcs,
     expiryDate: (choices.goodsType === 'CG' && expiryDate) || null,
@@ -411,13 +437,34 @@ export function ShipmentQcFormCard({
     destination,
     includedArrivalIds: included.map((s) => s.id),
   };
-  const errors = fieldErrors(payload);
-  const requiredFields = [QC_REQUIRED_FIELDS[0], ...(pcsRecorded ? QC_PCS_FIELDS : []), ...QC_REQUIRED_FIELDS.slice(1)];
+  const contentProblem = packageContentProblem(asksContent, packageContent);
+  const errors: Record<string, string> = { ...fieldErrors(payload), ...(contentProblem ? { packageContent: contentProblem } : {}) };
+  const requiredFields = [...(asksContent ? [PACKAGE_CONTENT_FIELD] : []), QC_REQUIRED_FIELDS[0], ...(pcsRecorded ? QC_PCS_FIELDS : []), ...QC_REQUIRED_FIELDS.slice(1)];
   const missing = requiredFields.filter(({ key }) => key in errors);
   const requiredCount = requiredFields.length;
   const doneCount = requiredCount - missing.length;
   const completeChecks = qcChecksSchema.safeParse(checks);
-  const quantityGap = quantity.trim() && !errors.physicalQuantity ? Number(quantity) - systemQuantity : 0;
+  const quantityGap = quantity.trim() && !errors.physicalQuantity && systemQuantity !== null ? Number(quantity) - systemQuantity : 0;
+
+  const parcel = shipment ?? { ...order, handoverAt: order.handoverAt ?? order.receivedAt };
+  /** Barang lain dari RMA ini di jenis storage yang dipilih. Hasilnya baru bisa disimpan setelah keduanya disatukan. */
+  const sameStorage =
+    draftOwnerId && destination?.type === 'STORAGE'
+      ? sameStorageClaim(storageClaims, qcCategories.find((c) => c.code === destination.categoryCode)?.defaultBinType, {
+          itemIds: [ownItem?.id, ...included.map((s) => itemOfForm(order.returnItems, s)?.id)],
+          arrivalId: ownItem ? ownItem.arrivalId : (shipment?.id ?? null),
+        })
+      : null;
+  const sameStorageTarget = sameStorage?.binCode ? reQcTargets.find((t) => t.returnItemId === sameStorage.itemId) : undefined;
+  const reasonFor = (target: ReQcTarget) =>
+    defaultReQcReason(parcel.trackingNumber, {
+      content: packageContent && PACKAGE_CONTENT_LABELS[packageContent],
+      quantity,
+      storage: target.place,
+      notes,
+    });
+  /** Permintaan sebelumnya yang ditolak SC atau dibatalkan RL, jadi form ini dibuka lagi. */
+  const refused = shipment?.mergeTicket && ['REJECTED', 'CANCELLED'].includes(shipment.mergeTicket.status) ? shipment.mergeTicket : null;
 
   const expectedPcs =
     pcs.pcsPerQty !== null && !errors.pcsPerQty && !errors.physicalQuantity ? Number(quantity) * pcs.pcsPerQty : null;
@@ -427,14 +474,15 @@ export function ShipmentQcFormCard({
     setValues((prev) => ({ ...prev, quantity: String(Math.min(9999, Math.max(1, Math.trunc(Number(prev.quantity)) + step))) }));
 
   const canFillNormal =
-    !quantity.trim() ||
+    (systemQuantity !== null && !quantity.trim()) ||
     Object.keys(NORMAL_CHOICES).some((key) => !(key in choices)) ||
     (expectedPcs !== null && pcs.physicalPcs === null);
   /** Hanya mengisi yang masih kosong, supaya temuan yang sudah dicatat tidak tertimpa. */
   const fillNormal = () =>
     setValues((prev) => {
-      const filledQuantity = prev.quantity.trim() || String(systemQuantity);
-      const fullPcs = pcs.pcsPerQty !== null && !errors.pcsPerQty ? String(Number(filledQuantity) * pcs.pcsPerQty) : '';
+      // Qty paket susulan tidak ada di sistem, jadi tetap dihitung petugas.
+      const filledQuantity = prev.quantity.trim() || (systemQuantity?.toString() ?? '');
+      const fullPcs = filledQuantity && pcs.pcsPerQty !== null && !errors.pcsPerQty ? String(Number(filledQuantity) * pcs.pcsPerQty) : '';
       return {
         ...prev,
         quantity: filledQuantity,
@@ -476,7 +524,7 @@ export function ShipmentQcFormCard({
       setFormError('Tanggal expired belum lengkap. Lengkapi atau kosongkan.');
       return;
     }
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0 || sameStorage) return;
 
     setSubmitting(true);
     try {
@@ -546,7 +594,6 @@ export function ShipmentQcFormCard({
     );
   };
 
-  const parcel = shipment ?? { ...order, handoverAt: order.handoverAt ?? order.receivedAt };
   const stepButtonClass =
     'w-10 inline-flex items-center justify-center text-slate-700 hover:bg-slate-50 disabled:text-slate-300 disabled:hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0A66C2]';
 
@@ -559,7 +606,9 @@ export function ShipmentQcFormCard({
         ? `Belum terisi: ${missing.map((f) => f.label).join(', ')}.`
         : Object.keys(errors).length > 0
           ? 'Perbaiki isian yang bertanda merah untuk menyimpan.'
-          : null;
+          : sameStorage
+            ? 'RMA ini sudah ada di storage itu. Satukan lewat QC Ulang dulu.'
+            : null;
 
   return (
     <div data-sticky-panel className="@container space-y-5">
@@ -610,16 +659,59 @@ export function ShipmentQcFormCard({
       <div className="grid gap-6 items-start @[52rem]:grid-cols-[minmax(0,1fr)_minmax(20rem,32%)]">
         <div className="min-w-0 space-y-6">
           {isReQc && <ReQcComparison order={order} item={item} round={shipment!} included={included} />}
+          {shipment && reQcTargets.length > 0 && (
+            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-[13px] text-blue-900 flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-[#0A66C2] shrink-0 mt-0.5" />
+              <div className="space-y-2">
+                <p>
+                  <strong>Barang lain dari RMA ini masih di gudang</strong> ({reQcTargets.map((t) => `${t.arrival}: ${t.place}, ${t.quantity} qty`).join('; ')}).
+                  Kalau perlu diperiksa atau disatukan dengan paket ini, minta QC Ulang. Kalau tidak, isi form di bawah untuk paket ini saja.
+                </p>
+                {refused && (
+                  <p className="font-medium text-rose-700">
+                    Tiket {refused.ticketNumber} {INSTRUCTION_STATUS_LABELS[refused.status].toLowerCase()}
+                    {refused.rejectReason ? `: ${refused.rejectReason}` : '.'}
+                  </p>
+                )}
+                <RequestReQcButton
+                  shipmentId={shipment.id}
+                  rmaNumber={order.rmaNumber}
+                  targets={reQcTargets}
+                  reasonFor={reasonFor}
+                  onRequested={() => router.refresh()}
+                />
+              </div>
+            </div>
+          )}
           <Section
             title="1. Identitas & Kuantitas Barang"
             description="Cocokkan jumlah fisik dan tipe barang terhadap data sistem"
             hint="Wajib diisi"
           >
             <div className="divide-y divide-slate-200 -mb-4">
+              {asksContent && (
+                <Row label={<span id={`${formId}-content`}>{PACKAGE_CONTENT_FIELD.label}</span>} hint="Supaya SC, RL, dan Packer tahu barang apa yang mereka pegang">
+                  <div role="radiogroup" aria-labelledby={`${formId}-content`} className="flex flex-wrap gap-2">
+                    {PACKAGE_CONTENTS.map((content) => (
+                      <label key={content} className={clsx(optionClass(packageContent === content), 'h-10 px-4')}>
+                        <input
+                          type="radio"
+                          name={`${formId}-content`}
+                          checked={packageContent === content}
+                          onChange={() => update({ packageContent: content })}
+                          className="sr-only"
+                        />
+                        {PACKAGE_CONTENT_LABELS[content]}
+                      </label>
+                    ))}
+                  </div>
+                </Row>
+              )}
+
               <Row
                 label={
                   <label htmlFor={`${formId}-qty`}>
-                    {countsAllArrivals ? 'Qty fisik total' : 'Qty fisik'}
+                    {included.length > 0 ? 'Qty fisik total' : 'Qty fisik'}
                   </label>
                 }
                 hint={
@@ -627,8 +719,10 @@ export function ShipmentQcFormCard({
                     <span className="font-semibold text-amber-800">
                       Qty {quantityGap > 0 ? 'lebih' : 'kurang'} {Math.abs(quantityGap)} qty dari sistem.
                     </span>
-                  ) : countsAllArrivals ? (
-                    included.length > 0 ? 'Hitung juga barang dari paket susulan.' : 'Hitung juga barang dari kedatangan sebelumnya.'
+                  ) : included.length > 0 ? (
+                    'Hitung semua barang yang disatukan.'
+                  ) : systemQuantity === null ? (
+                    'Hitung barang di paket ini saja.'
                   ) : (
                     `Target di sistem: ${systemQuantity} qty`
                   )
@@ -667,7 +761,7 @@ export function ShipmentQcFormCard({
                         <Plus className="w-4 h-4" />
                       </button>
                     </div>
-                    <span>dari {systemQuantity} qty di sistem</span>
+                    {systemQuantity !== null && <span>dari {systemQuantity} qty di sistem</span>}
                   </div>
                   {quantity.trim() && <FieldError message={errors.physicalQuantity} />}
                   {!showPcs && (
@@ -726,11 +820,7 @@ export function ShipmentQcFormCard({
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    {countsAllArrivals && (
-                      <p className="mt-2 text-[13px] text-slate-600">
-                        Hitung juga pcs dari {included.length > 0 ? 'paket susulan' : 'kedatangan sebelumnya'}.
-                      </p>
-                    )}
+                    {included.length > 0 && <p className="mt-2 text-[13px] text-slate-600">Hitung pcs semua barang yang disatukan.</p>}
                     {QC_PCS_FIELDS.map(({ key }) => values[key].trim() && <FieldError key={key} message={errors[key]} />)}
                   </div>
                 </Row>
@@ -859,6 +949,20 @@ export function ShipmentQcFormCard({
                   )
                 )}
               </div>
+              {sameStorage && (
+                <div role="alert" className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-[13px] text-amber-900 space-y-2">
+                  <p className="font-medium">{sameStorageProblem(order.rmaNumber, sameStorage)}</p>
+                  {shipment && sameStorageTarget && (
+                    <RequestReQcButton
+                      shipmentId={shipment.id}
+                      rmaNumber={order.rmaNumber}
+                      targets={[sameStorageTarget]}
+                      reasonFor={reasonFor}
+                      onRequested={() => router.refresh()}
+                    />
+                  )}
+                </div>
+              )}
             </fieldset>
             <fieldset className="min-w-0 mt-5">
               <legend className="mb-2 text-sm font-semibold text-slate-900">
@@ -929,7 +1033,7 @@ export function ShipmentQcFormCard({
             </div>
 
             <dl className="space-y-2">
-              <SummaryRow label="Qty di sistem">{systemQuantity} qty</SummaryRow>
+              {systemQuantity !== null && <SummaryRow label="Qty di sistem">{systemQuantity} qty</SummaryRow>}
               <SummaryRow label="No. Order Id-item">
                 <span className="font-mono">{order.orderItemId || '—'}</span>
               </SummaryRow>

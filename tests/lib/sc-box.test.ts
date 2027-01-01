@@ -6,6 +6,7 @@ import {
     boxTicketProblem,
     boxWorkProblem,
     chosenBoxes,
+    joinableEntries,
     joinBox,
     leaveBox,
     rowsByBox,
@@ -48,12 +49,14 @@ describe('boxesOf', () => {
 });
 
 describe('rowsByBox (Issue #125)', () => {
-    const rows = ['RMA1', 'RMA2', 'RMA2', 'RMA3', 'RMA4'].map((rmaNumber, no) => ({ rmaNumber, no }));
-    const result = (boxes: string[][]) => rowsByBox(rows, boxes).map((r) => [r.no, r.rmaNumber, r.boxOrder]);
+    /** Isi box per baris; kosong berarti tidak satu box dengan RMA lain. */
+    const rows = (boxes: (string[] | null)[]) =>
+        ['RMA1', 'RMA2', 'RMA2', 'RMA3', 'RMA4'].map((rmaNumber, no) => ({ rmaNumber, no, boxRmaNumbers: boxes[no] ?? [] }));
+    const result = (boxes: (string[] | null)[]) => rowsByBox(rows(boxes)).map((r) => [r.no, r.rmaNumber, r.boxOrder]);
 
-    it('RMA satu box berurutan di tempat RMA pertamanya, dan barang satu RMA tetap bersama', () => {
-        // Satu catatan per RMA, jadi box yang sama muncul berulang.
-        expect(result([['RMA2', 'RMA4'], [], ['RMA2', 'RMA4']])).toEqual([
+    it('RMA satu box berurutan di tempat RMA pertamanya, dan barang satu box tetap bersama', () => {
+        const box = ['RMA2', 'RMA4'];
+        expect(result([null, box, box, null, box])).toEqual([
             [0, 'RMA1', null],
             [1, 'RMA2', '1/2'],
             [2, 'RMA2', '1/2'],
@@ -62,15 +65,27 @@ describe('rowsByBox (Issue #125)', () => {
         ]);
     });
 
+    it('barang lain dari RMA yang sama di luar box tetap di tempatnya (Issue #139)', () => {
+        const box = ['RMA2', 'RMA4'];
+        expect(result([null, box, null, null, box])).toEqual([
+            [0, 'RMA1', null],
+            [1, 'RMA2', '1/2'],
+            [4, 'RMA4', '2/2'],
+            [2, 'RMA2', null],
+            [3, 'RMA3', null],
+        ]);
+    });
+
     it('urutannya tetap naik walaupun panjang No RMA berbeda', () => {
-        const mixed = [{ rmaNumber: 'RMA2' }, { rmaNumber: 'RMA10' }];
-        expect(rowsByBox(mixed, [['RMA10', 'RMA2']]).map((r) => r.boxOrder)).toEqual(['1/2', '2/2']);
+        const box = ['RMA10', 'RMA2'];
+        const mixed = ['RMA2', 'RMA10'].map((rmaNumber) => ({ rmaNumber, boxRmaNumbers: box }));
+        expect(rowsByBox(mixed).map((r) => r.boxOrder)).toEqual(['1/2', '2/2']);
     });
 
     it('urutan tidak berubah bila tidak ada yang satu box', () => {
-        const plain = rows.map((r) => [r.no, r.rmaNumber, null]);
+        const plain = rows([]).map((r) => [r.no, r.rmaNumber, null]);
         expect(result([])).toEqual(plain);
-        expect(result([[], ['RMA3']])).toEqual(plain);
+        expect(result([null, null, null, ['RMA3']])).toEqual(plain);
     });
 });
 
@@ -111,7 +126,7 @@ describe('boxTicketProblem', () => {
 });
 
 describe('pilihan box di form serah terima', () => {
-    const entry = (n: number, arrivalBoxId: string | null = null) => ({ orderId: `o${n}`, rmaNumber: `RMA${n}`, arrivalBoxId });
+    const entry = (n: number, arrivalBoxId: string | null = null) => ({ returnItemId: `o${n}`, rmaNumber: `RMA${n}`, arrivalBoxId });
     const [a, b, c] = [entry(1, 'x'), entry(2, 'x'), entry(3)];
 
     it('awalnya mengikuti box saat datang, hanya untuk yang dicentang', () => {
@@ -125,6 +140,14 @@ describe('pilihan box di form serah terima', () => {
         expect(boxGroups(solo, joined)).toEqual([['o1', 'o2', 'o3']]);
         expect(boxGroups(solo, leaveBox(joined, 'o1'))).toEqual([['o2', 'o3']]);
         expect([...chosenBoxes(solo, leaveBox(joined, 'o1')).values()][0].rmaNumbers).toEqual(['RMA2', 'RMA3']);
+    });
+
+    it('dua barang dari RMA yang sama tidak bisa satu box, karena storage-nya harus berbeda (Issue #139)', () => {
+        const again = { returnItemId: 'o9', rmaNumber: 'RMA1', arrivalBoxId: null };
+        const all = [a, b, c, again];
+        expect(joinableEntries(c, all, {}).map((e) => e.returnItemId)).toEqual(['o1', 'o2', 'o9']);
+        // RMA1 sudah di box x, jadi paket RMA1 yang lain hanya bisa ikut RMA3.
+        expect(joinableEntries(again, all, {}).map((e) => e.returnItemId)).toEqual(['o3']);
     });
 });
 

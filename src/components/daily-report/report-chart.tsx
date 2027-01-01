@@ -149,7 +149,7 @@ export function ReportChart({ view, rows }: { view: ReportView; rows: ReportRow[
           <AxisLabels ticks={flowTicks} className={FLOW_HEIGHT} />
           <div className={clsx('relative', STOCK_GAP)}>
             <div className="absolute bottom-full left-0 mb-3 w-max">
-              <Heading title="Stok di Stock Control">{rows.length > 1 ? `dari ${firstStock} jadi ${lastStock} RMA` : `${lastStock} RMA`}</Heading>
+              <Heading title="Stok di Stock Control">{rows.length > 1 ? `dari ${firstStock} jadi ${lastStock} barang` : `${lastStock} barang`}</Heading>
             </div>
             <AxisLabels ticks={stockTicks} className={STOCK_HEIGHT} />
           </div>

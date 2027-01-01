@@ -6,6 +6,8 @@ import { clsx } from 'clsx';
 import { AlertTriangle, Loader2, CheckCircle2, RotateCw } from 'lucide-react';
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { OriginTag } from '@/components/ui/origin-tag';
+import { originLabel } from '@/lib/package-content';
 
 function agingLabel(holdAt: string | Date | null) {
     if (!holdAt) return '—';
@@ -93,6 +95,7 @@ export function OutboundHoldsClientView({ initialHolds }: { initialHolds: Outbou
                                         {item.outboundReconciliationStatus}
                                     </span>
                                     <span className="text-xs font-bold text-slate-800">{item.returnOrder?.rmaNumber}</span>
+                                    <OriginTag origin={originLabel(item)} />
                                     <span className="text-[10px] text-slate-400">· ditahan {agingLabel(item.outboundHoldAt)}</span>
                                 </div>
                                 <div className="text-xs text-slate-600 mt-1">{item.productName} ({item.sku})</div>

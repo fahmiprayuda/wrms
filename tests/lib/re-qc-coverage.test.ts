@@ -1,120 +1,89 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalsOfRound, coveringRound, reQcWait, type CoverageShipment } from '@/lib/re-qc-coverage';
+import { arrivalsOfRound, isMerged, mergedRound, mergeWait, type CoverageShipment, type MergeTicket } from '@/lib/re-qc-coverage';
 import { getQcEditLock } from '@/services/qc-result-service';
 
 const at = (hour: number) => new Date(Date.UTC(2027, 0, 5, hour));
-const arrival = (id: string, extra: Partial<CoverageShipment> = {}): CoverageShipment => ({
-    id, shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2, reQcSeq: 0, qcReceivedAt: at(3), _count: { inspectionRecords: 0 }, ...extra,
+const ticket = (id: string, extra: Partial<MergeTicket> = {}): MergeTicket => ({
+    id, ticketNumber: `TKT-${id}`, status: 'OPEN', sentToQcAt: null, qcDoneAt: null, returnItemId: 'i1', ...extra,
 });
-const round = (id: string, qcDoneAt: Date | null, extra: Partial<CoverageShipment> = {}): CoverageShipment => ({
-    id, shipmentType: 'RE_QC', shipmentSeq: 2, reQcSeq: 1, qcReceivedAt: at(5), rlInstruction: { returnItemId: 'i1', qcDoneAt }, ...extra,
+const atQc = (id: string) => ticket(id, { status: 'IN_PROGRESS', sentToQcAt: at(4) });
+const done = (id: string) => ticket(id, { status: 'DONE', sentToQcAt: at(4), qcDoneAt: at(6) });
+const arrival = (id: string, mergeTicket: MergeTicket | null = null, extra: Partial<CoverageShipment> = {}): CoverageShipment => ({
+    id, shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2, reQcSeq: 0, qcReceivedAt: at(3), mergeTicket, _count: { inspectionRecords: 0 }, ...extra,
 });
-const main = arrival('s1', { shipmentType: 'MAIN', shipmentSeq: 1, _count: { inspectionRecords: 1 } });
-const items: { id: string; previousItemId: string | null }[] = [{ id: 'i1', previousItemId: null }];
-const covering = (s: CoverageShipment, rounds: CoverageShipment[], returnItems = items, itemId = 'i1') =>
-    coveringRound(s, { shipments: [main, s, ...rounds], returnItems }, itemId)?.id ?? null;
+const round = (id: string, rlInstructionId: string, extra: Partial<CoverageShipment> = {}): CoverageShipment => ({
+    id, shipmentType: 'RE_QC', shipmentSeq: 2, reQcSeq: 1, qcReceivedAt: at(5), rlInstructionId, ...extra,
+});
 
-describe('coveringRound (Issue #135)', () => {
-    it('susulan yang sudah di-scan saat hasil QC ulang disimpan ikut dinilai', () => {
-        expect(covering(arrival('s2'), [round('r1', at(6))])).toBe('r1');
-        expect(covering(arrival('s2'), [round('r1', null)])).toBeNull();
+describe('tiket QC Ulang hanya menyatukan form yang memintanya (Issue #139)', () => {
+    it('putaran QC ulang memuat form yang ditautkan ke tiketnya, bukan semua susulan RMA itu', () => {
+        const all = [arrival('s2', atQc('t1')), arrival('s3'), arrival('s4', atQc('t2')), round('r1', 't1')];
+        expect(arrivalsOfRound(all[3], all).map((s) => s.id)).toEqual(['s2']);
+        expect(arrivalsOfRound(round('r9', 't9'), all)).toEqual([]);
+        // Form kedatangan biasa tidak menyatukan apa pun.
+        expect(arrivalsOfRound(all[1], all)).toEqual([]);
     });
 
-    it('yang belum atau baru di-scan sesudahnya tetap punya form sendiri', () => {
-        expect(covering(arrival('s2', { qcReceivedAt: null }), [round('r1', at(6))])).toBeNull();
-        expect(covering(arrival('s2', { qcReceivedAt: at(7) }), [round('r1', at(6))])).toBeNull();
+    it('dianggap dinilai setelah hasil QC ulangnya disimpan', () => {
+        const all = [arrival('s2', done('t1')), arrival('s3', atQc('t2')), round('r1', 't1'), round('r2', 't2', { reQcSeq: 2 })];
+        expect(isMerged(all[0])).toBe(true);
+        expect(mergedRound(all[0], all)?.id).toBe('r1');
+        expect(isMerged(all[1])).toBe(false);
+        expect(mergedRound(all[1], all)).toBeNull();
+        expect(isMerged(arrival('s4'))).toBe(false);
     });
 
-    it('memakai putaran pertama yang memeriksanya, bukan yang terakhir', () => {
-        expect(covering(arrival('s2'), [round('r2', at(9), { reQcSeq: 2 }), round('r1', at(6))])).toBe('r1');
-    });
-
-    it('hanya untuk paket susulan', () => {
-        expect(covering(main, [round('r1', at(6))])).toBeNull();
-        expect(covering(arrival('s2', { shipmentType: 'RETURN_FROM_MP' }), [round('r1', at(6))])).toBeNull();
-    });
-
-    it('tetap berlaku setelah barangnya keluar lalu datang lagi, tetapi tidak untuk barang lain', () => {
-        const back = [...items, { id: 'i2', previousItemId: 'i1' }];
-        expect(covering(arrival('s2'), [round('r1', at(6))], back, 'i2')).toBe('r1');
-        expect(covering(arrival('s2'), [round('r1', at(6))], [...items, { id: 'x', previousItemId: null }], 'x')).toBeNull();
-    });
-
-    it('paket yang sedang dicari saat itu tidak ikut dinilai, walaupun ketemu belakangan', () => {
-        const searched = (resolvedAt: Date | null) => arrival('s2', { investigations: [{ status: 'RESOLVED', openedAt: at(4), resolvedAt }] });
-        expect(covering(searched(at(8)), [round('r1', at(6))])).toBeNull();
-        expect(covering(searched(null), [round('r1', at(6))])).toBeNull();
-        expect(covering(searched(at(5)), [round('r1', at(6))])).toBe('r1');
+    it('menunggu selama tiketnya aktif, dan terbuka lagi setelah ditolak atau dibatalkan', () => {
+        expect(mergeWait(arrival('s2', ticket('t1')))).toBe('Menunggu barang sebelumnya dari SC (TKT-t1).');
+        expect(mergeWait(arrival('s2', atQc('t1')))).toBe('Diperiksa bersama barang sebelumnya di form QC Ulang (TKT-t1).');
+        for (const status of ['REJECTED', 'CANCELLED'] as const) expect(mergeWait(arrival('s2', ticket('t1', { status })))).toBeNull();
+        expect(mergeWait(arrival('s2', done('t1')))).toBeNull();
+        expect(mergeWait(arrival('s2'))).toBeNull();
     });
 });
 
-describe('arrivalsOfRound', () => {
-    const ids = (r: CoverageShipment, others: CoverageShipment[]) =>
-        arrivalsOfRound(r, { shipments: [main, ...others, r], returnItems: items }).map((s) => s.id);
-
-    it('sebelum disimpan: susulan yang sudah di-scan, belum dinilai, dan tidak sedang dicari', () => {
-        const others = [
-            arrival('siap'),
-            arrival('belum-scan', { qcReceivedAt: null }),
-            arrival('sudah-dinilai', { _count: { inspectionRecords: 1 } }),
-            arrival('dicari', { investigations: [{ status: 'OPEN', openedAt: at(4), resolvedAt: null }] }),
-        ];
-        expect(ids(round('r1', null), others)).toEqual(['siap']);
-    });
-
-    it('setelah disimpan: hanya yang dinilai bersama putaran itu', () => {
-        const others = [arrival('lama'), arrival('baru', { qcReceivedAt: at(7) })];
-        expect(ids(round('r1', at(6)), others)).toEqual(['lama']);
-        expect(ids(round('r2', null, { reQcSeq: 2 }), [...others, round('r1', at(6))])).toEqual(['baru']);
-    });
-});
-
-describe('form susulan selama QC ulang berjalan', () => {
+describe('kunci form selama QC ulang', () => {
     type LockArgs = Parameters<typeof getQcEditLock>;
-    const ticket = (extra: object = {}) => ({
-        ticketNumber: 'TKT-1', status: 'OPEN' as const, sentToQcAt: null, rejectReason: null, closedAt: null, ...extra,
-    });
     const sc = (receivedAt: Date | null = null) => ({
         warehouseHandoverAt: receivedAt, warehouseReceivedAt: receivedAt, scValidationStatus: receivedAt ? 'MATCHED' : 'PENDING',
     });
-    const lock = (target: string, instructions: object[], rounds: CoverageShipment[] = [], itemExtra: object = {}) => {
-        const item = {
-            id: 'i1', previousItemId: null, currentGrade: 'GRADE_A', packingStatus: 'NOT_APPLICABLE', packerHandoverManifestId: null,
-            outboundReleasedAt: null, investigations: [], instructions, ...itemExtra,
-        };
-        const shipments = [
-            { ...main, ...sc(at(1)) },
-            { ...arrival('s2'), ...sc() },
-            ...rounds.map((r) => ({ _count: { inspectionRecords: r.rlInstruction?.qcDoneAt ? 1 : 0 }, ...sc(), ...r })),
-        ].map((s) => ({ ...s, investigations: s.investigations ?? [], rlInstruction: s.rlInstruction ?? null }));
-        const order = { ...sc(at(1)), returnItems: items, shipments };
-        return getQcEditLock(item as unknown as LockArgs[0], order as unknown as LockArgs[1], target);
+    const main = { ...arrival('s1', null, { shipmentType: 'MAIN', shipmentSeq: 1, _count: { inspectionRecords: 1 } }), ...sc(at(1)) };
+    const item = (extra: object = {}) =>
+        ({
+            id: 'i1', arrivalId: null, previousItemId: null, mergedIntoId: null, currentGrade: 'GRADE_A', packingStatus: 'NOT_APPLICABLE',
+            packerHandoverManifestId: null, outboundReleasedAt: null, investigations: [], ...extra,
+        }) as unknown as LockArgs[0];
+    const lock = (target: string, of: LockArgs[0], others: CoverageShipment[]) => {
+        const shipments = [main, ...others.map((s) => ({ ...sc(), ...s }))].map((s) => ({
+            ...s,
+            investigations: s.investigations ?? [],
+            _count: s._count ?? { inspectionRecords: 0 },
+            rlInstruction: s.rlInstructionId ? { returnItemId: 'i1' } : null,
+        }));
+        return getQcEditLock(of, { ...sc(at(1)), shipments } as unknown as LockArgs[1], target);
     };
 
-    it('menunggu selama tiketnya aktif, dan terbuka lagi setelah ditolak atau dibatalkan', () => {
-        expect(lock('s2', [])).toBeNull();
-        expect(lock('s2', [ticket()])).toBe('Menunggu barang pertama dari SC (TKT-1).');
-        expect(lock('s2', [ticket({ status: 'IN_PROGRESS' })])).toMatch(/Menunggu barang pertama/);
-        for (const status of ['REJECTED', 'CANCELLED']) expect(lock('s2', [ticket({ status, closedAt: at(4) })])).toBeNull();
+    it('susulan yang belum dinilai bisa diisi walaupun barang pertamanya sedang QC ulang karena tiket RL', () => {
+        expect(lock('s2', undefined, [arrival('s2')])).toBeNull();
+        expect(lock('s2', undefined, [arrival('s2'), round('r1', 't1')])).toBeNull();
     });
 
-    it('setelah barangnya di QC, yang diisi form QC ulangnya', () => {
-        const sent = [ticket({ status: 'IN_PROGRESS', sentToQcAt: at(4) })];
-        expect(lock('s2', sent, [round('r1', null)])).toMatch(/Isi Form QC 1 \(QC Ulang\) dulu/);
-        expect(lock('r1', sent, [round('r1', null)])).toBeNull();
+    it('susulan yang meminta QC ulang menunggu tiketnya, sedangkan form QC ulangnya bisa diisi', () => {
+        expect(lock('s2', undefined, [arrival('s2', ticket('t1'))])).toMatch(/Menunggu barang sebelumnya dari SC/);
+        const atRound = [arrival('s2', atQc('t1')), round('r1', 't1')];
+        expect(lock('s2', undefined, atRound)).toMatch(/form QC Ulang/);
+        expect(lock('r1', item(), atRound)).toBeNull();
     });
 
-    it('terkunci setelah hasilnya disimpan, baik disimpan maupun dikirim', () => {
-        const done = [ticket({ status: 'DONE', sentToQcAt: at(4), closedAt: at(6) })];
-        const shared = 'Paket ini sudah dinilai bersama Form QC 1 (QC Ulang).';
-        expect(lock('s2', done, [round('r1', at(6))])).toBe(shared);
-        expect(lock('s2', done, [round('r1', at(6))], { packingStatus: 'READY_TO_PACK', packerHandoverManifestId: 'm' })).toBe(shared);
-        expect(lock('r1', done, [round('r1', at(6))])).toBeNull();
+    it('terkunci setelah dinilai bersama, dan hasil lama barang pertama juga tidak bisa diubah', () => {
+        const after = [arrival('s2', done('t1')), round('r1', 't1', { _count: { inspectionRecords: 1 } })];
+        expect(lock('s2', undefined, after)).toBe('Paket ini sudah dinilai bersama Form QC 1 (QC Ulang).');
+        expect(lock('s1', item(), after)).not.toBeNull();
+        expect(lock('r1', item(), after)).toBeNull();
     });
 
-    it('keterangan di antrean mengikuti tiketnya', () => {
-        expect(reQcWait({ instructions: [ticket({ sentToQcAt: at(4), status: 'IN_PROGRESS' })] })).toMatch(/form QC Ulang \(TKT-1\)/);
-        expect(reQcWait({ instructions: [ticket({ status: 'DONE' })] })).toBeNull();
-        expect(reQcWait(undefined)).toBeNull();
+    it('barang yang sudah disatukan tidak bisa dinilai lagi', () => {
+        const merged = item({ id: 'i2', arrivalId: 's2', mergedIntoId: 'i1' });
+        expect(lock('s2', merged, [arrival('s2')])).toMatch(/sudah disatukan/);
     });
 });

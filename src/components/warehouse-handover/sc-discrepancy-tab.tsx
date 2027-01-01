@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PicSelect } from '@/components/ui/pic-select';
 import { ReQcTag } from '@/components/warehouse-handover/re-qc-tag';
 import { ScNote } from '@/components/warehouse-handover/sc-note';
@@ -49,7 +50,7 @@ function DiscrepancyCard({
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    orderId: order.orderId,
+                    returnItemId: order.returnItemId,
                     countedQty: Number(qty),
                     ...(order.physicalPcs !== null ? { countedPcs: Number(pcs) } : {}),
                     ...(weight ? { reweighedKg: Number(weight) } : {}),
@@ -71,6 +72,7 @@ function DiscrepancyCard({
         <form onSubmit={submit} className="bg-white rounded-lg border border-rose-200 p-4 space-y-3 text-xs">
             <div className="space-y-1">
                 <p className="font-mono font-bold text-slate-900">{order.rmaNumber}{order.isReQc && <ReQcTag />}</p>
+                <OriginTag origin={order.origin} />
                 <p className="text-rose-800">{order.discrepancyNotes}</p>
                 <ScNote note={order.scNotes} />
                 <ul className="text-slate-700">
@@ -179,7 +181,7 @@ export function ScDiscrepancyTab({
             )}
             {discrepancies.map((order) => (
                 <DiscrepancyCard
-                    key={order.orderId}
+                    key={order.returnItemId}
                     order={order}
                     pics={pics}
                     currentUserId={currentUserId}

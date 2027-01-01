@@ -1,20 +1,28 @@
-import type { InspectionRecord, Prisma, TradeType } from '@prisma/client';
+import type { InspectionRecord, Prisma, ReturnItem, TradeType } from '@prisma/client';
 import { lockOrders, lockOrdersOfItems } from '@/lib/row-lock';
 import { completeItemDataSchema, itemCompletionBlock } from '@/lib/item-completion';
-import { canInspect, createInspectionSchema, gradeFromChecks, systemQuantityOf } from '@/lib/qc-form';
+import {
+  asksPackageContent,
+  canInspect,
+  createInspectionSchema,
+  gradeFromChecks,
+  packageContentProblem,
+  systemQuantityOf,
+} from '@/lib/qc-form';
 import { MasterDataService } from '@/services/master-data-service';
 import { canReceiveForQc } from '@/lib/qc-rejection';
-import { awbsOf } from '@/lib/shared-awb';
+import { arrivalAwbSelect, awbsOfItem } from '@/lib/shared-awb';
 import { assertNotSharedAwb } from '@/services/shared-awb-guard';
 import { BLOCKING_INVESTIGATION_STATUSES } from '@/services/investigation-service';
 import { isPackageMissing, packageCaseStatus } from '@/lib/investigation';
 import { closeFoundWithinTx, lockQcManifests } from '@/services/qc-rejection-service';
-import { arrivalLabel, isReQcRound, itemOfForm, qcFormName } from '@/lib/qc-form-name';
+import { arrivalLabel, isReQcRound, itemOfForm, mainItemOf, qcFormName } from '@/lib/qc-form-name';
 import { currentItemsFirst } from '@/lib/qc-result';
 import { arrivalsOfRound } from '@/lib/re-qc-coverage';
+import { sameStorageClaim, sameStorageProblem } from '@/lib/same-storage';
 import { qtySelect } from '@/lib/units';
 import { getQcEditLock, qcLockItemInclude, qcLockOrderSelect } from '@/services/qc-result-service';
-import { findCoveredArrivalIds } from '@/services/re-qc-coverage-service';
+import { loadStorageClaims } from '@/services/same-storage-service';
 import { leaveBoxWithinTx } from '@/services/sc-box-service';
 import { syncDiscrepancyAfterQcEdit } from '@/services/warehouse-handover-service';
 import { prisma } from '@/lib/prisma';
@@ -45,6 +53,58 @@ const AWAITING_REVISION = { status: 'OPEN', rootCause: 'QC_INPUT_ERROR' } satisf
 const RECENT_MANIFESTS = 50;
 const mergeById = <T extends { id: string }>(...lists: T[][]) => [...new Map(lists.flat().map((m) => [m.id, m])).values()];
 
+const savingItemInclude = {
+  ...qcLockItemInclude,
+  inspectionRecords: { orderBy: { inspectedAt: 'desc' }, select: { shipmentId: true, systemQuantity: true } },
+} satisfies Prisma.ReturnItemInclude;
+
+type SavingItem = Prisma.ReturnItemGetPayload<{ include: typeof savingItemInclude }>;
+
+/** Paket susulan mendapat barang sendiri saat hasil QC-nya pertama kali disimpan. Identitasnya mengikuti barang utama RMA (Issue #139). */
+async function createArrivalItem(
+  tx: Prisma.TransactionClient,
+  main: ReturnItem,
+  arrivalId: string,
+  quantity: number
+): Promise<SavingItem> {
+  return await tx.returnItem.create({
+    data: {
+      returnOrderId: main.returnOrderId,
+      arrivalId,
+      sku: main.sku,
+      productName: main.productName,
+      quantity,
+      tradeType: main.tradeType,
+      ownershipType: main.ownershipType,
+      merchantName: main.merchantName,
+    },
+    include: savingItemInclude,
+  });
+}
+
+/** Tiket QC ulang selesai saat hasilnya pertama kali disimpan. Barangnya lanjut lewat SC atau Packer (Issue #113). */
+async function closeReQcTicket(
+  tx: Prisma.TransactionClient,
+  ticket: { id: string; ticketNumber: string },
+  returnItemId: string,
+  userId: string,
+  now: Date
+) {
+  await tx.rlInstruction.update({
+    where: { id: ticket.id },
+    data: { qcDoneAt: now, status: 'DONE', activeKey: null, closedById: userId, closedAt: now },
+  });
+  await tx.auditLog.create({
+    data: {
+      entityType: 'ReturnItem',
+      entityId: returnItemId,
+      action: 'RL_INSTRUCTION_DONE',
+      newState: { ticketNumber: ticket.ticketNumber },
+      performedById: userId,
+    },
+  });
+}
+
 export class InspectionService {
   /**
    * Catat hasil inspeksi QC & grading barang dengan jaminan ACID Transaction (ADR-003)
@@ -63,46 +123,66 @@ export class InspectionService {
       await lockOrdersOfItems(tx, [validated.returnItemId]);
 
       // 1. Ambil data item dan order induk
-      const item = await tx.returnItem.findUnique({
+      const found = await tx.returnItem.findUnique({
         where: { id: validated.returnItemId },
-        include: {
-          ...qcLockItemInclude,
-          returnOrder: { include: { shipments: qcLockOrderSelect.shipments, returnItems: qcLockOrderSelect.returnItems } },
-          inspectionRecords: { orderBy: { inspectedAt: 'desc' }, select: { systemQuantity: true } },
+        select: {
+          returnOrder: {
+            include: {
+              shipments: qcLockOrderSelect.shipments,
+              returnItems: { orderBy: { createdAt: 'asc' }, include: savingItemInclude },
+            },
+          },
         },
       });
 
-      if (!item) {
+      if (!found) {
         throw new Error(`Barang retur dengan ID "${validated.returnItemId}" tidak ditemukan.`);
       }
 
-      const order = item.returnOrder;
-
-      const lock = getQcEditLock(item, order, validated.shipmentId);
-      if (lock) throw new Error(`Hasil QC ${order.rmaNumber} (${item.sku}) terkunci. ${lock}`);
+      const order = found.returnOrder;
+      // Barang yang dibuka petugas di depan, sama dengan urutan di halaman formnya.
+      const shown = order.returnItems.find((i) => i.id === validated.returnItemId)!;
+      const items = [shown, ...currentItemsFirst(order.returnItems).filter((i) => i !== shown)];
 
       const shipment = order.shipments.find((s) => s.id === validated.shipmentId);
       const isReQcForm = isReQcRound(shipment);
       if (!shipment && order.shipments.some(isReQcRound)) {
         throw new Error(`${order.rmaNumber} punya beberapa form QC. Pilih form yang mau disimpan.`);
       }
-      if (isReQcForm && shipment?.rlInstruction?.returnItemId !== item.id) {
-        throw new Error(`${qcFormName(shipment)} bukan untuk barang ${item.sku}.`);
+      // Paket susulan yang belum dinilai belum punya barang; barisnya dibuat di langkah 4.
+      const existing = shipment ? itemOfForm(items, shipment) : shown;
+      if (existing && existing !== shown) {
+        throw new Error(
+          isReQcForm
+            ? `${qcFormName(shipment)} bukan untuk barang ${shown.sku}.`
+            : `${qcFormName(shipment)} ${order.rmaNumber} sudah pernah disimpan. Muat ulang halaman.`
+        );
       }
+
+      const lock = getQcEditLock(existing, order, validated.shipmentId);
+      if (lock) throw new Error(`Hasil QC ${order.rmaNumber} (${shown.sku}) terkunci. ${lock}`);
+
       const received = shipment ? shipment.qcReceivedAt : order.qcReceivedAt;
       // Data lama yang sudah pernah dinilai bisa tidak punya catatan penerimaan.
-      if (!received && item.inspectionRecords.length === 0) {
+      if (!received && !existing?.inspectionRecords.length) {
         throw new Error(`Paket ${order.rmaNumber} belum di-scan terima QC, jadi belum bisa dinilai.`);
       }
 
-      // Hasil QC ulang berlaku juga untuk paket susulan yang ikut diperiksa, jadi daftarnya harus sama dengan yang dilihat petugas.
-      const included = shipment ? arrivalsOfRound(shipment, order) : [];
-      if (shipment && isReQcForm && !shipment.rlInstruction?.qcDoneAt) {
+      const asksContent = asksPackageContent(existing, shipment);
+      const contentProblem = packageContentProblem(asksContent, validated.packageContent);
+      if (contentProblem) throw new Error(contentProblem);
+      const packageContent = (asksContent && validated.packageContent) || null;
+
+      // Hasil QC ulang berlaku juga untuk barang yang disatukan, jadi daftarnya harus sama dengan yang dilihat petugas.
+      const included = shipment ? arrivalsOfRound(shipment, order.shipments) : [];
+      const isFirstReQcResult = isReQcForm && !shipment?.rlInstruction?.qcDoneAt;
+      if (isFirstReQcResult) {
         const seen = new Set(validated.includedArrivalIds);
         if (included.length !== seen.size || included.some((s) => !seen.has(s.id))) {
-          throw new Error(`Daftar paket susulan ${order.rmaNumber} berubah sejak form dibuka. Muat ulang halaman, lalu hitung lagi qty totalnya.`);
+          throw new Error(`Daftar barang ${order.rmaNumber} yang disatukan berubah sejak form dibuka. Muat ulang halaman, lalu hitung lagi qty totalnya.`);
         }
       }
+      const mergedItems = isFirstReQcResult ? included.flatMap((s) => itemOfForm(items, s) ?? []) : [];
 
       // Label dibaca dari konfigurasi supaya hasil QC tidak bisa memuat pilihan yang tidak ada.
       const isStorage = destination.type === 'STORAGE';
@@ -114,6 +194,13 @@ export class InspectionService {
         },
       });
       if (!option) throw new Error('Tujuan barang yang dipilih tidak aktif di QC Configuration. Muat ulang halaman.');
+      const sameStorage =
+        isStorage &&
+        sameStorageClaim((await loadStorageClaims(tx, [order.id])).get(order.id) ?? [], option.defaultBinType, {
+          itemIds: [existing?.id, ...mergedItems.map((i) => i.id)],
+          arrivalId: existing ? existing.arrivalId : (shipment?.id ?? null),
+        });
+      if (sameStorage) throw new Error(sameStorageProblem(order.rmaNumber, sameStorage));
       const target = {
         qcCategoryCode: isStorage ? option.code : null,
         qcCategoryLabel: isStorage ? option.label : null,
@@ -121,31 +208,33 @@ export class InspectionService {
         qcActionLabel: isStorage ? null : option.label,
       };
 
-      const systemQuantity = systemQuantityOf(item, item.inspectionRecords);
+      const main = mainItemOf(items)!;
+      const systemQuantity = existing ? systemQuantityOf(existing, existing.inspectionRecords) : null;
       const pcs = { pcsPerQty: validated.pcsPerQty, physicalPcs: validated.physicalPcs };
       const grade = gradeFromChecks(checks, systemQuantity, pcs);
 
-      const activeInvestigation = await getActiveInvestigationWithinTx(tx, item.id);
+      const activeInvestigation = existing && (await getActiveInvestigationWithinTx(tx, existing.id));
 
       // 2. Transisi status RMA via State Machine
       const isReQc = isReQcForm || order.needsReQc;
       const nextOrderStatus = RmaStateMachine.statusAfterInspection(order.status as RmaStatus, {
         isReQc,
         hasArrival: Boolean(validated.shipmentId),
-        underInvestigation: activeInvestigation !== null,
+        underInvestigation: Boolean(activeInvestigation),
       });
 
       // 3. Tentukan rekomendasi disposisi dengan Strategy Pattern (ADR-001).
       // Strategy hanya REKOMENDASI (grade + kepemilikan). Penentu jalurnya adalah tujuan
       // barang yang dipilih inspector.
       const strategyRecommendation = DispositionService.determine(
-        item.ownershipType as ItemOwnership,
+        (existing ?? main).ownershipType as ItemOwnership,
         grade
       );
       const shipOutAction = resolveShipOutDispositionFromQcAction(target.qcActionCode);
       let disposition: DispositionResult = strategyRecommendation;
 
       // 4. Buat record inspeksi baru (terkait dengan shipmentId & snapshot kategori/action)
+      const item = existing ?? (await createArrivalItem(tx, main, shipment!.id, checks.physicalQuantity));
       const inspectionRecord = await tx.inspectionRecord.create({
         data: {
           returnItemId: item.id,
@@ -155,6 +244,7 @@ export class InspectionService {
           ...target,
           ...checks,
           ...pcs,
+          packageContent,
           expiryDate: validated.expiryDate,
           serialNumbers: validated.serialNumbers,
           systemQuantity,
@@ -171,6 +261,7 @@ export class InspectionService {
           conditionNotes: validated.notes,
           quantity: checks.physicalQuantity,
           ...pcs,
+          packageContent,
         },
       });
       const quantityChange = checks.physicalQuantity - item.quantity;
@@ -183,12 +274,16 @@ export class InspectionService {
         await releaseBinWithinTx(tx, item.currentBinId, -quantityChange);
       }
 
-      // 6. Update status order induk. Penanda needsReQc milik barang yang datang kembali, bukan QC ulang dari RL.
+      // 6. Update status order induk. Penanda needsReQc milik barang yang datang kembali, bukan QC ulang dari RL
+      // atau paket susulan yang dinilai lebih dulu.
+      const judgedIds = new Set([item.id, ...mergedItems.map((i) => i.id)]);
+      const comebackWaiting = items.some((i) => i.previousItemId && !i.currentGrade && !judgedIds.has(i.id));
+      const clearsReQc = !comebackWaiting && (!isReQcForm || mergedItems.some((i) => i.previousItemId));
       await tx.returnOrder.update({
         where: { id: order.id },
         data: {
           status: nextOrderStatus,
-          ...(isReQcForm ? {} : { needsReQc: false, reQcReason: null }),
+          ...(clearsReQc ? { needsReQc: false, reQcReason: null } : {}),
         },
       });
 
@@ -205,23 +300,27 @@ export class InspectionService {
         });
       }
 
-      // Tiket QC ulang selesai saat hasilnya pertama kali disimpan. Barangnya lanjut lewat SC atau Packer (Issue #113).
-      const ticket = isReQcForm ? shipment?.rlInstruction : null;
-      if (ticket && !ticket.qcDoneAt) {
+      if (isFirstReQcResult && shipment?.rlInstruction) {
         const now = new Date();
-        await tx.rlInstruction.update({
-          where: { id: ticket.id },
-          data: { qcDoneAt: now, status: 'DONE', activeKey: null, closedById: inspectorId, closedAt: now },
-        });
-        await tx.auditLog.create({
-          data: {
-            entityType: 'ReturnItem',
-            entityId: item.id,
-            action: 'RL_INSTRUCTION_DONE',
-            newState: { ticketNumber: ticket.ticketNumber },
-            performedById: inspectorId,
-          },
-        });
+        await closeReQcTicket(tx, shipment.rlInstruction, item.id, inspectorId, now);
+        // Barang yang disatukan tidak lagi berdiri sendiri: qty-nya sudah termasuk di hasil ini (Issue #139).
+        for (const arrival of included) {
+          const merged = itemOfForm(items, arrival);
+          if (!merged) continue;
+          if (isReQcRound(arrival) && arrival.rlInstruction) await closeReQcTicket(tx, arrival.rlInstruction, merged.id, inspectorId, now);
+          // Barang yang dulu disatukan dengannya ikut pindah, supaya AWB-nya tetap dikenali.
+          await tx.returnItem.updateMany({ where: { OR: [{ id: merged.id }, { mergedIntoId: merged.id }] }, data: { mergedIntoId: item.id } });
+          await tx.auditLog.create({
+            data: {
+              entityType: 'ReturnItem',
+              entityId: merged.id,
+              action: 'ITEM_MERGED',
+              previousState: { quantity: merged.quantity, grade: merged.currentGrade },
+              newState: { mergedIntoId: item.id, form: qcFormName(shipment), ticketNumber: shipment.rlInstruction.ticketNumber },
+              performedById: inspectorId,
+            },
+          });
+        }
       }
 
       // 6b. Keputusan SHIP-OUT diambil di QC (Return to MP / Return to Customer).
@@ -304,7 +403,7 @@ export class InspectionService {
       }
 
       // 6d. Jalur barang bisa berubah, jadi status selisih SC ikut disesuaikan.
-      await syncDiscrepancyAfterQcEdit(tx, order.id, inspectorId, isReQcForm ? shipment?.id : undefined);
+      await syncDiscrepancyAfterQcEdit(tx, order.id, item.id, inspectorId, isReQcForm ? shipment?.id : undefined);
 
       // 7. Catat Audit Log (Immutable Audit Trail)
       await tx.auditLog.create({
@@ -324,6 +423,7 @@ export class InspectionService {
             quantity: checks.physicalQuantity,
             ...pcs,
             systemQuantity,
+            ...(packageContent ? { packageContent } : {}),
             ...target,
             form: qcFormName(shipment),
             ...(included.length > 0 ? { includedArrivals: included.map(arrivalLabel) } : {}),
@@ -424,7 +524,6 @@ export class InspectionService {
         { shipments: { none: {} }, qcReceivedAt: { not: null } },
       ],
     };
-    const coveredIds = await findCoveredArrivalIds();
     // Yang sudah selesai dilihat di QC Result (Issue #69).
     const unfinished: Prisma.ReturnOrderWhereInput = {
       OR: [
@@ -432,7 +531,8 @@ export class InspectionService {
         {
           shipments: {
             some: {
-              id: { notIn: coveredIds },
+              // Yang sudah disatukan lewat QC ulang tidak diisi lagi (Issue #139).
+              OR: [{ mergeTicketId: null }, { mergeTicket: { qcDoneAt: null } }],
               qcReceivedAt: { not: null },
               inspectionRecords: { none: {} },
               investigations: { none: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } },
@@ -504,6 +604,7 @@ export class InspectionService {
           include: {
             handoverManifest: { select: { manifestNumber: true } },
             investigations: qcLockOrderSelect.shipments.select.investigations,
+            mergeTicket: qcLockOrderSelect.shipments.select.mergeTicket,
             rlInstruction: qcLockOrderSelect.shipments.select.rlInstruction,
             _count: qcLockOrderSelect.shipments.select._count,
             qcHandoverManifest: {
@@ -531,19 +632,17 @@ export class InspectionService {
     return orders.flatMap((order) => {
       const returnItems = currentItemsFirst(order.returnItems);
       // Paket yang sedang dicari atau hilang ada di tab Investigasi (Issue #85).
-      if (packageCaseStatus(returnItems[0] ?? null, order.shipments)) return [];
+      const shipments = order.shipments.filter(
+        (s) => !isPackageMissing(isReQcRound(s) ? { investigations: itemOfForm(returnItems, s)?.investigations } : s)
+      );
+      if (order.shipments.length > 0 && shipments.length === 0) return [];
       return {
         ...order,
         returnItems,
-        shipments: order.shipments.filter(
-          (s) => !isPackageMissing(isReQcRound(s) ? { investigations: itemOfForm(returnItems, s)?.investigations } : s)
-        ),
+        shipments,
         /** Kedatangan lama yang hasil QC-nya terkunci, jadi tidak ikut QC ulang. */
         lockedShipmentIds: order.shipments
-          .filter((s) => {
-            const item = itemOfForm(returnItems, s);
-            return item && getQcEditLock(item, order, s.id);
-          })
+          .filter((s) => getQcEditLock(itemOfForm(returnItems, s), order, s.id))
           .map((s) => s.id),
       };
     });
@@ -591,6 +690,7 @@ export class InspectionService {
           include: {
             handoverManifest: { select: { manifestNumber: true } },
             investigations: qcLockOrderSelect.shipments.select.investigations,
+            mergeTicket: qcLockOrderSelect.shipments.select.mergeTicket,
             rlInstruction: qcLockOrderSelect.shipments.select.rlInstruction,
             _count: qcLockOrderSelect.shipments.select._count,
             qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
@@ -624,8 +724,11 @@ export class InspectionService {
             returnOrder: {
               include: {
                 returnItems: {
+                  orderBy: { createdAt: 'asc' },
                   select: {
                     id: true,
+                    arrivalId: true,
+                    inspectionRecords: { select: { shipmentId: true } },
                     sku: true,
                     productName: true,
                     ...qtySelect,
@@ -642,8 +745,10 @@ export class InspectionService {
               select: { id: true, name: true, email: true },
             },
             returnItems: {
+              orderBy: { createdAt: 'asc' },
               select: {
                 id: true,
+                arrivalId: true,
                 sku: true,
                 productName: true,
                 ...qtySelect,
@@ -673,6 +778,7 @@ export class InspectionService {
           returnItem: {
             select: {
               id: true,
+              arrivalId: true,
               sku: true,
               productName: true,
               ...qtySelect,
@@ -682,7 +788,7 @@ export class InspectionService {
           reQcShipment: {
             include: {
               qcReceivedBy: { select: { id: true, name: true } },
-              returnOrder: { include: { shipments: { select: { trackingNumber: true } } } },
+              returnOrder: { include: { shipments: { select: arrivalAwbSelect } } },
             },
           },
         },
@@ -703,8 +809,9 @@ export class InspectionService {
           ? [
               {
                 ...round,
+                rlInstruction: { returnItemId: item.id },
                 missing: !round.qcReceivedAt && item.investigations.length > 0,
-                awbs: awbsOf(round.returnOrder),
+                awbs: awbsOfItem({ ...item, returnOrder: round.returnOrder }),
                 returnOrder: { ...round.returnOrder, returnItems: [item] },
               },
             ]
@@ -765,8 +872,8 @@ export class InspectionService {
         const shipments = await tx.returnShipment.findMany({
           where: { id: { in: shipmentIds } },
           include: {
-            returnOrder: { include: { shipments: { select: { trackingNumber: true } } } },
-            rlInstruction: { select: { returnItemId: true } },
+            returnOrder: { include: { shipments: { select: arrivalAwbSelect } } },
+            rlInstruction: { select: { returnItemId: true, returnItem: { select: { id: true, arrivalId: true } } } },
           },
         });
 
@@ -791,7 +898,10 @@ export class InspectionService {
           }
           if (
             method === 'SCAN' &&
-            !(isReQc ? awbsOf(sh.returnOrder) : [sh.trackingNumber]).some((trackingNumber) =>
+            !(isReQc && sh.rlInstruction
+              ? awbsOfItem({ ...sh.rlInstruction.returnItem, returnOrder: sh.returnOrder })
+              : [sh.trackingNumber]
+            ).some((trackingNumber) =>
               scannedCodeMatches(scannedCode as string, { rmaNumber: sh.returnOrder.rmaNumber, trackingNumber })
             )
           ) {

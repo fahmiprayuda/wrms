@@ -7,7 +7,7 @@ import type { Recap } from '@/services/stock-control-service';
 
 const row = (id: string, over: Partial<Recap['rows'][number]> = {}): Recap['rows'][number] => ({
   id, rmaNumber: 'RMA1', orderItemId: '123-456', sku: 'SKU1', productName: 'Kaos kaki', quantity: 1, pcsPerQty: 12, physicalPcs: 6,
-  storage: 'Notmatch · NOM-01', enteredAt: new Date('2026-12-28T20:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available', box: null, ...over,
+  storage: 'Notmatch · NOM-01', enteredAt: new Date('2026-12-28T20:00:00Z'), picIn: 'Budi', exitedAt: null, picOut: '', note: 'Available', origin: null, box: null, ...over,
 });
 const recap = (over: Partial<Recap> = {}): Recap => ({
   rows: [row('s2'), row('s1', { exitedAt: new Date('2026-12-28T20:00:00Z'), picOut: 'Sari', note: 'QC Ulang' })],

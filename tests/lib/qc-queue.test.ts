@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pendingQcEntries, type QcQueueOrder } from '@/lib/qc-queue';
+import type { MergeTicket } from '@/lib/re-qc-coverage';
 
 interface TestShipment {
     id: string;
@@ -7,14 +8,17 @@ interface TestShipment {
     shipmentSeq: number;
     qcHandoverAt: Date | null;
     qcReceivedAt: Date | null;
-    rlInstruction?: { returnItemId: string; qcDoneAt?: Date | null } | null;
+    rlInstructionId?: string | null;
+    rlInstruction?: { returnItemId: string } | null;
+    mergeTicket?: MergeTicket | null;
 }
 interface TestItem {
     id: string;
+    arrivalId: string | null;
+    previousItemId?: string | null;
     currentGrade: string | null;
     inspectionRecords: { shipmentId: string | null }[];
     investigations: { status: 'OPEN' | 'PENDING_BAC'; rootCause: 'QC_INPUT_ERROR' | 'NOT_FOUND' | null; updatedAt: Date }[];
-    instructions?: { ticketNumber: string; status: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'REJECTED'; sentToQcAt: Date | null }[];
 }
 
 const received = new Date('2026-12-26T03:00:00Z');
@@ -24,7 +28,7 @@ const shipment = (id: string, extra: Partial<TestShipment> = {}): TestShipment =
     id, shipmentType: 'MAIN', shipmentSeq: 1, qcHandoverAt: received, qcReceivedAt: received, ...extra,
 });
 const item = (extra: Partial<TestItem> = {}): TestItem => ({
-    id: 'i1', currentGrade: null, inspectionRecords: [], investigations: [], ...extra,
+    id: 'i1', arrivalId: null, currentGrade: null, inspectionRecords: [], investigations: [], ...extra,
 });
 const order = (extra: Partial<QcQueueOrder<TestShipment, TestItem>> = {}): QcQueueOrder<TestShipment, TestItem> => ({
     needsReQc: false, qcReceivedAt: null, shipments: [shipment('s1')], returnItems: [item()], lockedShipmentIds: [], ...extra,
@@ -84,37 +88,38 @@ describe('RMA lama yang datang lagi (Issue #137)', () => {
     });
 });
 
-describe('paket susulan dan QC ulang barang pertamanya (Issue #135)', () => {
-    const extra = shipment('s2', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2 });
-    const round = (qcDoneAt: Date | null) =>
-        shipment('r1', { shipmentType: 'RE_QC', shipmentSeq: 2, rlInstruction: { returnItemId: 'i1', qcDoneAt } });
+describe('tiap kedatangan punya barang sendiri (Issue #139)', () => {
+    const extra = (mergeTicket: MergeTicket | null = null) => shipment('s2', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 2, mergeTicket });
+    const round = shipment('r1', { shipmentType: 'RE_QC', shipmentSeq: 2, rlInstructionId: 't1', rlInstruction: { returnItemId: 'i1' } });
     const waits = (o: QcQueueOrder<TestShipment, TestItem>) => pendingQcEntries(o).map((e) => [e.shipment?.id, e.waitingFor]);
-    const ticket = { ticketNumber: 'TKT-1', status: 'IN_PROGRESS', sentToQcAt: null } as const;
-    const first = (extra: Partial<TestItem> = {}) => item({ currentGrade: 'A', inspectionRecords: [{ shipmentId: 's1' }], ...extra });
+    const ticket: MergeTicket = { id: 't1', ticketNumber: 'TKT-1', status: 'IN_PROGRESS', sentToQcAt: null, qcDoneAt: null, returnItemId: 'i1' };
+    const first = (records = ['s1']) => item({ currentGrade: 'A', inspectionRecords: records.map((shipmentId) => ({ shipmentId })) });
 
-    it('susulannya menunggu selama tiket berjalan, sedangkan form QC ulangnya bisa diisi', () => {
-        const shipments = [shipment('s1'), extra];
-        expect(waits(order({ returnItems: [first({ instructions: [ticket] })], shipments }))).toEqual([
-            ['s2', 'Menunggu barang pertama dari SC (TKT-1).'],
-        ]);
-        const atQc = first({ instructions: [{ ...ticket, sentToQcAt: reopened }] });
-        expect(waits(order({ returnItems: [atQc], shipments: [...shipments, round(null)] }))).toEqual([
-            ['s2', expect.stringContaining('TKT-1')],
-            ['r1', null],
-        ]);
+    it('QC ulang barang pertama dari RL tidak menahan atau menutup form susulannya', () => {
+        const shipments = [shipment('s1'), extra(), round];
+        expect(waits(order({ returnItems: [first()], shipments }))).toEqual([['s2', null], ['r1', null]]);
+        expect(waits(order({ returnItems: [first(['r1', 's1'])], shipments }))).toEqual([['s2', null]]);
     });
 
-    it('tiket yang ditolak SC membuka susulannya lagi', () => {
-        const rejected = first({ instructions: [{ ...ticket, status: 'REJECTED' }] });
-        expect(waits(order({ returnItems: [rejected], shipments: [shipment('s1'), extra] }))).toEqual([['s2', null]]);
+    it('susulan yang meminta QC ulang menunggu tiketnya, lalu keluar setelah dinilai bersama', () => {
+        const requested = (t: Partial<MergeTicket>, records?: string[], rounds = [round]) =>
+            waits(order({ returnItems: [first(records)], shipments: [shipment('s1'), extra({ ...ticket, ...t }), ...rounds] }));
+        expect(requested({}, undefined, [])).toEqual([['s2', 'Menunggu barang sebelumnya dari SC (TKT-1).']]);
+        expect(requested({ sentToQcAt: reopened })).toEqual([['s2', expect.stringContaining('TKT-1')], ['r1', null]]);
+        expect(requested({ status: 'REJECTED' }, undefined, [])).toEqual([['s2', null]]);
+        expect(requested({ status: 'DONE', sentToQcAt: received, qcDoneAt: reopened }, ['r1', 's1'])).toEqual([]);
     });
 
-    it('susulannya keluar dari antrean setelah hasil QC ulang disimpan; yang baru di-scan sesudahnya tetap antre', () => {
-        const done = first({ inspectionRecords: [{ shipmentId: 'r1' }, { shipmentId: 's1' }], instructions: [{ ...ticket, status: 'DONE' }] });
-        const late = shipment('s3', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 3, qcReceivedAt: new Date('2026-12-28T03:00:00Z') });
-        const shipments = [shipment('s1'), extra, round(reopened)];
-        expect(waits(order({ returnItems: [done], shipments }))).toEqual([]);
-        expect(waits(order({ returnItems: [done], shipments: [...shipments, late] }))).toEqual([['s3', null]]);
+    it('susulan ketiga tetap antre walaupun susulan kedua sudah punya barang sendiri', () => {
+        const second = item({ id: 'i2', arrivalId: 's2', currentGrade: 'A', inspectionRecords: [{ shipmentId: 's2' }] });
+        const third = shipment('s3', { shipmentType: 'SUPPLEMENTARY', shipmentSeq: 3 });
+        expect(ids(order({ returnItems: [first(), second], shipments: [shipment('s1'), extra(), third] }))).toEqual([['s3', 'i1', false]]);
+    });
+
+    it('barang yang datang lagi dinilai di formnya sendiri, tanpa membuka form kedatangan lain', () => {
+        const back = item({ id: 'i2', arrivalId: 's2', previousItemId: 'i1' });
+        const shipments = [shipment('s1'), shipment('s2', { shipmentType: 'RETURN_FROM_MP', shipmentSeq: 2 })];
+        expect(ids(order({ needsReQc: true, returnItems: [back, first()], shipments }))).toEqual([['s2', 'i2', false]]);
     });
 });
 

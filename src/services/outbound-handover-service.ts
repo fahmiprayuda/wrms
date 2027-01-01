@@ -1,6 +1,7 @@
 import { lockSequence } from '@/lib/sequence-lock';
 import { ACTIVE_INSTRUCTION_STATUSES, evaluateOutboundRelease, releasesHold, type InstructionType } from '@/lib/rl-instruction';
 import { boxContentsSelect, boxName, rmasOf } from '@/lib/koli';
+import { originSelect } from '@/lib/package-content';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { startOfWibDay } from '@/lib/wib';
 import { canReceiveInWarehouse, WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
@@ -196,7 +197,7 @@ export class OutboundHandoverService {
             include: {
                 handedOverBy: { select: { name: true } },
                 returnItems: {
-                    include: { returnOrder: { select: { rmaNumber: true } }, koli: boxContentsSelect },
+                    include: { returnOrder: { select: { rmaNumber: true } }, arrival: originSelect.arrival, koli: boxContentsSelect },
                     orderBy: [{ returnOrder: { rmaNumber: 'asc' } }, { sku: 'asc' }],
                 },
             },
@@ -280,6 +281,7 @@ export class OutboundHandoverService {
             orderBy: { outboundHoldAt: 'asc' },
             include: {
                 returnOrder: { select: { id: true, rmaNumber: true, trackingNumber: true } },
+                arrival: originSelect.arrival,
                 instructions: { where: { status: { in: ACTIVE_INSTRUCTION_STATUSES } }, select: { type: true, createdAt: true } },
             },
         });

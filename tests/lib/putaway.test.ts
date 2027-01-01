@@ -14,6 +14,7 @@ import {
     type PutawayDraft,
     type PutawayState,
 } from '@/lib/putaway';
+import type { StorageClaim } from '@/lib/same-storage';
 
 const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h));
 
@@ -33,6 +34,9 @@ const item = (n: number, over = {}) => ({
     storage: 'Notmatch',
     binType: 'NOT_MATCH',
     box: null,
+    origin: null as string | null,
+    arrivalId: null as string | null,
+    claims: [] as StorageClaim[],
     ...over,
 });
 const context: Parameters<typeof applyScan>[2] = { items: [1, 2, 3].map((n) => item(n)), bins, awbPackages: [] };
@@ -120,9 +124,9 @@ describe('applyScan: pengecekan', () => {
 
     it('menolak barang di atas batas sekali simpan', () => {
         const items = Array.from({ length: MAX_PUTAWAY_ITEMS + 1 }, (_, n) => item(n + 1));
-        const full = addItems(EMPTY_PUTAWAY, items.slice(0, -1), bins).draft;
+        const full = addItems(EMPTY_PUTAWAY, items.slice(0, -1), { items, bins }).draft;
         expect(full.rows).toHaveLength(MAX_PUTAWAY_ITEMS);
-        const over = addItems(full, items.slice(-1), bins);
+        const over = addItems(full, items.slice(-1), { items, bins });
         expect(over.tone).toBe('error');
         expect(over.draft.rows).toHaveLength(MAX_PUTAWAY_ITEMS);
     });
@@ -225,5 +229,56 @@ describe('putaway satu box (Issue #123)', () => {
             { itemId: 'i2', rmaNumber: 'RMA2', binId: 'NOM-01-01-01' },
         ]);
         expect(scan(['RMA3'], boxed).draft.rows).toHaveLength(1);
+    });
+});
+
+describe('dua barang dari RMA yang sama (Issue #139)', () => {
+    const claim = (itemId: string, binType: string, over: Partial<StorageClaim> = {}): StorageClaim => ({
+        itemId, arrivalId: itemId === 'i1' ? null : 's2', binType, binCode: null, position: 'Menunggu Putaway', ticketNumber: null, ...over,
+    });
+    const main = item(1);
+    const extra = (binType: string) =>
+        item(2, { rmaNumber: 'RMA1', arrivalId: 's2', origin: 'Follow-up #2 · Kelengkapan', storage: 'Keep Log', binType });
+    const pair = (second = extra('KEEP_LOG')) => {
+        const claims = [claim('i1', 'NOT_MATCH'), claim('i2', second.binType!)];
+        return { ...context, items: [{ ...main, claims }, { ...second, claims }] };
+    };
+    const rows = (r: ReturnType<typeof scan>) => r.draft.rows.map((row) => [row.itemId, row.binId]);
+
+    it('scan RMA memilih barang yang storage-nya cocok dengan rak yang di-scan', () => {
+        expect(rows(scan(['LOG-01-01-01', 'RMA1'], pair()))).toEqual([['i2', 'LOG-01-01-01']]);
+        expect(rows(scan(['NOM-01-01-01', 'RMA1', 'LOG-01-01-01', 'RMA1'], pair()))).toEqual([['i1', 'NOM-01-01-01'], ['i2', 'LOG-01-01-01']]);
+    });
+
+    it('tanpa rak, atau rak yang tidak cocok, petugas diminta menunjuk barangnya', () => {
+        const first = scan(['RMA1'], pair());
+        expect(first.last).toMatchObject({ tone: 'error', text: expect.stringContaining('Keep Log (Follow-up #2 · Kelengkapan)') });
+        expect(first.last?.text).toContain('Scan raknya dulu');
+        expect(rows(first)).toEqual([]);
+        const other = { ...pair(), bins: [...bins, bin('KWH-01-01-01', 'KEEP_WH')] };
+        expect(scan(['KWH-01-01-01', 'RMA1'], other).last).toMatchObject({ tone: 'error', text: expect.stringContaining('tidak menunjuk satu barang') });
+    });
+
+    it('AWB paket hanya menunjuk barang yang dibawanya', () => {
+        expect(rows(scan(['AWB2', 'LOG-01-01-01'], pair()))).toEqual([['i2', 'LOG-01-01-01']]);
+    });
+
+    it('menolak rak di storage yang sudah berisi RMA yang sama', () => {
+        const stored = { ...context, items: [item(2, { rmaNumber: 'RMA1', arrivalId: 's2', claims: [claim('i1', 'NOT_MATCH', { binCode: 'NOM-02-02-02' })] })] };
+        for (const codes of [['RMA1', 'NOM-01-01-01'], ['NOM-01-01-01', 'RMA1']]) {
+            const r = scan(codes, stored);
+            expect(r.last).toMatchObject({ tone: 'error', text: expect.stringContaining('RMA1 sudah ada di Notmatch (rak NOM-02-02-02). Minta QC Ulang') });
+            expect(r.draft.rows.filter((row) => row.binId)).toEqual([]);
+        }
+        expect(rows(scan(['RMA1', 'LOG-01-01-01'], stored))).toEqual([['i2', 'LOG-01-01-01']]);
+    });
+
+    it('bin yang dipilih di daftar dihitung, bukan storage dari QC', () => {
+        const ctx = { ...pair(), bins: [...bins, bin('KWH-01-01-01', 'KEEP_WH')] };
+        // i2 dipindah ke Keep WH lewat daftar, jadi Keep Log bebas untuk i1, tetapi Keep WH tidak.
+        expect(rows(scan(['AWB2', 'KWH-01-01-01', 'AWB1', 'LOG-01-01-01'], ctx))).toEqual([['i2', 'KWH-01-01-01'], ['i1', 'LOG-01-01-01']]);
+        const clash = scan(['AWB2', 'KWH-01-01-01', 'AWB1', 'KWH-01-01-01'], ctx);
+        expect(clash.last).toMatchObject({ tone: 'error', text: expect.stringContaining('daftar putaway ini') });
+        expect(rows(clash)).toEqual([['i2', 'KWH-01-01-01'], ['i1', null]]);
     });
 });

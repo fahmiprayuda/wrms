@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { clsx } from 'clsx';
 import { Download } from 'lucide-react';
 import { BoxTag } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { STAY_VIEW_LABELS, STAY_VIEWS, stayQuery, type StayFilter } from '@/lib/stock-control';
 import { RECAP_HEADERS } from '@/lib/stock-control-xlsx';
@@ -88,6 +89,7 @@ export function StorageRecap({ filter, recap, error }: { filter: StayFilter; rec
                   <tr key={r.id} className={clsx('align-top', r.exitedAt ? 'bg-slate-50/60 text-slate-600' : 'hover:bg-slate-50')}>
                     <td className="py-2.5 px-2 font-mono whitespace-nowrap">
                       <Link href={`/rma/${encodeURIComponent(r.rmaNumber)}`} className="text-[#0A66C2] hover:underline">{r.rmaNumber}</Link>
+                      <OriginTag origin={r.origin} />
                       <BoxTag box={r.box} rmaNumber={r.rmaNumber} />
                     </td>
                     <td className="py-2.5 px-2 font-mono">{r.orderItemId || '-'}</td>

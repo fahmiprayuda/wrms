@@ -26,10 +26,11 @@ import {
 import { COMEBACK_SHIPMENT_TYPES } from '@/constants/rma';
 import { settleOrderIfComplete } from '@/lib/order-settlement';
 import { currentItemsFirst } from '@/lib/qc-result';
-import { isReQcRound } from '@/lib/qc-form-name';
-import { coveringRound } from '@/lib/re-qc-coverage';
+import { isReQcRound, itemOfForm } from '@/lib/qc-form-name';
+import { originLabel, originSelect } from '@/lib/package-content';
+import { isMerged, mergeTicketSelect } from '@/lib/re-qc-coverage';
 import { lockOrders } from '@/lib/row-lock';
-import { awbsOf } from '@/lib/shared-awb';
+import { arrivalAwbSelect, awbsOfItem } from '@/lib/shared-awb';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { leaveBoxWithinTx } from '@/services/sc-box-service';
 import { leaveStockControlWithinTx } from '@/services/stock-control-service';
@@ -50,13 +51,15 @@ export const ACTIVE_STATUSES = ['OPEN', 'PENDING_BAC'] as const;
 const blocking = { some: { status: { in: [...BLOCKING_INVESTIGATION_STATUSES] } } };
 const comeback = { in: [...COMEBACK_SHIPMENT_TYPES] as ShipmentType[] };
 /** Bukan paket yang pertama kali membawa barangnya. */
-const notFirstCarrier = { in: [...comeback.in, 'RE_QC'] as ShipmentType[] };
+const notFirstCarrier = { in: [...comeback.in, 'SUPPLEMENTARY', 'RE_QC'] as ShipmentType[] };
 
 /** Barang yang semua paketnya sedang dicari atau hilang; padanan query dari `packageCaseStatus` (Issue #85). */
 export const packageMissingWhere: Prisma.ReturnItemWhereInput = {
     currentGrade: null,
     OR: [
+        { arrival: { investigations: blocking } },
         {
+            arrivalId: null,
             previousItemId: null,
             returnOrder: {
                 shipments: {
@@ -66,6 +69,7 @@ export const packageMissingWhere: Prisma.ReturnItemWhereInput = {
             },
         },
         {
+            arrivalId: null,
             previousItemId: { not: null },
             returnOrder: {
                 shipments: {
@@ -279,9 +283,18 @@ const orderSelect = {
     trackingNumber: true,
     tradeType: true,
     qcHandoverManifestId: true,
-    shipments: { select: { id: true, trackingNumber: true, qcHandoverManifestId: true } },
+    shipments: { select: { ...arrivalAwbSelect, qcHandoverManifestId: true } },
 } satisfies Prisma.ReturnOrderSelect;
-const itemSelect = { id: true, sku: true, productName: true, ...qtySelect, previousItemId: true } satisfies Prisma.ReturnItemSelect;
+const itemSelect = {
+    id: true,
+    sku: true,
+    productName: true,
+    ...qtySelect,
+    ...originSelect,
+    previousItemId: true,
+    arrivalId: true,
+    mergedIntoId: true,
+} satisfies Prisma.ReturnItemSelect;
 
 /** Barang atau paket yang diinvestigasi, beserta RMA-nya. */
 const subjectInclude = {
@@ -304,11 +317,14 @@ type InvestigationSubject = Prisma.ItemInvestigationGetPayload<{ include: typeof
 function subjectOf(inv: InvestigationSubject) {
     if (inv.returnShipment) {
         const { returnOrder: order, ...shipment } = inv.returnShipment;
+        const items = currentItemsFirst(order.returnItems);
+        const own = itemOfForm(items, shipment);
         return {
             source: inv.source,
             order,
             awbs: [shipment.trackingNumber],
-            item: currentItemsFirst(order.returnItems)[0] ?? null,
+            // Paket susulan yang belum dinilai belum punya barang, jadi qty-nya juga belum diketahui.
+            item: own ?? (items[0] ? { ...items[0], quantity: null, pcsPerQty: null, physicalPcs: null } : null),
             shipment,
             entity: { entityType: 'ReturnShipment', entityId: shipment.id },
         };
@@ -318,7 +334,7 @@ function subjectOf(inv: InvestigationSubject) {
     return {
         source: inv.source,
         order,
-        awbs: awbsOf(order),
+        awbs: awbsOfItem(inv.returnItem),
         item,
         shipment: null,
         entity: { entityType: 'ReturnItem', entityId: item.id },
@@ -363,17 +379,18 @@ export class InvestigationService {
         const timelines = await loadCustodyEvents(prisma, [...active, ...closed].map(custodyTargetOf));
 
         const enrich = ({ returnItem, returnShipment, ...inv }: (typeof active)[number]) => {
-            const { source, order, item, shipment } = subjectOf({ ...inv, returnItem, returnShipment });
+            const { source, order, awbs, item, shipment } = subjectOf({ ...inv, returnItem, returnShipment });
             const timeline = timelines.get(inv.id) ?? [];
             const responsible: ResponsibleParty = deriveResponsibleParty(toCustodyEvents(timeline));
             return {
                 ...inv,
                 source,
                 rmaNumber: order.rmaNumber,
-                trackingNumber: shipment?.trackingNumber ?? order.trackingNumber,
+                trackingNumber: awbs[0] ?? order.trackingNumber,
                 item: item && {
                     sku: item.sku,
                     productName: item.productName,
+                    origin: originLabel(item),
                     quantity: item.quantity,
                     pcsPerQty: item.pcsPerQty,
                     physicalPcs: item.physicalPcs,
@@ -427,7 +444,6 @@ export class InvestigationService {
                     returnItems: {
                         select: {
                             id: true,
-                            previousItemId: true,
                             inspectionRecords: { select: { shipmentId: true } },
                             investigations: { select: { status: true } },
                         },
@@ -437,7 +453,8 @@ export class InvestigationService {
                         include: {
                             qcHandoverManifest: { select: { manifestNumber: true, completedAt: true } },
                             investigations: { select: { status: true, openedAt: true, resolvedAt: true } },
-                            rlInstruction: { select: { returnItemId: true, qcDoneAt: true } },
+                            rlInstruction: { select: { returnItemId: true } },
+                            mergeTicket: { select: mergeTicketSelect },
                         },
                     },
                 },
@@ -450,17 +467,18 @@ export class InvestigationService {
                 ? order.returnItems.find((i) => i.id === shipment?.rlInstruction?.returnItemId)
                 : undefined;
             const arrival = shipment ?? order;
-            const carried = currentItemsFirst(order.returnItems)[0];
-            const coveredByReQc = Boolean(shipment && carried && coveringRound(shipment, order, carried.id));
             const blocked = missingReportBlock({
                 rmaNumber: order.rmaNumber,
                 qcReceivedAt: arrival.qcReceivedAt,
                 manifest: arrival.qcHandoverManifest,
-                inspected: coveredByReQc || isArrivalInspected(order.returnItems.flatMap((i) => i.inspectionRecords), shipment ?? null),
+                inspected: isMerged(shipment) || isArrivalInspected(order.returnItems.flatMap((i) => i.inspectionRecords), shipment ?? null),
                 investigations: reQcItem ? reQcItem.investigations : shipment?.investigations,
                 reQc: Boolean(reQcItem),
             });
             if (blocked) throw new Error(blocked);
+
+            // Putaran QC ulang yang dimintanya tetap jalan tanpa paket ini. Kalau ketemu, QC bisa meminta disatukan lagi.
+            if (shipment?.mergeTicketId) await tx.returnShipment.update({ where: { id: shipment.id }, data: { mergeTicketId: null } });
 
             if (reQcItem) {
                 const { id } = await openInvestigationWithinTx(tx, {
@@ -681,10 +699,13 @@ async function cancelReQcOfLostItems(tx: Tx, orderId: string) {
         where: { id: orderId },
         select: {
             needsReQc: true,
-            returnItems: { where: { outboundReleasedAt: null }, select: { previousItemId: true, currentGrade: true } },
+            returnItems: {
+                where: { previousItemId: { not: null }, currentGrade: null, mergedIntoId: null, outboundReleasedAt: null },
+                select: { arrivalId: true, previousItemId: true, currentGrade: true },
+            },
             shipments: {
                 orderBy: [{ shipmentSeq: 'asc' }, { reQcSeq: 'asc' }],
-                select: { shipmentType: true, investigations: { select: { status: true } } },
+                select: { id: true, shipmentType: true, investigations: { select: { status: true } } },
             },
         },
     });

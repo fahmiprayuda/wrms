@@ -255,23 +255,29 @@ describe('paket tidak ditemukan QC (Issue #85)', () => {
         expect(isArrivalInspected([{ shipmentId: 's2' }], { id: 's1', shipmentSeq: 1, shipmentType: 'MAIN' })).toBe(false);
     });
 
-    it('barang hanya tertahan bila semua paket yang membawanya tidak ada', () => {
-        const item = { previousItemId: null, currentGrade: null };
-        const main = (investigations?: { status: string }[]) => ({ shipmentType: 'MAIN', investigations });
-        const extra = (investigations?: { status: string }[]) => ({ shipmentType: 'SUPPLEMENTARY', investigations });
+    it('barang tertahan bila paket yang membawanya tidak ada; paket susulan membawa barangnya sendiri (Issue #139)', () => {
+        const item = { arrivalId: null, previousItemId: null, currentGrade: null };
+        const main = (investigations?: { status: string }[]) => ({ id: 's1', shipmentType: 'MAIN', investigations });
+        const extra = (investigations?: { status: string }[]) => ({ id: 's2', shipmentType: 'SUPPLEMENTARY', investigations });
         expect(packageCaseStatus(item, [main(open)])).toBe('OPEN');
-        expect(packageCaseStatus(null, [main(lost)])).toBe('CLOSED_LOST');
         expect(packageCaseStatus(item, [main(), extra(lost)])).toBeNull();
+        expect(packageCaseStatus(item, [main(lost), extra()])).toBe('CLOSED_LOST');
+        expect(packageCaseStatus({ ...item, arrivalId: 's2' }, [main(), extra(open)])).toBe('OPEN');
         expect(packageCaseStatus({ ...item, currentGrade: 'A' }, [main(lost)])).toBeNull();
-        expect(packageCaseStatus(item, [main(lost), extra(open)])).toBe('OPEN');
         expect(packageCaseStatus(item, [])).toBeNull();
+        // Tanpa data barang, paket mana pun yang datang cukup untuk melengkapinya.
+        expect(packageCaseStatus(null, [main(lost)])).toBe('CLOSED_LOST');
+        expect(packageCaseStatus(null, [main(lost), extra()])).toBeNull();
     });
 
     it('barang yang datang lagi mengikuti kedatangan ulangnya, bukan kedatangan pertama', () => {
-        const comeback = { previousItemId: 'i1', currentGrade: null };
-        const main = { shipmentType: 'MAIN' };
-        expect(packageCaseStatus(comeback, [main, { shipmentType: 'RETURN_FROM_SC', investigations: lost }])).toBe('CLOSED_LOST');
-        expect(packageCaseStatus(comeback, [main, { shipmentType: 'RETURN_FROM_SC' }])).toBeNull();
+        const comeback = { arrivalId: 's2', previousItemId: 'i1', currentGrade: null };
+        const main = { id: 's1', shipmentType: 'MAIN' };
+        const back = (investigations?: { status: string }[]) => ({ id: 's2', shipmentType: 'RETURN_FROM_SC', investigations });
+        expect(packageCaseStatus(comeback, [main, back(lost)])).toBe('CLOSED_LOST');
+        expect(packageCaseStatus(comeback, [main, back()])).toBeNull();
+        // Data lama belum mencatat kedatangannya.
+        expect(packageCaseStatus({ ...comeback, arrivalId: null }, [main, back(lost)])).toBe('CLOSED_LOST');
     });
 
     it('scan mencocokkan paket yang dicari dan menolak kode yang bisa berarti paket lain', () => {

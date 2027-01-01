@@ -1,5 +1,6 @@
 /** Riwayat barang di Stock Control, satu baris per periode (Issue #121). */
 import type { BinType, Prisma } from '@prisma/client';
+import { originLabel, originSelect } from '@/lib/package-content';
 import { picProblem, type PicOption } from '@/lib/pic';
 import { WAREHOUSE_RECEIVER_ROLES } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
@@ -29,7 +30,7 @@ export async function resolvePicWithinTx(tx: Tx, picId: string | undefined, user
 
 const qtyOf = ({ quantity, pcsPerQty, physicalPcs }: StayItem) => ({ quantity, pcsPerQty, physicalPcs });
 
-/** Barang diterima SC. Paket susulan untuk barang yang masih di SC hanya memperbarui qty periodenya. */
+/** Barang diterima SC. Data lama: paket susulan untuk barang yang masih di SC hanya memperbarui qty periodenya. */
 export async function enterStockControlWithinTx(tx: Tx, items: StayItem[], { picId, at }: StayEvent) {
     for (const item of items) {
         await tx.stockControlStay.upsert({
@@ -94,7 +95,7 @@ export function stayWhere({ view, q, from, to }: StayFilter): Prisma.StockContro
 }
 
 const recapInclude = {
-    returnItem: { select: { sku: true, productName: true, scBoxId: true, returnOrder: { select: { rmaNumber: true, orderItemId: true } } } },
+    returnItem: { select: { sku: true, productName: true, scBoxId: true, ...originSelect, returnOrder: { select: { rmaNumber: true, orderItemId: true } } } },
     picIn: { select: { name: true } },
     picOut: { select: { name: true } },
 } satisfies Prisma.StockControlStayInclude;
@@ -102,6 +103,8 @@ const recapInclude = {
 const toRow = (stay: Prisma.StockControlStayGetPayload<{ include: typeof recapInclude }>, box: ScBox | null) => ({
     id: stay.id,
     rmaNumber: stay.returnItem.returnOrder.rmaNumber,
+    /** Keterangan untuk barang dari paket susulan (Issue #139). */
+    origin: originLabel(stay.returnItem),
     orderItemId: stay.returnItem.returnOrder.orderItemId,
     sku: stay.returnItem.sku,
     productName: stay.returnItem.productName,

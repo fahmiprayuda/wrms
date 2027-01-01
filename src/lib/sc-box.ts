@@ -31,19 +31,24 @@ export const boxOrderOf = (box: ScBox, rmaNumber: string) => boxOrders(box.rmaNu
 export const boxmatesOf = (box: ScBox, rmaNumber: string) => box.rmaNumbers.filter((r) => r !== rmaNumber);
 
 /**
- * Baris dokumen dengan RMA satu box berurutan, di tempat RMA pertamanya (Issue #125).
- * `boxes` berisi No RMA per box. `boxOrder` kosong bila RMA-nya tidak satu box dengan yang lain.
+ * Baris dokumen dengan RMA satu box berurutan, di tempat RMA pertamanya (Issue #125). `boxRmaNumbers` adalah isi box
+ * baris itu; `boxOrder` kosong bila barangnya tidak satu box dengan RMA lain.
  */
-export function rowsByBox<T extends { rmaNumber: string }>(rows: T[], boxes: string[][]): (T & { boxOrder: string | null })[] {
-    const boxOf = new Map(boxes.filter((b) => b.length > 1).flatMap((b) => b.map((rma) => [rma, boxOrders(b)] as const)));
-    const written = new Set<string>();
-    return rows.flatMap(({ rmaNumber }) => {
-        if (written.has(rmaNumber)) return [];
-        const contents: Iterable<[string, string | null]> = boxOf.get(rmaNumber) ?? [[rmaNumber, null]];
-        return [...contents].flatMap(([rma, boxOrder]) => {
-            written.add(rma);
-            return rows.filter((r) => r.rmaNumber === rma).map((r) => ({ ...r, boxOrder }));
-        });
+export function rowsByBox<T extends { rmaNumber: string; boxRmaNumbers: string[] }>(rows: T[]): (T & { boxOrder: string | null })[] {
+    const keyOf = (row: T) => (row.boxRmaNumbers.length > 1 ? [...row.boxRmaNumbers].sort().join('|') : null);
+    const written = new Set<T>();
+    return rows.flatMap((first): (T & { boxOrder: string | null })[] => {
+        if (written.has(first)) return [];
+        const key = keyOf(first);
+        if (!key) return [{ ...first, boxOrder: null }];
+        return [...boxOrders(first.boxRmaNumbers)].flatMap(([rma, boxOrder]) =>
+            rows
+                .filter((r) => r.rmaNumber === rma && keyOf(r) === key)
+                .map((r) => {
+                    written.add(r);
+                    return { ...r, boxOrder };
+                })
+        );
     });
 }
 
@@ -103,24 +108,24 @@ export function boxWorkProblem(members: BoxMember[]): string | null {
         : null;
 }
 
-/** Pilihan box di form Serahkan ke SC, per orderId. RMA dengan kunci yang sama berada dalam satu box. */
+/** Pilihan box di form Serahkan ke SC, per barang. Barang dengan kunci yang sama berada dalam satu box. */
 export type BoxChoices = Record<string, string>;
 
 interface HandoverEntry {
-    orderId: string;
+    returnItemId: string;
     rmaNumber: string;
     /** Box saat datang dari kurir, atau saat diambil SC untuk QC ulang. */
     arrivalBoxId: string | null;
 }
 
-const choiceKey = (entry: HandoverEntry, choices: BoxChoices) => choices[entry.orderId] ?? entry.arrivalBoxId ?? entry.orderId;
+const choiceKey = (entry: HandoverEntry, choices: BoxChoices) => choices[entry.returnItemId] ?? entry.arrivalBoxId ?? entry.returnItemId;
 
 export const joinBox = (choices: BoxChoices, entry: HandoverEntry, target: HandoverEntry): BoxChoices => ({
     ...choices,
-    [entry.orderId]: choiceKey(target, choices),
+    [entry.returnItemId]: choiceKey(target, choices),
 });
-/** Kuncinya bukan orderId, supaya RMA lain yang sudah ikut box ini tidak ikut terbawa. */
-export const leaveBox = (choices: BoxChoices, orderId: string): BoxChoices => ({ ...choices, [orderId]: `solo:${orderId}` });
+/** Kuncinya bukan ID barang, supaya RMA lain yang sudah ikut box ini tidak ikut terbawa. */
+export const leaveBox = (choices: BoxChoices, returnItemId: string): BoxChoices => ({ ...choices, [returnItemId]: `solo:${returnItemId}` });
 
 /** Box dari RMA yang dicentang. RMA yang tidak dicentang tidak ikut diserahkan, jadi tidak dihitung. */
 export const chosenBoxes = (chosen: HandoverEntry[], choices: BoxChoices) =>
@@ -128,10 +133,19 @@ export const chosenBoxes = (chosen: HandoverEntry[], choices: BoxChoices) =>
 export const chosenBoxOf = (entry: HandoverEntry, choices: BoxChoices, boxes: Map<string, ScBox>) =>
     boxes.get(choiceKey(entry, choices)) ?? null;
 
-/** Isi tiap box dalam orderId, untuk dikirim ke server. */
+/** Satu box disimpan di satu rak, sedangkan dua barang dari RMA yang sama tidak boleh di storage yang sama (Issue #139). */
+export const sameRmaInBoxProblem = (rmaNumber: string) => `${rmaNumber} punya dua barang, dan keduanya tidak bisa satu box.`;
+
+/** Barang lain yang box-nya masih bisa dimasuki barang ini. */
+export function joinableEntries<E extends HandoverEntry>(entry: E, chosen: E[], choices: BoxChoices): E[] {
+    const taken = new Set(chosen.filter((e) => e !== entry && e.rmaNumber === entry.rmaNumber).map((e) => choiceKey(e, choices)));
+    return chosen.filter((target) => target !== entry && !taken.has(choiceKey(target, choices)));
+}
+
+/** Isi tiap box dalam ID barang, untuk dikirim ke server. */
 export function boxGroups(chosen: HandoverEntry[], choices: BoxChoices): string[][] {
     const keys = chosenBoxes(chosen, choices).keys();
-    return [...keys].map((key) => chosen.filter((e) => choiceKey(e, choices) === key).map((e) => e.orderId));
+    return [...keys].map((key) => chosen.filter((e) => choiceKey(e, choices) === key).map((e) => e.returnItemId));
 }
 
 /** SC membetulkan tanda satu box supaya sama dengan fisiknya. */

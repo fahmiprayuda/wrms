@@ -4,9 +4,9 @@ import { effectiveWeightKg } from '@/lib/sc-checklist';
 import { formatKg } from '@/lib/surat-jalan';
 import type { RmaDetailOrder, RmaRejectionCase } from '@/types/views';
 import { CUSTODY_EVENT_LABELS, custodyDetail } from '@/lib/investigation';
-import { arrivalLabel, isReQcRound, itemOfForm, qcFormName, recordOfForm } from '@/lib/qc-form-name';
-import { currentItemsFirst } from '@/lib/qc-result';
-import { coveringRound } from '@/lib/re-qc-coverage';
+import { originLabel, PACKAGE_CONTENT_LABELS } from '@/lib/package-content';
+import { arrivalLabel, arrivalsOnly, isReQcRound, itemOfForm, mainItemOf, qcFormName, recordOfForm } from '@/lib/qc-form-name';
+import { mergedRound } from '@/lib/re-qc-coverage';
 import { isVoided, QC_RESOLUTION_LABELS } from '@/lib/qc-rejection';
 import React, { useState } from 'react';
 import { koliLabel } from '@/constants/koli';
@@ -39,6 +39,8 @@ import { qtyText } from '@/lib/units';
 
 interface RmaDetailClientViewProps {
   order: RmaDetailOrder;
+  /** Posisi per ID barang. */
+  positions: Record<string, string>;
   auditLogs?: { id: string; action: string; performedAt: string | Date; newState: unknown; performedBy: { name: string } | null }[];
   rejections?: RmaRejectionCase[];
 }
@@ -54,7 +56,7 @@ function formatDateTime(val?: string | Date | null) {
   });
 }
 
-export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: RmaDetailClientViewProps) {
+export function RmaDetailClientView({ order, positions, auditLogs = [], rejections = [] }: RmaDetailClientViewProps) {
   const router = useRouter();
   const canOpenQc = useCanOpenPage('/inspection');
   const [selectedQcModal, setSelectedQcModal] = useState<{
@@ -63,17 +65,37 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
     shipment: RmaDetailOrder['shipments'][number] | null;
   } | null>(null);
 
-  const firstItem = order.returnItems?.[0] || null;
+  const firstItem = mainItemOf(order.returnItems) ?? null;
   const allInspectionRecords = firstItem?.inspectionRecords || [];
-  const dispositionActions = firstItem?.dispositionActions || [];
   const shipments = order.shipments || [];
 
   const recordFor = (sh: RmaDetailOrder['shipments'][number]) => recordOfForm(itemOfForm(order.returnItems, sh), sh);
-  const currentItem = currentItemsFirst(order.returnItems)[0];
-  /** Putaran QC ulang yang hasilnya dipakai paket susulan tanpa form sendiri. */
-  const coveringOf = (sh: RmaDetailOrder['shipments'][number]) => (currentItem && !recordFor(sh) ? coveringRound(sh, order, currentItem.id) : null);
+  /** Putaran QC ulang yang menilai barang kedatangan ini bersama barang lain. */
+  const coveringOf = (sh: RmaDetailOrder['shipments'][number]) => (recordFor(sh) ? null : mergedRound(sh, shipments));
+
+  /** Barang tiap kedatangan beserta posisinya. Paket susulan baru punya baris barang setelah dinilai. */
+  const itemRow = (item: RmaDetailOrder['returnItems'][number], label: string) => ({
+    key: item.id,
+    label: [label, item.packageContent && PACKAGE_CONTENT_LABELS[item.packageContent]].filter(Boolean).join(' · '),
+    detail: item.mergedIntoId ? 'Sudah disatukan lewat QC Ulang' : `${qtyText(item)} · ${positions[item.id] ?? '—'}`,
+  });
+  const arrivalRows =
+    shipments.length === 0
+      ? order.returnItems.map((i) => itemRow(i, 'Main'))
+      : arrivalsOnly(shipments).flatMap((sh) => {
+          const brought = order.returnItems.filter((i) => (i.arrivalId ? i.arrivalId === sh.id : sh.shipmentType === 'MAIN'));
+          if (brought.length > 0) return brought.map((i) => itemRow(i, arrivalLabel(sh)));
+          const round = mergedRound(sh, shipments);
+          const detail = round
+            ? `Dinilai bersama ${qcFormName(round)}`
+            : recordFor(sh)
+              ? 'Tercatat bersama barang pertama'
+              : 'Belum dinilai QC';
+          return [{ key: sh.id, label: arrivalLabel(sh), detail }];
+        });
   const activeReQc = order.returnItems.flatMap((i) => i.instructions)[0];
-  const formItem = selectedQcModal ? (itemOfForm(order.returnItems, selectedQcModal.shipment) ?? firstItem) : firstItem;
+  /** Kosong untuk paket susulan yang belum dinilai: SKU dan produknya sama dengan barang pertama, qty-nya belum dihitung. */
+  const formItem = selectedQcModal ? itemOfForm(order.returnItems, selectedQcModal.shipment) : null;
 
   // Susun daftar checkpoint secara kronologis tanpa duplikasi
   interface TimelineStep {
@@ -373,10 +395,14 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
     });
   }
 
-  for (const disp of dispositionActions) {
+  const dispositions = order.returnItems.flatMap((item) => {
+    const arrival = shipments.find((s) => s.id === item.arrivalId) ?? null;
+    return item.dispositionActions.map((disp) => ({ disp, origin: originLabel({ packageContent: item.packageContent, arrival }) }));
+  });
+  for (const { disp, origin } of dispositions) {
     timelineSteps.push({
       key: `disp-${disp.id}`,
-      title: 'Disposisi / Putaway Gudang',
+      title: `Disposisi / Putaway Gudang${origin ? ` (${origin})` : ''}`,
       timestamp: disp.executedAt,
       actorLabel: 'Dieksekusi oleh',
       actorName: disp.performedBy?.name || 'Tim Gudang',
@@ -470,9 +496,15 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
-              <dt className="text-slate-500">Quantity</dt>
-              <dd className="col-span-2 font-mono font-semibold text-slate-800">
-                {firstItem ? qtyText(firstItem) : '—'}
+              <dt className="text-slate-500">Items &amp; Position</dt>
+              <dd className="col-span-2 space-y-1.5">
+                {arrivalRows.map((r) => (
+                  <div key={r.key}>
+                    <span className="font-semibold text-slate-900">{r.label}</span>
+                    <span className="block text-slate-700">{r.detail}</span>
+                  </div>
+                ))}
+                {arrivalRows.length === 0 && '—'}
               </dd>
             </div>
             <div className="px-4 py-2.5 grid grid-cols-3 gap-2">
@@ -665,7 +697,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">Product Name</dt>
                   <dd className="col-span-2 font-semibold text-slate-900">
-                    {formItem?.productName || '—'}
+                    {(formItem ?? firstItem)?.productName || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
@@ -677,7 +709,7 @@ export function RmaDetailClientView({ order, auditLogs = [], rejections = [] }: 
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">
                   <dt className="text-slate-500">SKU</dt>
                   <dd className="col-span-2 font-mono text-slate-800">
-                    {formItem?.sku || '—'}
+                    {(formItem ?? firstItem)?.sku || '—'}
                   </dd>
                 </div>
                 <div className="px-3.5 py-2 grid grid-cols-3 gap-2">

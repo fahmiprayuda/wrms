@@ -17,10 +17,12 @@ import {
 import { ActionNotice, useCanPerform } from '@/components/ui/action-gate';
 import { Button } from '@/components/ui/button';
 import { BoxTag } from '@/components/ui/box-cell';
+import { OriginTag } from '@/components/ui/origin-tag';
 import { PcsNote } from '@/components/ui/pcs-note';
 import { withBoxmates, type ScBox } from '@/lib/sc-box';
 import { boxName, groupBoxes, type Box, type BoxedItem } from '@/lib/koli';
 import { destinationText, originText, type ShipOutItem } from '@/lib/ship-out';
+import { originLabel, type ItemOrigin } from '@/lib/package-content';
 import type { QtyWithPcs } from '@/lib/units';
 
 interface StaffOption {
@@ -30,7 +32,7 @@ interface StaffOption {
     role: string;
 }
 
-interface ReturnItemRow extends QtyWithPcs, ShipOutItem {
+interface ReturnItemRow extends QtyWithPcs, ShipOutItem, ItemOrigin {
     id: string;
     sku: string;
     productName: string;
@@ -664,6 +666,7 @@ function ItemTable<T extends ReturnItemRow>({
                                 {boxOrder && <td className="py-2 px-3 font-mono font-semibold text-slate-700">{boxOrder(item)}</td>}
                                 <td className="py-2 px-3 font-mono text-[11px] break-words">
                                     {item.returnOrder.rmaNumber}
+                                    <OriginTag origin={originLabel(item)} />
                                     {rmaNote?.(item)}
                                 </td>
                                 <td className="py-2 px-3 break-words">

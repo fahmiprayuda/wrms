@@ -63,15 +63,19 @@ export function koliMixReason(items: KoliItem[]): string | null {
 }
 
 /** Yang diperlukan `resolveAwbs` dari sebuah barang. */
-type AwbItem = Pick<KoliItem, 'rmaNumber' | 'instruction'>;
+type AwbItem = Pick<KoliItem, 'rmaNumber' | 'instruction'> & { koliCode: string };
 
-/** AWB per RMA: dari instruksi RL, atau dari isian Outbound bila RL belum mengisi. */
+/** Kunci isian AWB. Dua barang satu RMA di box berbeda dikirim dengan resi masing-masing (Issue #139). */
+export const awbKey = ({ koliCode, rmaNumber }: { koliCode: string; rmaNumber: string }) => `${koliCode}|${rmaNumber}`;
+
+/** AWB per RMA di tiap box: dari instruksi RL, atau dari isian Outbound bila RL belum mengisi. Kuncinya `awbKey`. */
 export function resolveAwbs(items: AwbItem[], input: Record<string, string>): Map<string, string | null> {
     const result = new Map<string, string | null>();
-    for (const rma of new Set(items.map((i) => i.rmaNumber))) {
-        const instructions = items.flatMap((i) => (i.rmaNumber === rma && i.instruction ? [i.instruction] : []));
+    const rmasOfAwb = new Map<string, Set<string>>();
+    for (const [key, { rmaNumber: rma }] of new Map(items.map((i) => [awbKey(i), i]))) {
+        const instructions = items.flatMap((i) => (awbKey(i) === key && i.instruction ? [i.instruction] : []));
         const fromRl = [...new Set(instructions.map((i) => i.outboundAwb?.trim()).filter((a): a is string => Boolean(a)))];
-        const typed = input[rma]?.trim() || '';
+        const typed = input[key]?.trim() || '';
         if (fromRl.length > 1) throw new Error(`${rma}: instruksi RL berisi lebih dari satu AWB.`);
         if (fromRl[0] && typed && !sameText(typed, fromRl[0])) {
             throw new Error(`${rma}: AWB tidak sama dengan instruksi RL (${fromRl[0]}).`);
@@ -80,10 +84,10 @@ export function resolveAwbs(items: AwbItem[], input: Record<string, string>): Ma
         if (!awb && instructions.some((i) => !AWB_OPTIONAL_TYPES.includes(i.type))) {
             throw new Error(`${rma}: AWB wajib diisi.`);
         }
-        result.set(rma, awb);
+        result.set(key, awb);
+        if (awb) rmasOfAwb.set(normalize(awb), new Set([...(rmasOfAwb.get(normalize(awb)) ?? []), rma]));
     }
-    const used = [...result.values()].filter(Boolean).map(normalize);
-    if (new Set(used).size !== used.length) throw new Error('Satu AWB hanya boleh untuk satu RMA.');
+    if ([...rmasOfAwb.values()].some((rmas) => rmas.size > 1)) throw new Error('Satu AWB hanya boleh untuk satu RMA.');
     return result;
 }
 

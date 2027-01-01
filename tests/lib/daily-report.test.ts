@@ -128,7 +128,8 @@ describe('kejadian per periode (Issue #131)', () => {
         expect(column({ arrivals }, 'doneQc')).toEqual(['', 'A A', '', '']);
         expect(report({ arrivals })[0].inboundKoli).toBe(3);
         expect(['inbound', 'doneQc', 'pendingQc', 'atInbound'].map((key) => reportUnit(key as ReportKey))).toEqual(Array(4).fill('paket'));
-        expect(['reQc', 'investigation', 'stock', 'stockIn', 'stockOut', 'outbound'].map((key) => reportUnit(key as ReportKey))).toEqual(Array(6).fill('RMA'));
+        expect(['stock', 'stockIn', 'stockOut'].map((key) => reportUnit(key as ReportKey))).toEqual(Array(3).fill('barang'));
+        expect(['reQc', 'investigation', 'outbound'].map((key) => reportUnit(key as ReportKey))).toEqual(Array(3).fill('RMA'));
     });
 
     it('Re-QC menghitung tiap putaran QC Ulang', () => {

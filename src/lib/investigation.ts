@@ -251,21 +251,30 @@ export function missingReportBlock(p: {
     return null;
 }
 
-/**
- * Status barang yang belum dinilai menurut kasus paket yang membawanya. Barang baru tertahan bila semua
- * kedatangannya hilang atau dicari, jadi paket susulan yang hilang tidak menahan barang utamanya.
- */
+interface CarrierShipment {
+    id: string;
+    shipmentType: string;
+    investigations?: CaseRef[];
+}
+
+/** Kedatangan yang membawa barang ini. Paket susulan membawa barangnya sendiri, jadi tidak ikut dihitung (Issue #139). */
+function carriersOf(item: { arrivalId: string | null; previousItemId: string | null } | null, shipments: CarrierShipment[]) {
+    const isComeback = (s: CarrierShipment) => COMEBACK_SHIPMENT_TYPES.includes(s.shipmentType);
+    // RMA tanpa data barang: paket mana pun yang datang cukup untuk melengkapinya.
+    if (!item) return shipments.filter((s) => !isComeback(s));
+    if (item.arrivalId) return shipments.filter((s) => s.id === item.arrivalId);
+    // Data lama: barang pengganti dibawa kedatangan ulang terakhir.
+    if (item.previousItemId) return shipments.filter(isComeback).slice(-1);
+    return shipments.filter((s) => !isComeback(s) && s.shipmentType !== 'SUPPLEMENTARY');
+}
+
+/** Status barang yang belum dinilai menurut kasus paket yang membawanya. Barang baru tertahan bila semua paketnya hilang atau dicari. */
 export function packageCaseStatus(
-    item: { previousItemId: string | null; currentGrade: string | null } | null,
-    allShipments: { shipmentType: string; investigations?: CaseRef[] }[]
+    item: { arrivalId: string | null; previousItemId: string | null; currentGrade: string | null } | null,
+    allShipments: CarrierShipment[]
 ): 'OPEN' | 'CLOSED_LOST' | null {
     if (item?.currentGrade) return null;
-    const shipments = arrivalsOnly(allShipments);
-    const isComeback = (s: { shipmentType: string }) => COMEBACK_SHIPMENT_TYPES.includes(s.shipmentType);
-    // Barang pengganti dibawa kedatangan ulang terakhir dan susulannya.
-    const carriers = item?.previousItemId
-        ? shipments.slice(shipments.findLastIndex(isComeback))
-        : shipments.filter((s) => !isComeback(s));
+    const carriers = carriersOf(item, arrivalsOnly(allShipments));
     if (carriers.length === 0 || !carriers.every(isPackageMissing)) return null;
     return carriers.every((s) => s.investigations?.some((c) => c.status === 'CLOSED_LOST')) ? 'CLOSED_LOST' : 'OPEN';
 }

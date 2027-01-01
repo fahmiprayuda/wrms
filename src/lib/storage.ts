@@ -42,6 +42,10 @@ export function summarizeByType(bins: BinOccupancy[]) {
 const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'];
 export const isTransitBin = (binType: string) => TRANSIT_BIN_TYPES.includes(binType);
 
+/** Nama storage tempat barang tersimpan, atau null bila belum di rak. */
+export const storageLabel = (bin: { binType: string } | null): string | null =>
+    bin && !isTransitBin(bin.binType) ? (BIN_TYPE_LABELS[bin.binType] ?? bin.binType) : null;
+
 const QC_CATEGORY_BIN_TYPES = ['NOT_MATCH', 'KEEP_LOG', 'KEEP_WH', 'KEEP_PO', 'BKP', 'MP_INTERNATIONAL'];
 
 /** Isi tempat penyimpanan saja, kategori hasil QC di urutan pertama. */

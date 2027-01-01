@@ -8,16 +8,23 @@ interface ScanTarget {
     awbs: string[];
 }
 
-/** RMA yang dimaksud kode scan, atau alasan kenapa tidak bisa dipilih. */
-export function matchScan<T extends ScanTarget>(entries: T[], code: string): { entry: T } | { problem: 'SHARED_AWB' | 'NOT_FOUND'; message: string } {
+export type ScanMatch<T> =
+    | { entry: T }
+    /** Satu RMA dengan beberapa barang: petugas yang memilih, karena kodenya sama (Issue #139). */
+    | { choices: T[] }
+    | { problem: 'SHARED_AWB' | 'NOT_FOUND'; message: string };
+
+/** Barang yang dimaksud kode scan, atau alasan kenapa tidak bisa dipilih. */
+export function matchScan<T extends ScanTarget>(entries: T[], code: string): ScanMatch<T> {
     const awbRmas = rmasOfAwb(
         entries.flatMap((e) => e.awbs.map((awb) => ({ rmaNumber: e.rmaNumber, trackingNumber: awb }))),
         code
     );
     if (awbRmas.length > 1) return { problem: 'SHARED_AWB', message: sharedAwbMessage(code, awbRmas) };
-    const entry =
-        entries.find((e) => isSameCode(e.rmaNumber, code)) ?? entries.find((e) => e.awbs.some((awb) => isSameCode(awb, code)));
-    return entry ? { entry } : { problem: 'NOT_FOUND', message: `${code} tidak ada di daftar siap serah.` };
+    const byRma = entries.filter((e) => isSameCode(e.rmaNumber, code));
+    const found = byRma.length > 0 ? byRma : entries.filter((e) => e.awbs.some((awb) => isSameCode(awb, code)));
+    if (found.length === 0) return { problem: 'NOT_FOUND', message: `${code} tidak ada di daftar siap serah.` };
+    return found.length === 1 ? { entry: found[0] } : { choices: found };
 }
 
 /** Berat dalam kg, atau null bila kosong. Hanya untuk teks yang lolos `weightProblem`. */
@@ -54,7 +61,7 @@ export function readWeightField(text: string, codes: string[]): { weight: string
  */
 export interface HandoverDraft {
     picked: string[];
-    /** Isi kolom berat per orderId, termasuk yang tidak dicentang. */
+    /** Isi kolom berat per barang, termasuk yang tidak dicentang. */
     weights: Record<string, string>;
     /** Tanda satu box yang diubah QC. Yang tidak diubah mengikuti box asalnya. */
     boxes: BoxChoices;
@@ -64,7 +71,7 @@ export interface HandoverDraft {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Baca draft dari browser. RMA yang sudah tidak siap diserahkan dibuang. */
+/** Baca draft dari browser. Barang yang sudah tidak siap diserahkan dibuang. */
 export function parseHandoverDraft(raw: string | null, readyIds: string[]): HandoverDraft {
     let draft: unknown = null;
     try {

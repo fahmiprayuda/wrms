@@ -2,6 +2,7 @@ import { lockSequence } from '@/lib/sequence-lock';
 import { isShippingType } from '@/lib/rl-instruction';
 import { MAX_WEIGHT_KG } from '@/constants/koli';
 import { boxContentsSelect, koliMixReason, rmasOf } from '@/lib/koli';
+import { originSelect } from '@/lib/package-content';
 import { shipOutInclude, shipOutTarget, toKoliItem } from '@/lib/ship-out';
 import type { Prisma } from '@prisma/client';
 import { startOfWibDay } from '@/lib/wib';
@@ -216,6 +217,7 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
+                arrival: originSelect.arrival,
                 currentBin: true,
                 dispositionActions: {
                     orderBy: { executedAt: 'desc' },
@@ -223,8 +225,6 @@ export class PackerService {
                 },
                 // Barang yang pernah dikembalikan Packer menunggu lagi sejak investigasinya selesai.
                 investigations: { orderBy: { openedAt: 'desc' }, take: 1, select: { resolvedAt: true } },
-                // Paket sebelumnya yang masih di Stock Control harus diambil dulu (Issue #133).
-                stockControlStays: { where: { exitedAt: null }, select: { binCode: true } },
             },
         });
     }
@@ -244,6 +244,7 @@ export class PackerService {
                         returnOrder: {
                             select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                         },
+                        arrival: originSelect.arrival,
                         ...shipOutInclude,
                     },
                 },
@@ -265,6 +266,7 @@ export class PackerService {
                     returnOrder: {
                         select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                     },
+                    arrival: originSelect.arrival,
                     dispositionActions: { orderBy: { executedAt: 'desc' as const }, take: 1 },
                 },
             },
@@ -512,6 +514,7 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
+                arrival: originSelect.arrival,
                 ...shipOutInclude,
             },
         });
@@ -630,6 +633,7 @@ export class PackerService {
                 returnOrder: {
                     select: { id: true, rmaNumber: true, trackingNumber: true, tradeType: true },
                 },
+                arrival: originSelect.arrival,
                 koli: boxContentsSelect,
                 ...shipOutInclude,
             },

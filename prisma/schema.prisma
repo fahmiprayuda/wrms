@@ -163,6 +163,13 @@ enum ShipmentType {
 }
 
 /// Status kasus paket yang ditolak QC saat serah terima dari Inbound (Issue #83)
+/// Isi paket susulan menurut QC (Issue #139)
+enum PackageContent {
+  MAIN_PRODUCT
+  ACCESSORY
+  OTHER
+}
+
 enum QcRejectionStatus {
   OPEN /// Investigasi, masih tanggung jawab Inbound
   SOLVED
@@ -442,6 +449,7 @@ model ReturnShipment {
   warehouseReceivedById       String?
   warehouseHandoverManifestId String?
   rlInstructionId             String?        @unique /// Tiket RL asal putaran QC ulang
+  mergeTicketId               String? /// Tiket QC ulang yang diminta dari form kedatangan ini, supaya barangnya disatukan (Issue #139)
   receivedById                String
   createdAt                   DateTime       @default(now())
   updatedAt                   DateTime       @updatedAt
@@ -458,7 +466,9 @@ model ReturnShipment {
   scResolvedById     String?
 
   // Relations
-  rlInstruction             RlInstruction?             @relation(fields: [rlInstructionId], references: [id], onDelete: SetNull)
+  rlInstruction             RlInstruction?             @relation("ReQcRoundTicket", fields: [rlInstructionId], references: [id], onDelete: SetNull)
+  mergeTicket               RlInstruction?             @relation("ReQcMergeTicket", fields: [mergeTicketId], references: [id], onDelete: SetNull)
+  broughtItems              ReturnItem[]
   returnOrder               ReturnOrder                @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
   handoverManifest          HandoverManifest?          @relation(fields: [handoverManifestId], references: [id], onDelete: SetNull)
   qcHandoverManifest        QcHandoverManifest?        @relation(fields: [qcHandoverManifestId], references: [id], onDelete: SetNull)
@@ -478,6 +488,7 @@ model ReturnShipment {
   @@index([returnOrderId])
   @@index([trackingNumber])
   @@index([scValidationStatus])
+  @@index([mergeTicketId])
   @@map("return_shipments")
 }
 
@@ -554,6 +565,9 @@ model ReturnItem {
   currentBinId   String?
   currentGrade   InspectionGrade?
   previousItemId String?          @unique /// Barang pengganti: ID baris lama yang sudah keluar
+  arrivalId      String? /// Kedatangan yang membawa barang ini. NULL = kedatangan pertama (Issue #139)
+  packageContent PackageContent? /// Isi paket susulan. NULL = bukan dari paket susulan
+  mergedIntoId   String? /// Barang yang sudah disatukan lewat QC ulang: ID barang yang mewakilinya sekarang
   scBoxId        String? /// Sama untuk semua barang yang masih satu box fisik di Stock Control (Issue #123)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -580,6 +594,9 @@ model ReturnItem {
 
   // Relations
   returnOrder        ReturnOrder         @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  arrival            ReturnShipment?     @relation(fields: [arrivalId], references: [id], onDelete: SetNull)
+  mergedInto         ReturnItem?         @relation("MergedItems", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedItems        ReturnItem[]        @relation("MergedItems")
   currentBin         InventoryBin?       @relation(fields: [currentBinId], references: [id], onDelete: SetNull)
   inspectionRecords  InspectionRecord[]
   dispositionActions DispositionAction[]
@@ -603,6 +620,8 @@ model ReturnItem {
   @@index([outboundReconciliationStatus])
   @@index([packageCode])
   @@index([scBoxId])
+  @@index([arrivalId])
+  @@index([mergedIntoId])
   @@map("return_items")
 }
 
@@ -654,14 +673,15 @@ model RlInstruction {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
-  returnItem         ReturnItem      @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
-  destinationBin     InventoryBin?   @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
-  createdBy          User            @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
-  handledBy          User?           @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
-  closedBy           User?           @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
-  reQcSentManifest   ReQcManifest?   @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
-  reQcReturnManifest ReQcManifest?   @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
-  reQcShipment       ReturnShipment?
+  returnItem         ReturnItem       @relation(fields: [returnItemId], references: [id], onDelete: Cascade)
+  destinationBin     InventoryBin?    @relation(fields: [destinationBinId], references: [id], onDelete: SetNull)
+  createdBy          User             @relation("InstructionCreatedByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  handledBy          User?            @relation("InstructionHandledByUser", fields: [handledById], references: [id], onDelete: SetNull)
+  closedBy           User?            @relation("InstructionClosedByUser", fields: [closedById], references: [id], onDelete: SetNull)
+  reQcSentManifest   ReQcManifest?    @relation("ReQcSentTickets", fields: [reQcSentManifestId], references: [id], onDelete: Restrict)
+  reQcReturnManifest ReQcManifest?    @relation("ReQcReturnedTickets", fields: [reQcReturnManifestId], references: [id], onDelete: Restrict)
+  reQcShipment       ReturnShipment?  @relation("ReQcRoundTicket")
+  mergingArrivals    ReturnShipment[] @relation("ReQcMergeTicket") /// Kedatangan yang barangnya disatukan di QC ulang ini
 
   @@index([returnItemId])
   @@index([status])
@@ -895,6 +915,7 @@ model InspectionRecord {
   physicalQuantity   Int? /// Qty fisik; disalin ke ReturnItem.quantity
   pcsPerQty          Int? /// Isi per qty seharusnya, opsional (Issue #115); disalin ke ReturnItem
   physicalPcs        Int? /// Total pcs fisik untuk seluruh qty fisik; disalin ke ReturnItem
+  packageContent     PackageContent? /// Hanya untuk paket susulan (Issue #139); disalin ke ReturnItem
   goodsType          GoodsType?
   expiryDate         DateTime?       @db.Date /// Hanya untuk CG, opsional (Issue #97)
   serialNumbers      String[]        @default([]) /// SN / IMEI, hanya untuk NCG, opsional (Issue #97)

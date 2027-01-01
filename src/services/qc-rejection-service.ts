@@ -145,21 +145,25 @@ async function rejectShipment(
 async function removeArrival(tx: Tx, rejection: { id: string; arrivedShipmentId: string | null }, shipment: Shipment) {
     const koliCount = await moveBoxKoli(tx, shipment, {});
     await tx.qcRejection.update({ where: { id: rejection.id }, data: { koliCount } });
-    await tx.returnShipment.delete({ where: { id: shipment.id } });
-
     if (COMEBACK_SHIPMENT_TYPES.includes(shipment.shipmentType)) {
         // Baris barang yang dibuat untuk kedatangan ini; barang lamanya tetap tercatat sudah keluar.
         await tx.returnItem.deleteMany({
             where: {
                 returnOrderId: shipment.returnOrderId,
                 previousItemId: { not: null },
+                // Data lama tidak mencatat kedatangannya.
+                OR: [{ arrivalId: shipment.id }, { arrivalId: null }],
                 inspectionRecords: { none: {} },
                 outboundReleasedAt: null,
                 currentBinId: null,
             },
         });
-        await tx.returnOrder.update({ where: { id: shipment.returnOrderId }, data: { needsReQc: false, reQcReason: null } });
+        const stillWaiting = await tx.returnItem.count({
+            where: { returnOrderId: shipment.returnOrderId, previousItemId: { not: null }, currentGrade: null, mergedIntoId: null, outboundReleasedAt: null },
+        });
+        if (stillWaiting === 0) await tx.returnOrder.update({ where: { id: shipment.returnOrderId }, data: { needsReQc: false, reQcReason: null } });
     }
+    await tx.returnShipment.delete({ where: { id: shipment.id } });
 
     if (rejection.arrivedShipmentId) {
         await tx.returnShipment.update({ where: { id: rejection.arrivedShipmentId }, data: { shipmentSeq: shipment.shipmentSeq } });
