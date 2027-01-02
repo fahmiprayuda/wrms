@@ -54,3 +54,30 @@ export function summarizeStorage(bins: BinOccupancy[]) {
     const isCategory = (s: { binType: string }) => QC_CATEGORY_BIN_TYPES.includes(s.binType);
     return [...all.filter(isCategory), ...all.filter((s) => !isCategory(s))];
 }
+
+/** Filter tab Per Bin, sesuai parameter di URL-nya. */
+export interface BinFilter {
+    /** Potongan kode bin. Kalau terisi, `type` diabaikan. */
+    q: string;
+    type: string;
+    /** Kode bin yang isinya dibuka. Kosong bila sengaja ditutup, null bila belum dipilih. */
+    bin: string | null;
+}
+
+/**
+ * Bin yang tampil di tab Per Bin, dan yang isinya terbuka. Area transit tidak ikut, juga saat dicari, karena isinya bukan
+ * stok yang disimpan SC (Issue #143). Pencarian langsung membuka bin yang kodenya persis atau satu-satunya.
+ */
+export function selectBins<T extends BinOccupancy & { code: string }>(bins: T[], { q, type, bin }: BinFilter) {
+    // Tipe yang ada isinya lebih dulu.
+    const types = summarizeStorage(bins).toSorted((a, b) => Number(b.occupied > 0) - Number(a.occupied > 0));
+    const active = (!q && types.find((t) => t.binType === type)) || null;
+    const code = q.toLowerCase();
+    const listed = (active ? [active] : types)
+        .flatMap((t) => bins.filter((b) => b.binType === t.binType))
+        .filter((b) => b.code.toLowerCase().includes(code));
+
+    const found = listed.find((b) => b.code.toLowerCase() === code) ?? (listed.length === 1 ? listed[0] : undefined);
+    const opened = (q && bin === null ? found : listed.find((b) => b.code === bin)) ?? null;
+    return { types, active, listed, opened };
+}

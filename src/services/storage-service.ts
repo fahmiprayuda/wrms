@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { loadBoxes } from '@/services/sc-box-service';
+import { originLabel, originSelect } from '@/lib/package-content';
 import { ACTIVE_INSTRUCTION_STATUSES } from '@/lib/rl-instruction';
 import { qtySelect } from '@/lib/units';
 
@@ -20,6 +21,7 @@ export class StorageService {
                 sku: true,
                 productName: true,
                 ...qtySelect,
+                ...originSelect,
                 tradeType: true,
                 currentGrade: true,
                 packingStatus: true,
@@ -29,9 +31,11 @@ export class StorageService {
             },
         });
         const boxes = await loadBoxes(items);
-        return items.map((item) => ({ ...item, box: boxes.get(item.scBoxId ?? '')?.box ?? null }));
+        return items.map((item) => ({ ...item, origin: originLabel(item), box: boxes.get(item.scBoxId ?? '')?.box ?? null }));
     }
 }
+export type StorageBin = Awaited<ReturnType<typeof StorageService.getBins>>[number];
+export type BinItem = Awaited<ReturnType<typeof StorageService.getBinContents>>[number];
 
 /**
  * Barang meninggalkan bin staging inbound begitu diserahkan ke QC.
