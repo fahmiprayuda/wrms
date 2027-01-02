@@ -194,9 +194,9 @@ export const TASKS = {
     },
 
     RL_WAITING: {
-        group: 'RL', label: 'Belum ada instruksi', unit: 'barang',
-        description: 'Buat instruksi untuk barang yang sudah dinilai QC',
-        href: '/reverse-logistic?tab=waiting&qc=GRADED',
+        group: 'RL', label: 'Butuh instruksi', unit: 'barang',
+        description: 'Buat instruksi untuk barang yang mau keluar, atau yang tiketnya ditolak SC',
+        href: '/reverse-logistic?show=URGENT',
         finishedBy: { RL_INSTRUCTION_CREATED: 'Instruksi RL dibuat' },
     },
     RL_HOLD_MISMATCH: {

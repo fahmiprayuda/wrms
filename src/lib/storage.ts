@@ -39,8 +39,8 @@ export function summarizeByType(bins: BinOccupancy[]) {
 }
 
 /** Area transit, bukan tempat menyimpan barang. */
-const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'];
-export const isTransitBin = (binType: string) => TRANSIT_BIN_TYPES.includes(binType);
+export const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'] as const;
+export const isTransitBin = (binType: string) => (TRANSIT_BIN_TYPES as readonly string[]).includes(binType);
 
 /** Nama storage tempat barang tersimpan, atau null bila belum di rak. */
 export const storageLabel = (bin: { binType: string } | null): string | null =>

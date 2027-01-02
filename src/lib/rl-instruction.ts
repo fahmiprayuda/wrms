@@ -216,6 +216,31 @@ export function ineligibleReason(item: EligibilityItem): string | null {
 }
 
 /**
+ * Barang yang prosesnya berhenti karena menunggu RL (Issue #141). Yang tersimpan di storage tidak termasuk, karena RL
+ * memeriksa stok sendiri. Tiket yang ditolak SC hanya dihitung bila dibuat RL: permintaan QC kembali ke antrean QC.
+ */
+export function needsInstruction(item: {
+    packingStatus: string;
+    lastTicket: { status: InstructionStatus; createdByRole: string } | null;
+}): boolean {
+    return item.packingStatus !== 'NOT_APPLICABLE' || isRejectedRlTicket(item.lastTicket);
+}
+
+export const isRejectedRlTicket = (ticket: { status: InstructionStatus; createdByRole: string } | null) =>
+    ticket?.status === 'REJECTED' && canManageInstruction(ticket.createdByRole);
+
+/** AWB keluar yang dipakai lebih dari satu RMA, atau null. Tanpa ini baru ditolak saat serah ke kurir. */
+export function sharedAwbProblem(rows: { rmaNumber: string; outboundAwb: string }[]): string | null {
+    const rmasOf = new Map<string, Set<string>>();
+    for (const { rmaNumber, outboundAwb } of rows) {
+        const awb = outboundAwb.trim().toUpperCase();
+        if (awb) rmasOf.set(awb, new Set([...(rmasOf.get(awb) ?? []), rmaNumber]));
+    }
+    const shared = [...rmasOf].find(([, rmas]) => rmas.size > 1);
+    return shared ? `AWB ${shared[0]} dipakai ${[...shared[1]].join(', ')}. Satu AWB hanya untuk satu RMA.` : null;
+}
+
+/**
  * Keputusan outbound: instruksi RL adalah satu-satunya acuan.
  * `ticketType` adalah jenis tiket aktif barang, null bila tidak ada.
  */

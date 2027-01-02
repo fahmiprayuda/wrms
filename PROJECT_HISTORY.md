@@ -521,3 +521,12 @@
   - **ADR:** aturan storage sama ada di `src/lib/same-storage.ts` dan dipakai form, service QC, putaway, serta Relokasi. Yang dihitung termasuk storage yang baru direncanakan, supaya dua barang yang belum di rak tidak berakhir di tempat yang sama.
   - Migrasi tidak mengubah qty, stok, atau status. Paket susulan yang dulu dinilai bersama QC Ulang ditautkan ke tiketnya. RMA yang stoknya sudah terlanjur tertimpa tidak dipisah lagi.
   - **Belum:** menyatukan dua barang yang keduanya masih di QC. Barang pertama harus sampai di rak dulu, baru bisa diminta QC Ulang.
+
+- **[2027-01-02] Milestone: RL Memilih Barang dari Stok, Preview, lalu Submit (Issue #141)**:
+  - Barang yang masuk stok tidak lagi menjadi Task RL. RL memeriksa stok sendiri dan memutuskan kapan membuat instruksi. Task RL tinggal berisi barang di jalur Packer atau Outbound yang belum punya instruksi, dan tiket RL yang ditolak SC.
+  - Halaman Reverse Logistic punya tab Pilih Barang (filter per storage, pencarian, pilih semua), Upload Excel, dan Daftar Tiket. Tab Belum Ada Instruksi dihapus.
+  - Halaman baru `/reverse-logistic/preview`: jenis instruksi diisi sekali untuk semua barang, daftarnya diperiksa, lalu di-submit. Tiket baru dibuat setelah submit.
+  - AWB keluar diisi per RMA. Sebelumnya satu AWB dipakai untuk semua barang yang dicentang, lalu ditolak saat serah ke kurir. AWB yang sama untuk RMA berbeda sekarang ditolak sejak submit, termasuk dari Upload Excel.
+  - **ADR:** Task dan filter Butuh instruksi membaca `RlInstructionService.getUrgentItems`, dengan aturan di `needsInstruction`, supaya jumlahnya selalu sama. Permintaan QC Ulang dari QC yang ditolak SC tidak dihitung, karena sudah kembali ke antrean QC.
+  - **ADR:** pilihan barang dan isian instruksi disimpan di provider pada `reverse-logistic/layout.tsx`, bukan di URL, karena bisa ratusan barang. Pilihan bertahan antar filter, halaman, dan Preview, tetapi hilang saat halaman dimuat ulang atau RL pindah menu.
+  - **Belum:** nama tujuan berbeda per RMA dalam satu submit. Sementara ini lewat Upload Excel.

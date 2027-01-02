@@ -80,8 +80,8 @@ describe('isi halaman Task', () => {
         });
         expect(group.tasks).toEqual([
             {
-                key: 'RL_WAITING', label: 'Belum ada instruksi', count: 3, unit: 'barang', notes: ['1 sedang HOLD'], oldest: at(3),
-                href: '/reverse-logistic?tab=waiting&qc=GRADED', description: TASKS.RL_WAITING.description,
+                key: 'RL_WAITING', label: 'Butuh instruksi', count: 3, unit: 'barang', notes: ['1 sedang HOLD'], oldest: at(3),
+                href: '/reverse-logistic?show=URGENT', description: TASKS.RL_WAITING.description,
             },
         ]);
     });
