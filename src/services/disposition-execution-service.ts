@@ -2,7 +2,7 @@ import { isAlreadyStored, settleOrderIfComplete } from '@/lib/order-settlement';
 import { prisma } from '@/lib/prisma';
 import type { BinType, Prisma } from '@prisma/client';
 import { RmaStatus, DispositionType } from '@/types/domain';
-import { binProblem } from '@/lib/putaway';
+import { binProblem } from '@/lib/storage';
 import { RmaStateMachine } from '@/services/rma-service';
 import { isShipOutDisposition } from '@/constants/rma';
 import type { CreateDispositionInput } from '@/lib/validators/schemas';

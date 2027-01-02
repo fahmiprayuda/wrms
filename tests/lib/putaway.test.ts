@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
     addItems,
     applyScan,
-    binProblem,
     EMPTY_PUTAWAY,
     isWaitingPutaway,
     MAX_PUTAWAY_ITEMS,
@@ -132,11 +131,7 @@ describe('applyScan: pengecekan', () => {
     });
 });
 
-describe('binProblem dan notWaitingReason', () => {
-    it('hanya bin transit yang ditolak', () => {
-        expect(bins.filter((b) => binProblem(b)).map((b) => b.code)).toEqual(['BIN-IB-001', 'BIN-QC-001', 'BIN-OS-001']);
-    });
-
+describe('notWaitingReason', () => {
     it('membedakan tersimpan, ditahan, belum diterima, dan sudah keluar', () => {
         const at = (stage: Parameters<typeof notWaitingReason>[0]['stage'], label = '', over = {}) =>
             notWaitingReason({ stage, label, released: false, held: false, ...over });

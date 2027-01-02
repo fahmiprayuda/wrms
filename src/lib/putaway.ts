@@ -4,7 +4,7 @@ import type { PositionStage } from '@/lib/item-position';
 import { withBoxmates, type ScBox } from '@/lib/sc-box';
 import { sameStorageClaim, sameStorageProblem, type StorageClaim } from '@/lib/same-storage';
 import { isSameCode, rmasOfAwb, sharedAwbMessage, type AwbPackage } from '@/lib/shared-awb';
-import { BIN_TYPE_LABELS, isTransitBin } from '@/lib/storage';
+import { BIN_TYPE_LABELS, binProblem } from '@/lib/storage';
 import type { RmaStatus } from '@/types/domain';
 
 export const MAX_PUTAWAY_ITEMS = 200;
@@ -64,10 +64,6 @@ export function putawayBlock(item: { graded: boolean; rmaStatus: RmaStatus }): s
     if (PUTAWAY_STATUSES.includes(item.rmaStatus)) return null;
     return `berstatus ${item.rmaStatus}, jadi tidak bisa disimpan. Minta tim RL membuat tiket QC Ulang.`;
 }
-
-/** Alasan bin tidak bisa menjadi tujuan putaway, atau null. */
-export const binProblem = (bin: { code: string; binType: string }): string | null =>
-    isTransitBin(bin.binType) ? `${bin.code} adalah area ${BIN_TYPE_LABELS[bin.binType]}, bukan rak penyimpanan.` : null;
 
 export interface PutawayBin {
     id: string;

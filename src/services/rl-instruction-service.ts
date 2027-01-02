@@ -17,6 +17,7 @@ import {
     isShippingType,
     needsInstruction,
     pickupDateProblem,
+    relocationProblem,
     reQcIneligibleReason,
     sharedAwbProblem,
     type InstructionAction,
@@ -204,8 +205,8 @@ async function createInstructionsWithinTx(
             const bin = await tx.inventoryBin.findFirst({
                 where: { code: { equals: data.destinationBinCode, mode: 'insensitive' } },
             });
-            if (!bin) throw new Error(`${label}: bin "${data.destinationBinCode}" tidak ditemukan.`);
-            if (bin.id === item.currentBinId) throw new Error(`${label}: barang sudah ada di bin ${bin.code}.`);
+            const problem = relocationProblem(data.destinationBinCode, bin, item.currentBinId);
+            if (!bin || problem) throw new Error(`${label}: ${problem}`);
             await assertStorageFree(tx, { ...item, rmaNumber: item.returnOrder.rmaNumber }, bin.binType);
             destinationBinId = bin.id;
         }
@@ -590,15 +591,9 @@ export class RlInstructionService {
                     ? 'Barang ini sudah ada di baris sebelumnya.'
                     : reasonFor(item) ??
                       (r.type === 'RE_QC' ? reQcReasonFor(item) : null) ??
-                      (!parsed.success
-                          ? parsed.error.issues[0].message
-                          : r.type === 'RELOCATION' && !bin
-                            ? `Bin "${r.destinationBinCode}" tidak ditemukan.`
-                            : r.type === 'RELOCATION' && bin?.id === item.currentBinId
-                              ? 'Barang sudah ada di bin tujuan.'
-                              : sameStorage
-                                ? sameStorageProblem(item.returnOrder.rmaNumber, sameStorage)
-                                : null);
+                      (parsed.success ? null : parsed.error.issues[0].message) ??
+                      (r.type === 'RELOCATION' ? relocationProblem(r.destinationBinCode, bin, item.currentBinId) : null) ??
+                      (sameStorage ? sameStorageProblem(item.returnOrder.rmaNumber, sameStorage) : null);
                 if (problem || !parsed.success) {
                     fail(`${item.sku}: ${problem}`);
                     continue;

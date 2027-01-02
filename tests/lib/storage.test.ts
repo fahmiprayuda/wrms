@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { selectBins, summarizeByType, summarizeStorage } from '@/lib/storage';
+import { BIN_TYPE_LABELS, binProblem, selectBins, summarizeByType, summarizeStorage } from '@/lib/storage';
 import { daysInWarehouse } from '@/services/inventory-service';
 
 describe('summarizeByType', () => {
@@ -30,6 +30,13 @@ describe('summarizeStorage', () => {
             currentOccupancy: 1,
         }));
         expect(summarizeStorage(bins).map((s) => s.binType)).toEqual(['NOT_MATCH', 'KEEP_WH', 'RESTOCK']);
+    });
+});
+
+describe('binProblem', () => {
+    it('hanya area staging yang bukan tempat menyimpan', () => {
+        const rejected = Object.keys(BIN_TYPE_LABELS).filter((binType) => binProblem({ code: 'X', binType }));
+        expect(rejected).toEqual(['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING']);
     });
 });
 

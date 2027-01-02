@@ -538,3 +538,10 @@
   - **ADR:** filter, kata kunci, dan bin yang terbuka disimpan di URL dan dihitung oleh `selectBins` di `src/lib/storage.ts`, jadi halamannya tetap server component tanpa state. Parameter `bin` yang kosong berarti isinya sengaja ditutup, karena hasil pencarian tunggal terbuka sendiri.
   - **ADR:** bin staging hanya dihapus dari tampilan, tanpa migrasi, karena Outbound Staging masih diisi alur Packer. Yang termasuk staging mengikuti `TRANSIT_BIN_TYPES`, aturan yang sama dengan Putaway dan Dashboard.
   - **Belum:** tiket Relokasi RL masih menerima bin staging sebagai tujuan. Stok yang dipindah ke sana hilang dari tab Per Bin dan dari Pilih Barang RL, padahal masih Available di Rekap.
+
+- **[2027-01-02] Milestone: Relokasi Hanya ke Rak Penyimpanan (Issue #145)**:
+  - Tiket Relokasi tidak bisa lagi menunjuk Inbound Staging, QC Area, atau Outbound Staging. Sebelumnya stok yang dipindah ke sana hilang dari tab Per Bin dan dari Pilih Barang RL, padahal masih Available di Rekap.
+  - Pilihan Bin tujuan di Preview hanya berisi rak. Submit dan Upload Excel menolak bin staging beserta alasannya.
+  - SC tidak bisa mengeksekusi tiket yang terlanjur menunjuk bin staging. RL membatalkannya, lalu membuat yang baru.
+  - **ADR:** aturan "bukan rak penyimpanan" (`binProblem`) pindah dari Putaway ke `src/lib/storage.ts`, supaya bisa dipakai Relokasi tanpa saling impor. Syarat bin tujuan ada di `relocationProblem` (`src/lib/rl-instruction.ts`), satu aturan untuk pembuatan tiket dan Upload Excel.
+  - Tanpa migrasi.
