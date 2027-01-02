@@ -530,3 +530,11 @@
   - **ADR:** Task dan filter Butuh instruksi membaca `RlInstructionService.getUrgentItems`, dengan aturan di `needsInstruction`, supaya jumlahnya selalu sama. Permintaan QC Ulang dari QC yang ditolak SC tidak dihitung, karena sudah kembali ke antrean QC.
   - **ADR:** pilihan barang dan isian instruksi disimpan di provider pada `reverse-logistic/layout.tsx`, bukan di URL, karena bisa ratusan barang. Pilihan bertahan antar filter, halaman, dan Preview, tetapi hilang saat halaman dimuat ulang atau RL pindah menu.
   - **Belum:** nama tujuan berbeda per RMA dalam satu submit. Sementara ini lewat Upload Excel.
+
+- **[2027-01-02] Milestone: Storage Per Bin dalam Satu Tabel, Tanpa Staging (Issue #143)**:
+  - Tab Per Bin langsung menampilkan semua bin storage dalam satu tabel. Kartu tipe bin diganti tombol filter berisi nama dan qty, yang ada isinya lebih dulu.
+  - Inbound Staging, QC Area, dan Outbound Staging tidak tampil lagi, termasuk saat kodenya dicari, karena isinya bukan stok yang sudah di-putaway SC. Inbound Staging dan QC Area memang tidak pernah diisi. Barang di Outbound Staging dilihat di Packer dan Inventory.
+  - Isi bin terbuka tepat di bawah barisnya, dan asal paket susulan tampil di bawah No RMA. Kode rak yang di-scan langsung membuka isinya.
+  - **ADR:** filter, kata kunci, dan bin yang terbuka disimpan di URL dan dihitung oleh `selectBins` di `src/lib/storage.ts`, jadi halamannya tetap server component tanpa state. Parameter `bin` yang kosong berarti isinya sengaja ditutup, karena hasil pencarian tunggal terbuka sendiri.
+  - **ADR:** bin staging hanya dihapus dari tampilan, tanpa migrasi, karena Outbound Staging masih diisi alur Packer. Yang termasuk staging mengikuti `TRANSIT_BIN_TYPES`, aturan yang sama dengan Putaway dan Dashboard.
+  - **Belum:** tiket Relokasi RL masih menerima bin staging sebagai tujuan. Stok yang dipindah ke sana hilang dari tab Per Bin dan dari Pilih Barang RL, padahal masih Available di Rekap.
