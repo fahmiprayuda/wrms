@@ -16,6 +16,7 @@ import { arrivalsOnly } from '@/lib/qc-form-name';
 import { pickProblem } from '@/lib/re-qc-picking';
 import { lockOrdersOfItems } from '@/lib/row-lock';
 import { awbsOfItem, isSameCode } from '@/lib/shared-awb';
+import { binProblem } from '@/lib/storage';
 import { startOfWibDay } from '@/lib/wib';
 import { releaseBinWithinTx } from '@/services/disposition-execution-service';
 import { openInvestigationWithinTx } from '@/services/investigation-service';
@@ -59,6 +60,8 @@ async function moveToBin(tx: Tx, ticket: Ticket, binCode: string, userId: string
     const item = ticket.returnItem;
     const bin = await tx.inventoryBin.findFirst({ where: { code: { equals: binCode, mode: 'insensitive' } } });
     if (!bin) throw new Error(`Bin "${binCode}" tidak ditemukan.`);
+    const problem = binProblem(bin);
+    if (problem) throw new Error(`${problem} Minta RL membatalkan tiket ini dan membuat yang baru.`);
     if (bin.id === item.currentBinId) return bin;
     await assertStorageFree(tx, { ...item, rmaNumber: item.returnOrder.rmaNumber }, bin.binType);
 

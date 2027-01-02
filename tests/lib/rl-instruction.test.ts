@@ -10,6 +10,7 @@ import {
     nextExecutionStep,
     pickupDateProblem,
     releasesHold,
+    relocationProblem,
     reQcHandoverSchema,
     reQcIneligibleReason,
     sharedAwbProblem,
@@ -208,6 +209,22 @@ describe('QC Ulang (Issue #113)', () => {
         expect(send()).toBe(false);
         expect(send(scanned, scanned)).toBe(false);
         expect(reQcHandoverSchema.safeParse({ receiverId: '', items: [scanned] }).success).toBe(false);
+    });
+});
+
+describe('Tujuan Relokasi (Issue #145)', () => {
+    const rack = { id: 'b1', code: 'LOG-01-01-01', binType: 'KEEP_LOG' };
+
+    it('bin staging ditolak, walaupun bin-nya ada', () => {
+        const staging = { id: 'b2', code: 'BIN-OS-001', binType: 'OUTBOUND_STAGING' };
+        expect(relocationProblem('bin-os-001', staging, 'b1')).toBe('BIN-OS-001 adalah area Outbound Staging, bukan rak penyimpanan.');
+    });
+
+    it('rak lain diterima, kecuali tidak ada atau sudah ditempati barang itu', () => {
+        expect(relocationProblem('LOG-01-01-01', rack, 'b9')).toBeNull();
+        expect(relocationProblem('LOG-01-01-01', rack, null)).toBeNull();
+        expect(relocationProblem('LOG-01-01-01', rack, 'b1')).toBe('Barang sudah ada di bin LOG-01-01-01.');
+        expect(relocationProblem('LOG-99', null, 'b1')).toBe('Bin "LOG-99" tidak ditemukan.');
     });
 });
 

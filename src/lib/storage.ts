@@ -42,6 +42,10 @@ export function summarizeByType(bins: BinOccupancy[]) {
 export const TRANSIT_BIN_TYPES = ['INBOUND_STAGING', 'QC_AREA', 'OUTBOUND_STAGING'] as const;
 export const isTransitBin = (binType: string) => (TRANSIT_BIN_TYPES as readonly string[]).includes(binType);
 
+/** Alasan bin tidak bisa menjadi tujuan Putaway atau Relokasi, atau null. */
+export const binProblem = (bin: { code: string; binType: string }): string | null =>
+    isTransitBin(bin.binType) ? `${bin.code} adalah area ${BIN_TYPE_LABELS[bin.binType]}, bukan rak penyimpanan.` : null;
+
 /** Nama storage tempat barang tersimpan, atau null bila belum di rak. */
 export const storageLabel = (bin: { binType: string } | null): string | null =>
     bin && !isTransitBin(bin.binType) ? (BIN_TYPE_LABELS[bin.binType] ?? bin.binType) : null;

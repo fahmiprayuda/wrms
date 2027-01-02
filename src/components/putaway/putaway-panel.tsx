@@ -15,7 +15,6 @@ import {
     addItems,
     applyScan,
     binConflict,
-    binProblem,
     EMPTY_PUTAWAY,
     findBin,
     isOtherStorage,
@@ -26,7 +25,7 @@ import {
 } from '@/lib/putaway';
 import { withBoxmates } from '@/lib/sc-box';
 import type { AwbPackage } from '@/lib/shared-awb';
-import { BIN_TYPE_LABELS } from '@/lib/storage';
+import { BIN_TYPE_LABELS, binProblem } from '@/lib/storage';
 import { useFormDraft } from '@/lib/use-form-draft';
 import { useUrlTab } from '@/lib/use-url-tab';
 import type { PutawayItem } from '@/types/views';

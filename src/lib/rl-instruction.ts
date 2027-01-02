@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import type { PositionStage } from '@/lib/item-position';
 import { picIdSchema } from '@/lib/pic';
-import { isTransitBin } from '@/lib/storage';
+import { binProblem, isTransitBin } from '@/lib/storage';
 import { todayInWib } from '@/lib/wib';
 
 export const INSTRUCTION_TYPES = [
@@ -195,6 +195,17 @@ export function reQcIneligibleReason(item: {
         return `QC Ulang hanya untuk barang yang tersimpan di rak (posisi sekarang: ${item.position.label}).`;
     }
     return item.graded ? null : 'Barang belum pernah dinilai QC.';
+}
+
+/** Alasan barang tidak bisa direlokasi ke bin ini, atau null. Dipakai saat membuat tiket dan Upload Excel. */
+export function relocationProblem(
+    code: string,
+    bin: { id: string; code: string; binType: string } | null | undefined,
+    currentBinId: string | null
+): string | null {
+    if (!bin) return `Bin "${code}" tidak ditemukan.`;
+    if (bin.id === currentBinId) return `Barang sudah ada di bin ${bin.code}.`;
+    return binProblem(bin);
 }
 
 export interface EligibilityItem {
