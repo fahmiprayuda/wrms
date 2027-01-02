@@ -6,11 +6,13 @@ import {
     ineligibleReason,
     instructionInputSchema,
     isTicketReady,
+    needsInstruction,
     nextExecutionStep,
     pickupDateProblem,
+    releasesHold,
     reQcHandoverSchema,
     reQcIneligibleReason,
-    releasesHold,
+    sharedAwbProblem,
     SHIPPING_TYPES,
 } from '@/lib/rl-instruction';
 import { detectRepeatShipmentContext } from '@/services/handover-service';
@@ -226,5 +228,41 @@ describe('releasesHold (Issue #119)', () => {
         for (const status of ['NOT_APPLICABLE', 'PENDING_SCHEDULE_CHECK', 'MATCHED', 'RELEASED']) {
             expect(releasesHold(status, 'SEND_TO_MERCHANT')).toBe(false);
         }
+    });
+});
+
+describe('Task RL hanya untuk barang yang berhenti menunggu RL (Issue #141)', () => {
+    const rejected = (createdByRole: string) => ({ status: 'REJECTED' as const, createdByRole });
+
+    it('barang yang tersimpan di storage tidak menjadi Task', () => {
+        expect(needsInstruction({ packingStatus: 'NOT_APPLICABLE', lastTicket: null })).toBe(false);
+        for (const status of ['CANCELLED', 'DONE'] as const) {
+            const lastTicket = { status, createdByRole: 'REVERSE_LOGISTIC' };
+            expect(needsInstruction({ packingStatus: 'NOT_APPLICABLE', lastTicket })).toBe(false);
+        }
+    });
+
+    it('barang di jalur Packer atau Outbound tetap menjadi Task', () => {
+        for (const packingStatus of ['PENDING_PACKING', 'READY_TO_PACK', 'PACKED', 'HANDED_TO_OUTBOUND']) {
+            expect(needsInstruction({ packingStatus, lastTicket: null })).toBe(true);
+        }
+    });
+
+    it('tiket yang ditolak SC kembali ke pembuatnya: RL dapat Task, permintaan QC tidak', () => {
+        expect(needsInstruction({ packingStatus: 'NOT_APPLICABLE', lastTicket: rejected('REVERSE_LOGISTIC') })).toBe(true);
+        expect(needsInstruction({ packingStatus: 'NOT_APPLICABLE', lastTicket: rejected('QC_INSPECTOR') })).toBe(false);
+    });
+});
+
+describe('satu AWB keluar hanya untuk satu RMA (Issue #141)', () => {
+    it('AWB yang sama untuk RMA berbeda ditolak, tanpa membedakan huruf dan spasi', () => {
+        expect(sharedAwbProblem([{ rmaNumber: 'RMA1', outboundAwb: 'jne1 ' }, { rmaNumber: 'RMA2', outboundAwb: 'JNE1' }])).toBe(
+            'AWB JNE1 dipakai RMA1, RMA2. Satu AWB hanya untuk satu RMA.'
+        );
+    });
+
+    it('AWB kosong, dan dua barang dari RMA yang sama, tidak dianggap ganda', () => {
+        expect(sharedAwbProblem([{ rmaNumber: 'RMA1', outboundAwb: '' }, { rmaNumber: 'RMA2', outboundAwb: ' ' }])).toBeNull();
+        expect(sharedAwbProblem([{ rmaNumber: 'RMA1', outboundAwb: 'A' }, { rmaNumber: 'RMA1', outboundAwb: 'A' }])).toBeNull();
     });
 });

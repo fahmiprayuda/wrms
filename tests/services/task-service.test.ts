@@ -8,7 +8,7 @@ const queues = vi.hoisted(() => {
         'getOpenCases', 'getActiveCases', 'getAwaitingQcHandover', 'getAwaitingSince', 'getPendingChecklists', 'getScDiscrepancies',
         'getQueue', 'getScQueue', 'getIncomingPackerManifests', 'getReadyToPackQueue', 'getPackedQueue', 'getUnconfirmedManifests',
         'getOutboundKolis', 'getOutboundHolds', 'getIncomingQcManifests', 'getIncomingReQcManifests', 'getInspectionQueue',
-        'getReadyForScHandover', 'getPendingPackingQueue', 'getGradedWaiting',
+        'getReadyForScHandover', 'getPendingPackingQueue', 'getUrgentItems',
     ] as const;
     return Object.fromEntries(names.map((n) => [n, vi.fn()])) as Record<(typeof names)[number], ReturnType<typeof vi.fn>>;
 });
@@ -93,7 +93,7 @@ describe('TaskService: hanya yang bisa dikerjakan sekarang (Issue #117)', () => 
     it('HOLD pindah dari RL ke Operator setelah instruksi kirim dibuat', async () => {
         const held = (type: string | null) => ({ outboundHoldAt: at(10), instructions: type ? [{ type, createdAt: at(12) }] : [] });
         queues.getOutboundHolds.mockResolvedValue([held(null), held('RELOCATION')]);
-        queues.getGradedWaiting.mockResolvedValue([
+        queues.getUrgentItems.mockResolvedValue([
             { held: true, rejectedBySc: false, since: at(10) },
             { held: false, rejectedBySc: true, since: at(11) },
         ]);
@@ -104,7 +104,7 @@ describe('TaskService: hanya yang bisa dikerjakan sekarang (Issue #117)', () => 
         });
 
         queues.getOutboundHolds.mockResolvedValue([held('SEND_TO_CUSTOMER')]);
-        queues.getGradedWaiting.mockResolvedValue([]);
+        queues.getUrgentItems.mockResolvedValue([]);
         expect(await rows('OPERATOR')).toEqual({ HOLD_RELEASE: [1, at(12)] });
         expect(await rows('REVERSE_LOGISTIC')).toEqual({});
     });

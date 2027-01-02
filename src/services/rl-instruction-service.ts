@@ -1,7 +1,7 @@
 import { latestOf } from '@/lib/age';
 import { positionInclude, positionOf, type PositionedItem } from '@/services/inventory-service';
 import { randomUUID } from 'node:crypto';
-import { Prisma } from '@prisma/client';
+import { Prisma, type BinType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { qtySelect } from '@/lib/units';
 import { wibDateStamp } from '@/lib/wib';
@@ -13,9 +13,12 @@ import {
     createInstructionsSchema,
     ineligibleReason,
     instructionActionSchema,
+    isRejectedRlTicket,
     isShippingType,
+    needsInstruction,
     pickupDateProblem,
     reQcIneligibleReason,
+    sharedAwbProblem,
     type InstructionAction,
     type ParsedInstruction,
     instructionInputSchema,
@@ -34,7 +37,8 @@ import {
 } from '@/lib/re-qc-request';
 import { sameStorageClaim, sameStorageProblem } from '@/lib/same-storage';
 import { awbsOfItem } from '@/lib/shared-awb';
-import { storageLabel } from '@/lib/storage';
+import { ALL_STOCK, URGENT } from '@/lib/rl-selection';
+import { storageLabel, TRANSIT_BIN_TYPES } from '@/lib/storage';
 import { matchImportRow, type ImportRow } from '@/lib/rl-instruction-xlsx';
 import { packageCaseStatus } from '@/lib/investigation';
 import { originLabel, originSelect } from '@/lib/package-content';
@@ -48,6 +52,8 @@ import { assertBoxTickets, loadBoxes, type BoxContents } from '@/services/sc-box
 
 const itemInclude = positionInclude;
 const CLOSED_TICKET_DAYS = 7;
+const STOCK_PAGE_SIZE = 50;
+const MIN_SEARCH_LENGTH = 3;
 
 type ItemWithContext = PositionedItem;
 
@@ -91,6 +97,7 @@ function toItemRow(item: ItemWithContext, boxes: Map<string, BoxContents>) {
     };
 }
 export type InstructionItemRow = ReturnType<typeof toItemRow>;
+export type StockPage = Awaited<ReturnType<typeof RlInstructionService.getStock>>;
 
 /** Barang tanpa tiket aktif yang menunggu instruksi RL. */
 const waitingWhere: Prisma.ReturnItemWhereInput = {
@@ -102,8 +109,23 @@ const waitingWhere: Prisma.ReturnItemWhereInput = {
     NOT: packageMissingWhere,
 };
 
-/** Yang sudah dinilai QC, jadi RL sudah bisa memutuskan. */
-const gradedWaitingWhere = { ...waitingWhere, currentGrade: { not: null } } satisfies Prisma.ReturnItemWhereInput;
+/** Stok yang bisa dipilih RL: tersimpan di rak dan belum punya instruksi (Issue #141). */
+const stockWhere = (binType?: BinType): Prisma.ReturnItemWhereInput => ({
+    ...waitingWhere,
+    packingStatus: 'NOT_APPLICABLE',
+    currentBin: { binType: binType ?? { notIn: [...TRANSIT_BIN_TYPES] } },
+});
+
+/** Pencarian mencakup semua posisi, supaya barang yang tidak bisa diberi instruksi terlihat alasannya. */
+const searchWhere = (q: string): Prisma.ReturnItemWhereInput => {
+    const contains = { contains: q, mode: 'insensitive' as const };
+    return {
+        mergedIntoId: null,
+        returnOrder: {
+            OR: [{ rmaNumber: contains }, { trackingNumber: contains }, { shipments: { some: { trackingNumber: contains } } }],
+        },
+    };
+};
 
 const ticketInclude = {
     returnItem: {
@@ -163,6 +185,10 @@ async function createInstructionsWithinTx(
     await lockOrdersOfItems(tx, ids);
     const items = await tx.returnItem.findMany({ where: { id: { in: ids } }, include: itemInclude });
     const byId = new Map(items.map((i) => [i.id, i]));
+    const awbProblem = sharedAwbProblem(
+        instructions.map((i) => ({ rmaNumber: byId.get(i.returnItemId)?.returnOrder.rmaNumber ?? '', outboundAwb: i.outboundAwb }))
+    );
+    if (awbProblem) throw new Error(awbProblem);
     const created: string[] = [];
     let releasedCount = 0;
 
@@ -267,69 +293,97 @@ async function loadReQcRequest(db: Prisma.TransactionClient, shipmentId: string,
 }
 
 export class RlInstructionService {
-    /** Cari barang berdasarkan No RMA atau AWB. */
-    static async searchItems(query: string) {
-        const q = query.trim();
-        if (q.length < 3) return [];
+    /**
+     * Daftar untuk memilih barang yang akan diberi instruksi (Issue #141), paling lama mengendap di atas.
+     * `view` adalah jenis storage, `ALL_STOCK`, atau `URGENT`, dan diabaikan saat ada pencarian.
+     */
+    static async getStock({ query = '', view = ALL_STOCK, page = 1 }: { query?: string; view?: string; page?: number }) {
+        const q = query.trim().length < MIN_SEARCH_LENGTH ? '' : query.trim();
+        const [perBin, urgent] = await Promise.all([
+            prisma.returnItem.groupBy({ by: ['currentBinId'], where: stockWhere(), _count: { _all: true } }),
+            RlInstructionService.getUrgentItems(),
+        ]);
+        const bins = await prisma.inventoryBin.findMany({
+            where: { id: { in: perBin.flatMap((b) => b.currentBinId ?? []) } },
+            select: { id: true, binType: true },
+        });
+        const counts: Record<string, number> = { [ALL_STOCK]: 0, [URGENT]: urgent.length };
+        for (const { currentBinId, _count } of perBin) {
+            const type = bins.find((b) => b.id === currentBinId)!.binType;
+            counts[type] = (counts[type] ?? 0) + _count._all;
+            counts[ALL_STOCK] += _count._all;
+        }
+
+        const where = q
+            ? searchWhere(q)
+            : view === URGENT
+              ? { id: { in: urgent.map((i) => i.id) } }
+              : stockWhere(view === ALL_STOCK ? undefined : (view as BinType));
+        const total = await prisma.returnItem.count({ where });
+        const pageCount = Math.max(1, Math.ceil(total / STOCK_PAGE_SIZE));
+        const current = Math.min(Math.max(1, Math.trunc(page) || 1), pageCount);
         const items = await prisma.returnItem.findMany({
-            where: {
-                mergedIntoId: null,
-                returnOrder: {
-                    OR: [
-                        { rmaNumber: { contains: q, mode: 'insensitive' } },
-                        { trackingNumber: { contains: q, mode: 'insensitive' } },
-                        { shipments: { some: { trackingNumber: { contains: q, mode: 'insensitive' } } } },
-                    ],
-                },
-            },
-            take: 100,
-            orderBy: { createdAt: 'asc' },
+            where,
+            orderBy: [{ returnOrder: { handoverAt: 'asc' } }, { createdAt: 'asc' }, { id: 'asc' }],
+            skip: (current - 1) * STOCK_PAGE_SIZE,
+            take: STOCK_PAGE_SIZE,
             include: itemInclude,
         });
         const boxes = await loadBoxes(items);
-        // Isi box yang lain ikut ditampilkan, karena instruksinya harus sama.
+        // Isi box yang lain ikut ditampilkan walaupun ada di halaman berikutnya, karena instruksinya harus sama.
         const boxmates = await prisma.returnItem.findMany({
             where: { scBoxId: { in: [...boxes.keys()] }, id: { notIn: items.map((i) => i.id) } },
             orderBy: { createdAt: 'asc' },
             include: itemInclude,
         });
-        return [...items, ...boxmates].map((item) => toItemRow(item, boxes));
+        const rejectReasons = new Map(urgent.map((i) => [i.id, i.rejectReason]));
+        const rows = [...items, ...boxmates].map((item) => ({
+            ...toItemRow(item, boxes),
+            /** Alasan SC menolak tiket sebelumnya. */
+            rejectReason: rejectReasons.get(item.id) ?? null,
+        }));
+        return {
+            rows: [...new Set(rows.flatMap((row) => (row.box ? rows.filter((r) => r.box?.id === row.box!.id) : [row])))],
+            counts,
+            total,
+            page: current,
+            pageCount,
+        };
     }
 
-    /** Barang di gudang yang belum punya instruksi, paling lama mengendap di atas. */
-    static async getWaitingItems({ gradedOnly = false, take = 200 } = {}) {
-        const where = gradedOnly ? gradedWaitingWhere : waitingWhere;
-        const [items, total] = await Promise.all([
-            prisma.returnItem.findMany({
-                where,
-                take,
-                orderBy: [{ returnOrder: { handoverAt: 'asc' } }, { createdAt: 'asc' }],
-                include: itemInclude,
-            }),
-            prisma.returnItem.count({ where }),
-        ]);
-        const boxes = await loadBoxes(items);
-        return { items: items.map((item) => toItemRow(item, boxes)), total };
-    }
-
-    /** Barang yang sudah dinilai QC dan menunggu instruksi, untuk Task (Issue #117). */
-    static async getGradedWaiting() {
+    /** Barang yang berhenti karena menunggu RL, untuk Task dan filter Butuh instruksi (Issue #117, #141). */
+    static async getUrgentItems() {
         const items = await prisma.returnItem.findMany({
-            where: gradedWaitingWhere,
+            where: {
+                ...waitingWhere,
+                currentGrade: { not: null },
+                // Mempersempit query saja; keputusannya di `needsInstruction`, yang hanya melihat tiket terakhir.
+                OR: [{ packingStatus: { not: 'NOT_APPLICABLE' } }, { instructions: { some: { status: 'REJECTED' } } }],
+            },
             select: {
+                id: true,
+                packingStatus: true,
                 outboundReconciliationStatus: true,
                 outboundHoldAt: true,
                 inspectionRecords: { orderBy: { inspectedAt: 'desc' }, take: 1, select: { inspectedAt: true } },
-                instructions: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true, closedAt: true } },
+                instructions: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
+                    select: { status: true, closedAt: true, rejectReason: true, createdBy: { select: { role: true } } },
+                },
             },
         });
-        return items.map((item) => {
-            const lastTicket = item.instructions[0];
+        return items.flatMap(({ id, packingStatus, instructions: [last], ...item }) => {
+            const lastTicket = last ? { status: last.status, createdByRole: last.createdBy.role } : null;
+            if (!needsInstruction({ packingStatus, lastTicket })) return [];
             const held = item.outboundReconciliationStatus.startsWith('HOLD');
+            const rejectedBySc = isRejectedRlTicket(lastTicket);
             return {
+                id,
                 held,
-                rejectedBySc: lastTicket?.status === 'REJECTED',
-                since: latestOf(item.inspectionRecords[0]?.inspectedAt, lastTicket?.closedAt, held ? item.outboundHoldAt : null),
+                rejectedBySc,
+                rejectReason: rejectedBySc ? last.rejectReason : null,
+                since: latestOf(item.inspectionRecords[0]?.inspectedAt, last?.closedAt, held ? item.outboundHoldAt : null),
             };
         });
     }

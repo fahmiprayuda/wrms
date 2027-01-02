@@ -139,7 +139,7 @@ const SOURCES = [
         ),
     })),
     source(['RL_WAITING'], async () => {
-        const items = await RlInstructionService.getGradedWaiting();
+        const items = await RlInstructionService.getUrgentItems();
         return {
             RL_WAITING: queue(items, (i) => i.since, [
                 ...note(items.filter((i) => i.held).length, 'sedang HOLD'),
